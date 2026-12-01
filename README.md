@@ -6,7 +6,7 @@
 
 ![FnCal 主界面：年视图、左侧日历列表与顶部工具栏](docs/screenshots/main.webp)
 
-当前版本：**0.9.34**
+当前版本：**0.9.38**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/PaulCAI1593/FnCal)](https://github.com/PaulCAI1593/FnCal/releases)
@@ -112,7 +112,7 @@ AI 客户端也能要一张：说「给我 2026 年度总结」或「只要工�
 
 **系统要求**：飞牛OS（fnOS）≥ 1.2.0401，x86 / arm，依赖 `nodejs_v22`。
 
-1. 下载 `FnCal-0.9.34.fpk`：<https://github.com/PaulCAI1593/FnCal/releases>（国内慢可用 [Gitee 镜像](https://gitee.com/Paul1593/FnCal/releases)）；
+1. 下载 `FnCal-0.9.38.fpk`：<https://github.com/PaulCAI1593/FnCal/releases>（国内慢可用 [Gitee 镜像](https://gitee.com/Paul1593/FnCal/releases)）；
 2. 先核对哈希（见下），再在 fnOS 应用中心安装；
 3. 安装向导里填一个未被占用的空闲端口（建议 1024 以上，避开系统保留端口；不要填 5232，那是 Radicale 的默认端口），并设定管理员用户名与密码；
 4. 装完后点桌面图标，会在浏览器新标签打开 `http://<NAS-IP>:<端口>/`，用刚设的账号登录。
@@ -120,21 +120,21 @@ AI 客户端也能要一张：说「给我 2026 年度总结」或「只要工�
 **核对哈希**
 
 ```bash
-sha256sum FnCal-0.9.34.fpk
-# Windows: Get-FileHash .\FnCal-0.9.34.fpk -Algorithm SHA256
+sha256sum FnCal-0.9.38.fpk
+# Windows: Get-FileHash .\FnCal-0.9.38.fpk -Algorithm SHA256
 ```
 
 期望值也写在 `SHA256SUMS.txt` 里（176 B，两行：本版安装包与 AI 技能包）。
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-# Windows: 逐行比对，或 Get-FileHash .\FnCal-0.9.34.fpk -Algorithm SHA256
+# Windows: 逐行比对，或 Get-FileHash .\FnCal-0.9.38.fpk -Algorithm SHA256
 ```
 
-0.9.34 安装包（22,283,274 B）：
+0.9.38 安装包（22,288,733 B）：
 
 ```
-84376537EA4E4565475B5FF6488892D8A3ABD5691E3C0888DAB08227031AEB8A
+9FCE44A96958A025D9E1200292EE0C544EDD38B2A559AD9C9972D3C11B57DAFD
 ```
 
 AI 技能包（40,203 B）：
@@ -146,7 +146,7 @@ D4190389D7688792A1A09799B932554ED9F30A95783B24F56C6DB4C680E561E8
 **升级**
 
 - **0.8.0 及以后的版本**：在应用中心覆盖安装即可，数据保留。
-- **早于 0.8.0 的版本不能直接覆盖升级**：0.8.0 起应用账号体系有变更。做法是先在应用中心**卸载，卸载时选「保留资料」**，再重新安装 0.9.34，安装向导里**填入与原来完全相同的管理员账号、密码与端口**，数据与设置都会接着用，等于无损更新。卸载时若没有选「保留资料」，数据目录会被一起删掉。
+- **早于 0.8.0 的版本不能直接覆盖升级**：0.8.0 起应用账号体系有变更。做法是先在应用中心**卸载，卸载时选「保留资料」**，再重新安装 0.9.38，安装向导里**填入与原来完全相同的管理员账号、密码与端口**，数据与设置都会接着用，等于无损更新。卸载时若没有选「保留资料」，数据目录会被一起删掉。
 
 账号数据里若已存在 TOTP 种子，升级后会自动转成密文（AES-256-GCM）。
 
