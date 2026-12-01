@@ -567,7 +567,7 @@ export function openDeleteCalendar({ calendar, count, onConfirm }) {
       el('div', { class: 'spacer' }),
       el('button', { class: 'btn', type: 'button', text: t('common.cancel'), on: { click: () => close() } }),
       el('button', {
-        class: 'btn btn--danger',
+        class: 'btn btn--danger-solid',
         type: 'button',
         text: t('common.delete'),
         on: {
@@ -593,7 +593,7 @@ export function openCalendarPicker({ calendars, title, onPick }) {
         type: 'button',
         on: { click: () => { close(); onPick(cal); } },
       }, [
-        el('span', { class: 'chip__dot', style: { background: colorHex(cal.color) } }),
+        el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } }),
         el('span', { class: 'cal-picker__name', text: cal.displayName }),
       ]),
     );

@@ -1,5 +1,5 @@
 /**
- * 0.7.17 · 定时块按实测块高分配行数（用户定稿，总监 m01931）
+ * 0.7.17 · 定时块按实测块高分配行数（用户定稿）
  *
  * 口径：
  * - 行数由块实测高度算（1 / 2 / 3 行），不写死像素；
@@ -92,7 +92,7 @@ describe('0.7.17 · 行数按实测块高算', () => {
     expect(teventLayoutLines(52, M)).toBe(3);
   });
 
-  // 0.7.19（总监 m01475）：S2（区间+emoji）作废——它判 `rangeW+gap+emoji`，S2b 判`startW+gap+emoji+space+1 字`，后者恒更窄 ⇒ S2 命中时 S2b 必然也命中，S2 只会白丢名称。单行档序改为 S1 → S2b → S3 → S4 → S-name。
+  // 0.7.19：S2（区间+emoji）作废——它判 `rangeW+gap+emoji`，S2b 判`startW+gap+emoji+space+1 字`，后者恒更窄 ⇒ S2 命中时 S2b 必然也命中，S2 只会白丢名称。单行档序改为 S1 → S2b → S3 → S4 → S-name。
   it('单行块档位：区间+emoji+名称 → 开始+emoji+名称 → 开始+emoji → 只小时+emoji', () => {
     // MEASURE：区间 63、开始 28、emoji 12、空格 3、汉字 12、gap 5。
     const s1 = run({ width: 120, height: 26 });
@@ -100,7 +100,7 @@ describe('0.7.17 · 行数按实测块高算', () => {
     expect(s1.querySelector('.tevent__time').textContent).toBe('10:00-10:45');
     expect(s1.querySelector('.tevent__title')).toBeTruthy();
 
-    // 0.7.19（总监 m01475）：S1 需 95 > 90；旧 S2 已删，直接落 S2b——
+    // 0.7.19：S1 需 95 > 90；旧 S2 已删，直接落 S2b——
     // 「开始+emoji+名称」需 28+5+12+3+12 = 60 ≤ 90 → 退到开始时间但保住名称。
     const s2 = run({ width: 90, height: 26 });
     expect(s2.dataset.teventTier).toBe('S2b');
@@ -124,7 +124,7 @@ describe('0.7.17 · 行数按实测块高算', () => {
   });
 
   it('`18 ⚽` 差一点时不丢任何一项：去掉 5px 间距（S4 紧排），仍保留时间与 emoji', () => {
-    // 0.7.17（总监 m02031）：S4 需 8+5+12 = 25 > 20，紧排 8+12 = 20 ≤ 20。
+    // 0.7.17：S4 需 8+5+12 = 25 > 20，紧排 8+12 = 20 ≤ 20。
     const block = run({ width: 20, height: 26 });
     expect(block.dataset.teventTier).toBe('S4');
     expect(block.dataset.teventTight).toBe('1');
@@ -149,8 +149,8 @@ describe('0.7.17 · 行数按实测块高算', () => {
     expect(block.dataset.hasLoc).toBe('0');
   });
 
-  // 0.7.20（总监 m02349）：地点只在可用行数 ≥ 4 时出现；52px 块只有 3 行，地点不占行。
-  // 0.7.21（总监 m02704 / m02738）：emoji 与名称同行放得下就不拆；名称只拿它需要的
+  // 0.7.20：地点只在可用行数 ≥ 4 时出现；52px 块只有 3 行，地点不占行。
+  // 0.7.21（）：emoji 与名称同行放得下就不拆；名称只拿它需要的
   // 行数，多出来的行留给地点（本块 L=3，地点本来就不显示）。
   it('60 分钟块（h=52）三行：emoji 与名称同行（放得下就不拆），地点不显示', () => {
     const block = run({ width: 120, height: 52, hasLoc: true });
@@ -162,7 +162,7 @@ describe('0.7.17 · 行数按实测块高算', () => {
     expect(block.style.getPropertyValue('--tevent-lines-title')).toBe('1');
   });
 
-  // 0.7.21（总监 m02704）：只有名称区连 1 个字（titleMin ≈12px）都放不下时才拆行。
+  // 0.7.21：只有名称区连 1 个字（titleMin ≈12px）都放不下时才拆行。
   // 23px 宽（周 320）：23 − emoji 12 − 间距 3 = 8 < 12 → emoji 独占一行，名称拿整块宽。
   it('60 分钟块窄列（h=52、宽 23）：emoji 独占一行，名称从下一行起拿整块宽', () => {
     const block = run({ width: 23, height: 52 });
@@ -173,19 +173,19 @@ describe('0.7.17 · 行数按实测块高算', () => {
   });
 
   it('三行但没有地点：名称按需要拿行（长名称拿 2 行）', () => {
-    // 0.7.21（总监 m02738）：名称只拿「需要」的行数；用注入度量让长名称需要 2 行。
+    // 0.7.21：名称只拿「需要」的行数；用注入度量让长名称需要 2 行。
     const measure = (s) => ({ '10:00-10:45': 63, '10:00': 28, ' ': 3, '📌': 12 })[s] ?? [...s].length * 10;
     const block = run({ width: 60, height: 52, title: '季度预算评审会议通知', measure });
     expect(block.style.getPropertyValue('--tevent-lines-title')).toBe('2');
     expect(block.style.getPropertyValue('--tevent-lines-loc')).toBe('0');
   });
 
-  // 0.7.17（总监 m00259 ③）：地点被 `.tevent` 的容器查询（内容宽 ≤108px）隐藏时，
-  // 0.7.19（总监 m01482）：地点门槛从 108px 改成「至少 2 个字宽」（24px）。
+  // 0.7.17（③）：地点被 `.tevent` 的容器查询（内容宽 ≤108px）隐藏时，
+  // 0.7.19：地点门槛从 108px 改成「至少 2 个字宽」（24px）。
   // 内容宽 100px（≥24）且名称一行放得下 → 地点保留 1 行。
   it('四行块内容宽 ≥ 2 个字宽：地点保留（拿名称用剩的行）', () => {
-    // 0.7.20（总监 m02349）：地点门槛仍是 2 个字宽，但行数门槛改为 L ≥ 4。
-    // 0.7.21（总监 m02738）：名称只拿需要的 1 行，剩 2 行给地点；地点 1 行放得下就 1 行。
+    // 0.7.20：地点门槛仍是 2 个字宽，但行数门槛改为 L ≥ 4。
+    // 0.7.21：名称只拿需要的 1 行，剩 2 行给地点；地点 1 行放得下就 1 行。
     const block = run({ width: 100, height: 78, hasLoc: true });
     expect(block.dataset.hasLoc).toBe('1');
     expect(block.querySelector('.tevent__loc')).toBeTruthy();
@@ -194,7 +194,7 @@ describe('0.7.17 · 行数按实测块高算', () => {
     expect(block.style.getPropertyValue('--tevent-lines-loc')).toBe('1');
   });
 
-  // 0.7.21（总监 m02738，用户「如果空间够地点也可以换行显示」）：地点拿名称用剩的行，
+  // 0.7.21（，用户「如果空间够地点也可以换行显示」）：地点拿名称用剩的行，
   // 且允许折行；这里 40px 宽、5 字地址需要 2 行 → 地点 2 行（改前是 nowrap 截断）。
   it('四行块：地点拿剩余行并折行（≥2 行时完整显示地址）', () => {
     const measure = (s) => ({ '10:00-10:45': 63, '10:00': 28, ' ': 3, '📌': 12 })[s] ?? [...s].length * 10;
@@ -223,9 +223,9 @@ describe('0.7.17 · 行数按实测块高算', () => {
     expect(block.style.getPropertyValue('--tevent-lines-title')).toBe('2');
   });
 
-  // 0.7.17（总监 m00259 ①）：多行块不再套用单行块的「名称 1 字门槛」。
+  // 0.7.17（①）：多行块不再套用单行块的「名称 1 字门槛」。
   // 此前周 390/360 的 45/60 分钟块用单行可用宽（33−18−5=10 < 12）判断，整段隐藏名称。
-  // 0.7.17（总监 m02263 复核）：emoji 的**盒子**在 flex/grid 行里会被撑宽（四日 390
+  // 0.7.17（复核）：emoji 的**盒子**在 flex/grid 行里会被撑宽（四日 390
   // 实测盒子 29.5px、字形 16.5px）。判档必须取较小值，否则 S2b 差 1.4px 落空、名称白丢。
   it('emoji 盒子被撑宽时按字形宽判档：可用 69px 仍落 S2b', () => {
     const block = fakeBlock();
@@ -284,14 +284,14 @@ describe('0.7.17 · 时间的唯一降级链', () => {
     expect(block.querySelector('.tevent__time').textContent).toBe('10:00');
   });
 
-  // 0.7.26（总监 2026-11-12 派单，用户「多行的时候时间至少保证一行」）：多行块不再
+  // 0.7.26（2026-11-12 派单，用户「多行的时候时间至少保证一行」）：多行块不再
   // 整段省略时间，档序补到小时；名称可以被挤掉，时间不能没有。
   it('开始时间也放不下：降为小时档 M-hour，时间非空（0.7.26）', () => {
     const block = run({ width: 20, height: 52 });
     expect(block.dataset.teventTier).toBe('M-hour');
     expect(block.querySelector('.tevent__time').textContent).toBe('10');
     expect(block.querySelector('.tevent__title')).toBeTruthy();
-    // 0.7.20（总监 m02349）：52px 块 L=3，地点不占行。
+    // 0.7.20：52px 块 L=3，地点不占行。
     expect(Number(block.style.getPropertyValue('--tevent-lines-title'))).toBeGreaterThanOrEqual(1);
     expect(takeTimeFitReports()).toHaveLength(0);
   });
@@ -314,7 +314,7 @@ describe('0.7.17 · 时间的唯一降级链', () => {
     }
   });
 
-  // 总监 m01561：区间分隔符统一为 `HH:MM-HH:MM`（半角连字符、两侧无空格）。
+  //：区间分隔符统一为 `HH:MM-HH:MM`（半角连字符、两侧无空格）。
   it('区间文案匹配 `HH:MM-HH:MM`，没有空格与 en dash', () => {
     const block = run({ width: 200, height: 52 });
     const text = block.querySelector('.tevent__time').textContent;
@@ -332,14 +332,14 @@ describe('0.7.17 · 样式口径', () => {
     expect(rule[1]).toMatch(/text-overflow:\s*clip/);
   });
 
-  // 0.7.26（总监 2026-11-12 派单）：多行块已无「藏时间」的 CSS 档；单行 `S-name` 保留。
+  // 0.7.26（2026-11-12 派单）：多行块已无「藏时间」的 CSS 档；单行 `S-name` 保留。
   it('单行档藏时间，多行块已无藏时间的 CSS 档（0.7.26）', () => {
     expect(views).toMatch(/\[data-tevent-tier='S-name'\]\s+\.tevent__time/);
     expect(views).not.toMatch(/\[data-tevent-tier='M-hidden'\]/);
   });
 
   it('让名称时只藏名称文字，emoji 必须留着（用户 m01091「最短 18 ⚽」）', () => {
-    // 0.7.19（总监 m01475）：S2 已删，只查 S3 / S4 两档；S2b 必须保留名称。
+    // 0.7.19：S2 已删，只查 S3 / S4 两档；S2b 必须保留名称。
     expect(views).toMatch(/\[data-tevent-tier='S3'\]\s+\.tevent__title-text/);
     expect(views).toMatch(/\[data-tevent-tier='S4'\]\s+\.tevent__title-text/);
     expect(views).not.toMatch(/\[data-tevent-tier='S[234]'\]\s+\.tevent__tag-emoji/);
@@ -380,7 +380,7 @@ describe('0.7.19 · 行预算按真实块高、emoji 可独占时间行', () => 
     const name = '季度预算评审会议通知';
     const measure = MEASURE;
     const block = run({ width: 50, height: 52, title: name, measure });
-    // 0.7.23（总监 m01687 / m01712，任务书「名称按高度换行」）：emoji 后可用宽
+    // 0.7.23（/，任务书「名称按高度换行」）：emoji 后可用宽
     // 50−12−3 = 35px ≥ 1 个字宽（12px）→ 同行；只有不足 1 字才让 emoji 独占第 2 行。
     // 行数只由块高给：h=52 预算 46px → 时间 14 + 2×15.6 + 1 = 46.2 ≤ 46.5，名称 2 行。
     expect(block.dataset.teventEmojiLine).toBe('0');
@@ -390,7 +390,7 @@ describe('0.7.19 · 行预算按真实块高、emoji 可独占时间行', () => 
     expect(time.querySelectorAll('.tevent__tag-emoji--on-time')).toHaveLength(0);
     expect(time.textContent).toContain('10:00');
     expect(block.querySelector('.tevent__title .tevent__tag-emoji')).toBeTruthy();
-    // 0.7.23（总监 m01687 / m01712）：同行时 emoji 挪进名称文字流内部，`textContent`
+    // 0.7.23（）：同行时 emoji 挪进名称文字流内部，`textContent`
     // 因此以 emoji 开头；名称本身必须完整保留在同一个名字里。
     const textEl = block.querySelector('.tevent__title-text');
     expect(textEl.textContent).toContain(name);
@@ -433,7 +433,7 @@ describe('0.7.19 · 行预算按真实块高、emoji 可独占时间行', () => 
 
   it('可用行数 = 2：名称放得下时 emoji 与名称同行', () => {
     const measure = (s) => ({ '10:00-10:45': 63, '10:00': 28, ' ': 3, '📌': 12 })[s] ?? [...s].length * 8;
-    // 0.7.20（总监 m02349）：50px 宽里 4 字名称（32px）放得进 moji 名称 行（50−12−3=35px），
+    // 0.7.20：50px 宽里 4 字名称（32px）放得进 moji 名称 行（50−12−3=35px），
     // 所以 emoji 留在名称行，不挪到时间行。
     const block = run({ width: 50, height: 39, title: '评审会议', measure });
     expect(block.dataset.teventEmojiLine).toBe('0');
@@ -447,7 +447,7 @@ describe('0.7.19 · 行预算按真实块高、emoji 可独占时间行', () => 
     const rule = /\.tevent--emoji-own-line \.tevent__title \.tevent__tag-emoji\s*\{([^}]*)\}/.exec(views);
     expect(rule).not.toBeNull();
     expect(rule[1]).toMatch(/display:\s*block/);
-    // 0.7.21 重打（总监 2026-11-12 裁决 ①）：时间行永远只有时间，旧的两条
+    // 0.7.21 重打（2026-11-12 裁决 ①）：时间行永远只有时间，旧的两条
     // 「emoji 挂时间行」样式必须不存在（改前这里是 toMatch 正向断言）。
     // 只认选择器规则，不认注释里提到的名字。
     expect(views).not.toMatch(/\.tevent--emoji-on-time[^{\n]*\{/);
@@ -455,12 +455,12 @@ describe('0.7.19 · 行预算按真实块高、emoji 可独占时间行', () => 
   });
 });
 
-// 0.7.21 重打（总监 2026-11-12 裁决 ①，用户 m01833「时间换行，才是 emoji」）：
+// 0.7.21 重打（2026-11-12 裁决 ①，用户 「时间换行，才是 emoji」）：
 // 第 2 行写死为「先试 emoji + 名称，名称可用宽不足 1 字才让 emoji 独占第 2 行」；
 // 时间行永远只有时间，不许挂 emoji；地点永远在名称之后。
 describe('0.7.21 重打 · 时间行不挂 emoji、地点在名称之后', () => {
   it('两行窄块（jsdom 33px）：时间行无 emoji 节点，emoji 留在标题行', () => {
-    // 0.7.24（总监 m02597，用户 m00189「emoji 优先级在名称前面」）：0.7.22 的
+    // 0.7.24（，用户 「emoji 优先级在名称前面」）：0.7.22 的
     // 「两行块丢 emoji 保名称」整条作废；emoji 必须可见。jsdom 里 emoji 盒宽量为 0、
     // 只剩 `measure('📌') = 12px` 的推进宽，所以 33px 块在这里仍能放下 1 个字；
     // 真机实测（周 390 = 22.7px、emoji 推进 23px）落到 `emoji-only`，见证据表。
@@ -503,11 +503,11 @@ describe('0.7.21 重打 · 时间行不挂 emoji、地点在名称之后', () =>
   });
 });
 
-// 0.7.23（总监 m01687 ① / m01712）：行数只由块高给，名称与地点各用自己的字体量；
+// 0.7.23（①）：行数只由块高给，名称与地点各用自己的字体量；
 // 这条不变量把「块里还有空行、名称/地点仍被截」直接判失败，不靠推演 fitsOwn 的收几像素。
 describe('0.7.23 · 行数只看块高：名称/地点被截时不得还剩 1 行空间', () => {
   it('被截且还剩 ≥ 1 行 → 判违规（名称）', () => {
-    // 0.7.23（总监 m02420 ①）：`usedH` 必须含块内竖向间距。周 390 m90 的真实账：
+    // 0.7.23（①）：`usedH` 必须含块内竖向间距。周 390 m90 的真实账：
     // 内容高 72 = 时间 13 + 标题盒 43.2（3 行 × 14.4 的实测盒）+ 间距 1.6；
     // 漏掉这 1.6px 会算成 72 − 56.2 = 15.8，`floor((15.8 + 0.5) / 16.6) = 0` 仍为 0，
     // 但只剩 14.2px < 一行 15.6，补行会溢 0.8px——所以这里 expected rowsLeft = 0。
@@ -544,7 +544,7 @@ describe('0.7.23 · 行数只看块高：名称/地点被截时不得还剩 1 �
     expect(teventRowAudit({ availableH: 46.2, usedH: 14, lineH: 15.6, gap: 1, rows: 2, needRows: 2 }).violations).toHaveLength(0);
   });
 });
-// 0.7.24（总监 m02597，用户 m00189「emoji 优先级在名称前面」）：优先级 时间 > emoji >
+// 0.7.24（，用户 「emoji 优先级在名称前面」）：优先级 时间 > emoji >
 // 名称 > 地址。三条禁止项直接做成断言，不靠推演。
 describe('0.7.24 · 优先级 时间 > emoji > 名称 > 地址', () => {
   const measure = MEASURE;
@@ -621,7 +621,7 @@ describe('0.7.24 · 优先级 时间 > emoji > 名称 > 地址', () => {
 
   it('CSS：丢 emoji 的规则已删，改隐藏名称文字流', () => {
     expect(views).not.toMatch(/\.tevent--name-no-emoji[^{\n]*\{/);
-    // 0.7.24（总监 m02597）：隐藏规则必须带 `[data-tevent-tier^='M-']:not(.tevent--emoji-own-line)`，
+    // 0.7.24：隐藏规则必须带 `[data-tevent-tier^='M-']:not(.tevent--emoji-own-line)`，
     // 与上面那条名称行内规则同特异性；只写 `.tevent--name-hidden .tevent__title-text`
     // 会被 `display: -webkit-box` 压回去，名称照样显示（探针实测 2 字）。
     expect(views).toMatch(

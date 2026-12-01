@@ -7,7 +7,7 @@
  *   3. 已登录：GET /api/v1/me → 建 KV REST 适配器 → createStore(kv)；
  *   4. store.load() → 离线判定 → 装配离线写闸门 → createApp()。
  *
- * 与原 Puter 版相比删掉了：waitForPuter()、puter.env/puter.ui 服务态分支、
+ * 与原托管版相比删掉了：启动等待、环境/界面服务态分支、
  * Puter 登录页、calendar-api 服务端、RSVP/预约/邮件模块装配。商店与视图代码
  * 未因数据层替换而改动一行。
  */

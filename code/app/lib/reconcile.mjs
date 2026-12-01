@@ -317,7 +317,7 @@ export function createReconciler({
 
   /**
    * 0.2.32（L3）：生命周期日志尾部——app.log 里的 event 行（startup/shutdown/crash/
-   * request-error/client-error 等）与 crash.log 尾部。用户 m01405 报「服务有时突然
+ * request-error/client-error 等）与 crash.log 尾部。用户 报「服务有时突然
    * 关闭」时，旧诊断包只有 reconcile-*.log 尾部，看不出是崩溃还是被停掉。
    */
   async function lifecycleTail(limit = 40) {

@@ -166,7 +166,7 @@ describe('0.8.35 §7 详情卡「第 N 次」— 农历重复', () => {
     expect(viewMuted().some((text) => text.endsWith('· 第 2 次'))).toBe(true);
   });
 
-  it('农历每年的规则说明与搜索一致，写「每年（农历）」（0.8.39，总监 m01225）', () => {
+  it('农历每年的规则说明与搜索一致，写「每年（农历）」（0.8.39）', () => {
     // 详情卡原来写「农历八月十五 · 每年」，搜索写「每年（农历）」，用户要求两句统一。
     openViewWith(occurrence('lunar-year', day(2027, 9, 15)), { 'lunar-year': yearlyMaster });
     const line = viewMuted().find((text) => text.includes('农历八月十五'));
@@ -174,7 +174,7 @@ describe('0.8.35 §7 详情卡「第 N 次」— 农历重复', () => {
     expect(line).not.toContain('· 每年 ·');
   });
 
-  it('农历每月的规则说明与搜索一致，写「每月（农历）」（0.8.39，总监 m01225）', () => {
+  it('农历每月的规则说明与搜索一致，写「每月（农历）」（0.8.39）', () => {
     openViewWith(occurrence('lunar-month', day(2025, 3, 29)), { 'lunar-month': monthlyMaster });
     const line = viewMuted().find((text) => text.includes('农历三月初一'));
     expect(line).toContain('每月（农历）');
@@ -196,7 +196,7 @@ describe('0.8.35 §7 详情卡「第 N 次」— 农历重复', () => {
   });
 
   it('农历每月第 3 次挪到别日 → 仍「第 3 次」（0.8.39，按 recurrenceId 槽位算）', () => {
-    // 总监 m00890 ①：单次覆盖把 2025-03-29（三月初一）挪到 2025-04-10，
+    // ①：单次覆盖把 2025-03-29（三月初一）挪到 2025-04-10，
     // 实例 start 变了但 recurrenceId 仍是原槽位，序号不能跟着 start 走。
     const moved = { ...occurrence('lunar-month', day(2025, 3, 29)), id: 'occ-moved' };
     moved.start = day(2025, 4, 10);

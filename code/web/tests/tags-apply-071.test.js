@@ -1,10 +1,16 @@
+/*
+ * 0.9.15 任务 E 改动（派单 m00294；规格 §2.2-1）：emoji 输入框不再挂
+ * `.tag-editor__emoji-input`（该类只为 `max-width:280px` 存在，已整条删除）。
+ * 本文件原按该类定位输入框的位置改为按 `aria-label="Emoji"` / `aria-label="名称"` 定位，
+ * 断言的意图与数值一行未改。
+ */
 /**
  * 0.7.1 D（用户）：编辑器页脚「从标题识别」+ 预览弹窗。
  * - 按钮在页脚左侧，次要样式；名称与 emoji 都填了才可用。
  * - 先 dryRun 预览「将标为 N 个 / 已带标签跳过 / 标题开头不是这个 emoji」，
  *   emoji 重复只在确有歧义时出现；matched=0 时主按钮禁用。
  * - 写入后关弹窗、toast，并刷新列表。
- * 另锁 m00574 的下拉压缩修复（flex column + max-height 的子项不被压扁）。
+ * 另锁 的下拉压缩修复（flex column + max-height 的子项不被压扁）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -84,7 +90,7 @@ async function flush() {
 
 function fillEditor({ name = '参观', emoji = '🚀' } = {}) {
   typeInto(editor().querySelector('.input'), name);
-  typeInto(editor().querySelector('.tag-editor__emoji-input'), emoji);
+  typeInto(editor().querySelector('.tag-editor input[aria-label="Emoji"]'), emoji);
 }
 
 beforeEach(() => {
@@ -117,7 +123,7 @@ describe('0.7.1 D：从标题识别', () => {
     document.querySelector('.tag-page__create').click();
     typeInto(editor().querySelector('.input'), '参观');
     expect(applyBtn().disabled).toBe(true);
-    typeInto(editor().querySelector('.tag-editor__emoji-input'), '🚀');
+    typeInto(editor().querySelector('.tag-editor input[aria-label="Emoji"]'), '🚀');
     expect(applyBtn().disabled).toBe(false);
     expect(applyBtn().title).toBe('');
   });

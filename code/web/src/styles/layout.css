@@ -79,9 +79,13 @@
   align-items: center;
   gap: var(--sp-2);
   /* 0.2.11（C10）：导航区吃掉标题与搜索槽位之间的空间，标题过长就在**槽位左界**
-     处省略——槽位宽度固定，所以展开/收起搜索都不会让标题位移。 */
-  flex: 1 1 auto;
-  min-width: 0; /* allow the title to ellipsize instead of forcing overflow */
+     处省略——槽位宽度固定，所以展开/收起搜索都不会让标题位移。
+     0.9.12（P8-1，0.9.8 显示审计 1280-15-search）：让步顺序改为**搜索先让**——
+     导航区与标题不再收缩（`flex-shrink: 0`），空间不足时由 `.header__search`
+     的展开态先让位（views.css `flex-shrink: 999`），标题因此不再被裁成「202…」。
+     标题仍保留 `min-width: 0` 与省略号，作为极端窄宽下的最后兜底。 */
+  flex: 1 0 auto;
+  min-width: 0;
 }
 /* 0.2.17（B2.3）：窄屏「今天」图标按钮的图标默认不出现——宽屏保持原来的文字按钮，
    两档形态在 views.css 的 ≤520 块里切换。 */
@@ -92,7 +96,8 @@
   font-size: var(--fs-xl);
   font-weight: 650;
   letter-spacing: -0.02em;
-  flex: 1 1 auto;
+  /* 0.9.12（P8-1）：标题不参与收缩，搜索槽位先让（见 .header__nav 注释）。 */
+  flex: 1 0 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1009,6 +1014,22 @@
   .modal--editor .modal__body > .modal__error {
     margin-left: 0;
   }
+  /* 0.9.15 任务 F（用户 m00721「开关按钮换行的样式又不统一」）：窄档三行开关
+     （农历 / 全天 / 完成）统一为「标签在左、开关靠右到行末、单行」。
+     桌面与平板（≥521px）仍是 92px 标签列 + 开关贴控件列首，本块不外泄。
+     `.field > .inline-field` 一并写：那一支在桌面是 flex（特异性更高），
+     进到本档后同样要保持「开关到行末」，不能因为父元素是 .field 又变回左贴。 */
+  .modal--editor .inline-field,
+  .modal--editor .field > .inline-field {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+  }
+  .modal--editor .inline-field .switch,
+  .modal--editor .field > .inline-field .switch {
+    justify-self: auto;
+    margin-left: auto;
+  }
 }
 
 /* ---- Item details card (read-only view mode) --------------------------
@@ -1020,6 +1041,19 @@
 .modal__head--view {
   gap: var(--sp-1);
   padding-bottom: 0;
+}
+/* 0.9.2：详情卡标题行的小字附件 id（附件库给 日期/日历 id，应用内给「应用内」）。 */
+.modal__head--with-id .view__kind {
+  margin-right: 0;
+}
+.view__storage-id {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-3);
 }
 .view__kind {
   margin-right: auto;
@@ -1145,7 +1179,7 @@
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
-/* 0.7.2（m01416 用户）：设置 → 数据 → 检查数据 的结果列表。 */
+/* 0.7.2（用户）：设置 → 数据 → 检查数据 的结果列表。 */
 .data-check__list {
   display: flex;
   flex-direction: column;
@@ -1160,7 +1194,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   padding: 6px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
 .data-check__title {
@@ -1625,6 +1659,85 @@
   pointer-events: none;
 }
 
+/* 0.9.38 R67（用户真机：导出弹窗日期是浏览器原生控件）：共享日期组件的默认外观。
+   `createDateFieldButton()` 的默认类名（`date-field__*`）原先在 `src/styles/*.css`
+   里 0 命中，`__native` 又是没隐藏的 `<input type=date>`，所以导出弹窗直接露出原生
+   控件。这里补齐一套，令牌与编辑器 `.editor__date-*` 完全一致，导出 / 重复弹层 /
+   编辑器三处外观相同；搜索框按自己的行内尺寸走 `.search__date-*`，尺寸差异是有意的。 */
+.date-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  width: 100%;
+}
+.date-field__btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 var(--sp-2);
+  text-align: left;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .date-field__btn:hover {
+    border-color: var(--border-strong);
+  }
+}
+.date-field__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.date-field__btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.date-field__text,
+.date-field__sub {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.date-field__text {
+  font-size: var(--fs-md);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+/* 空态占位与 `.input::placeholder` 同色（--text-3），不是正文色。 */
+.date-field__text[data-placeholder] {
+  color: var(--text-3);
+}
+.date-field__sub {
+  font-size: var(--fs-xs);
+  line-height: 1.1;
+  color: var(--text-3);
+}
+.date-field__sub:empty {
+  display: none;
+}
+/* 真值仍是原生 input，只作取值与 change 源；视觉隐藏、不参与布局、不可点。 */
+.date-field__native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* 0.2.19（D3）：弹层日历。公历/农历两种显示，回填的永远是公历 'YYYY-MM-DD'。 */
 .date-pop {
   z-index: 140; /* 打开它的编辑器弹窗在 100 */
@@ -1923,6 +2036,11 @@
     width: 34px;
     height: 34px;
   }
+  /* 0.9.4（S6 · B）：参与者行的「移除」是逐行高频目标，触屏单独抬到 44（桌面仍 30）。 */
+  .modal--editor .reminders__remove {
+    width: 44px;
+    height: 44px;
+  }
   .mini__nav .icon-btn {
     width: 36px;
     height: 36px;
@@ -2056,9 +2174,8 @@
 .rr-ends-line .input {
   width: auto;
 }
-.rr-ends-line .input[type='date'] {
-  min-width: 150px;
-}
+/* 0.9.4（S6 · E4）：删除死规则——0.8.35 起重复弹层的日期是 `.editor__date-field`
+   + 隐藏 `.editor__date-native`，本节没有任何 `.input[type='date']` 元素。 */
 .rr-ends-line .rr-num {
   width: 76px;
 }
@@ -2125,20 +2242,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.io-subscribe__testrow {
-  display: flex;
-  justify-content: flex-end;
-}
-.io-subscribe__testout {
-  margin-top: var(--sp-1);
-  overflow-wrap: anywhere;
-}
-.io-subscribe__testout[data-variant='success'] {
-  color: var(--success-ink);
-}
-.io-subscribe__testout[data-variant='danger'] {
-  color: var(--danger-ink);
-}
 .io-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2162,7 +2265,7 @@
 .io__status[data-variant='danger'] {
   color: var(--danger-ink);
 }
-/* Import progress: writes are paced to respect puter.kv's rate limit, so a
+/* Import progress: writes are paced to respect the key-value facade's rate limit, so a
    large file takes a while — the bar shows it's working, not hung. */
 .io-progress {
   display: flex;
@@ -2188,7 +2291,7 @@
   color: var(--text-2);
 }
 
-/* ---- Context menu (fallback, mirrors puter.ui.contextMenu) ----------- */
+/* ---- Context menu (fallback, mirrors the host UI service context menu) ----------- */
 .ctx-menu {
   position: fixed;
   z-index: 120;
@@ -2993,19 +3096,8 @@
 .account-modal {
   max-width: 480px;
 }
-.account-section + .account-section,
-.admin-section + .admin-section {
-  margin-top: var(--sp-4);
-  padding-top: var(--sp-4);
-  border-top: 1px solid var(--border);
-}
-.account-section__title,
-.admin-section__title {
-  margin: 0 0 var(--sp-3);
-  font-size: var(--fs-sm);
-  font-weight: 650;
-  color: var(--text-2);
-}
+/* 0.9.9 §3：节分隔线与节标题样式统一收口到 calendar.css 的 .settings__section /
+   .settings__section-title（原 account-section / admin-section 两套已退役）。 */
 .account-meta {
   display: grid;
   gap: var(--sp-1);
@@ -3054,16 +3146,10 @@
   flex-wrap: wrap;
   gap: var(--sp-2);
 }
-.account-hint,
-.admin-hint,
-.field__hint {
-  margin: var(--sp-2) 0 0;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-/* 0.2.3：CalDAV 账户页地址下方的 HTTPS 安全提示（12px、弱化色，无图标）。 */
+/* 0.9.9 §2/§5：account-hint / admin-hint / field__hint 三套辅文并入 .settings__hint
+   （calendar.css 设置区段定义），此处只留功能修饰色。 */
 .account-hint--security {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--text-3);
 }

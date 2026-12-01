@@ -11,12 +11,15 @@
  * promise so the calling code stays synchronous and easy to follow.
  */
 import { el } from './dom.js';
+import { createDateFieldButton } from './date-field.js';
+import { numberInput, guardNumberInput } from './number-field.js';
+import { radioInput, radioRow } from './radio-field.js';
 import { enhanceSelect, closeAllOpenMenus } from './select-listbox.js';
 import { icon } from './icons.js';
 import { ownsEscape } from './time-field.js';
 import { ordinalLabel } from './recurrence.js';
 import { closeOnBackdrop } from './scrim.js';
-import { closeDatePopover, openDatePopover } from './date-popover.js';
+import { closeDatePopover } from './date-popover.js';
 import { t } from '../i18n/index.js';
 import {
   toDateInputValue,
@@ -39,68 +42,27 @@ import {
  * 返回值里 `input` 仍是**公历真值**（`YYYY-MM-DD`），上一层的 buildRule 逻辑不用改。
  */
 function popoverDateField({ value = '', ariaLabel, minMs = null, onChange }) {
-  const input = el('input', {
-    class: 'editor__date-native',
-    type: 'date',
+  // 0.9.25（R24）：改用全站唯一日期入口，类名沿用编辑器那套。
+  const field = createDateFieldButton({
     value,
-    tabindex: '-1',
-    'aria-label': ariaLabel,
-  });
-  if (minMs != null) input.min = toDateInputValue(new Date(minMs));
-  const text = el('span', { class: 'editor__date-main' });
-
-  function paint() {
-    if (!input.value) {
-      text.textContent = t('editor.pickDate');
-      text.classList.add('is-placeholder');
-      return;
-    }
-    const date = fromDateTimeInputs(input.value, '00:00');
-    text.classList.remove('is-placeholder');
-    text.textContent = Number.isNaN(date.getTime())
-      ? input.value
-      : t('editor.dateTitle.solarFull', {
-          year: date.getFullYear(),
-          month: date.getMonth() + 1,
-          day: date.getDate(),
-        });
-  }
-
-  function commit(next) {
-    if (next === input.value) return;
-    input.value = next;
-    paint();
-    if (typeof onChange === 'function') onChange(next);
-  }
-
-  const trigger = el(
-    'button',
-    {
-      class: 'editor__date-btn',
-      type: 'button',
-      'aria-label': ariaLabel,
-      on: {
-        click: () =>
-          openDatePopover({
-            anchor: trigger,
-            value: input.value,
-            lunar: false,
-            showModeToggle: false,
-            actions: { onClear: () => commit('') },
-            onPick: (next) => commit(next),
-          }),
-      },
+    ariaLabel,
+    min: minMs != null ? toDateInputValue(new Date(minMs)) : '',
+    allowClear: true,
+    placeholder: t('editor.pickDate'),
+    classNames: {
+      node: 'editor__date-field',
+      btn: 'editor__date-btn',
+      main: 'editor__date-main',
+      sub: 'editor__date-sub',
+      native: 'editor__date-native',
     },
-    [text],
-  );
-
-  const node = el('div', { class: 'editor__date-field' }, [trigger, input]);
-  paint();
+    onChange,
+  });
   return {
-    input,
-    node,
+    input: field.input,
+    node: field.node,
     setDisabled(flag) {
-      trigger.disabled = Boolean(flag);
+      field.setDisabled(flag);
     },
   };
 }
@@ -215,14 +177,15 @@ export function openCustomRecurrence({ rule, startMs, anchorMs = startMs, weekSt
   );
 
   // ---- Repeat every N [unit] ----
-  const intervalInput = el('input', {
-    class: 'input rr-num',
-    type: 'number',
+  const intervalInput = numberInput({
+    class: 'input input--number rr-num',
     min: '1',
     max: '999',
+    step: '1',
     value: String(rule && rule.interval > 1 ? rule.interval : 1),
     'aria-label': t('recurrence.field.interval'),
   });
+  guardNumberInput(intervalInput, { min: 1, max: 999 });
   const unitSelect = el('select', { class: 'select rr-unit', 'aria-label': t('recurrence.field.unit') });
   UNITS.forEach((u) => {
     const opt = el('option', { value: u.unit, text: t(u.key) });
@@ -285,7 +248,7 @@ export function openCustomRecurrence({ rule, startMs, anchorMs = startMs, weekSt
     monthlySelect.append(
       el('option', {
         value: 'weekday-last',
-        text: t('recurrence.option.monthlyByLastWeekday', {
+        text: t('recurrence.preset.monthlyLast', {
           weekday: WEEKDAYS_LONG[start.getDay()],
         }),
       }),
@@ -317,22 +280,22 @@ export function openCustomRecurrence({ rule, startMs, anchorMs = startMs, weekSt
     },
   });
   const untilInput = untilField.input;
-  const countInput = el('input', {
-    class: 'input rr-num',
-    type: 'number',
+  const countInput = numberInput({
+    class: 'input input--number rr-num',
     min: '1',
     max: '999',
+    step: '1',
     value: String(rule && rule.count != null ? rule.count : 13),
     'aria-label': t('recurrence.field.count'),
   });
 
+  guardNumberInput(countInput, { min: 1, max: 999 });
   const radios = {};
   function endsRadio(value, labelNode) {
-    const input = el('input', { type: 'radio', name: 'rr-ends', value });
-    if (value === endsMode) input.checked = true;
+    const input = radioInput({ name: 'rr-ends', value, checked: value === endsMode });
     input.addEventListener('change', syncEnds);
     radios[value] = input;
-    return el('label', { class: 'rr-ends-row' }, [input, labelNode]);
+    return radioRow(input, labelNode);
   }
   const endsField = el('div', { class: 'field' }, [
     el('span', { class: 'field__label', text: t('recurrence.field.ends') }),
@@ -452,7 +415,7 @@ export function openCustomRecurrence({ rule, startMs, anchorMs = startMs, weekSt
 
 function monthlyWeekdayLabel(start, explicitNth = null) {
   const nth = explicitNth != null ? explicitNth : Math.ceil(start.getDate() / 7);
-  return t('recurrence.option.monthlyByNth', {
+  return t('recurrence.preset.monthly', {
     ord: ordinalLabel(nth),
     weekday: WEEKDAYS_LONG[start.getDay()],
   });
@@ -481,10 +444,9 @@ export function openScopeDialog({ mode = 'edit', allowOne = true, onConfirm }) {
 
   const list = el('div', { class: 'field', role: 'radiogroup', 'aria-label': title });
   options.forEach((opt, i) => {
-    const input = el('input', { type: 'radio', name: 'rr-scope', value: opt.value });
-    if (i === 0) input.checked = true;
+    const input = radioInput({ name: 'rr-scope', value: opt.value, checked: i === 0 });
     input.addEventListener('change', () => (selected = opt.value));
-    list.append(el('label', { class: 'rr-ends-row' }, [input, el('span', { text: t(opt.key) })]));
+    list.append(radioRow(input, el('span', { text: t(opt.key) })));
   });
 
   const dialog = el('form', {
@@ -501,7 +463,8 @@ export function openScopeDialog({ mode = 'edit', allowOne = true, onConfirm }) {
       el('div', { class: 'spacer' }),
       el('button', { class: 'btn', type: 'button', text: t('common.cancel'), on: { click: () => close() } }),
       el('button', {
-        class: `btn ${mode === 'delete' ? 'btn--danger' : 'btn--primary'}`,
+        // 0.9.4（S6 · R2）：删除作用域的确认是最后一步，用实心红；改期等其他模式仍用主色。
+        class: `btn ${mode === 'delete' ? 'btn--danger-solid' : 'btn--primary'}`,
         type: 'submit',
         text: confirmLabel,
       }),

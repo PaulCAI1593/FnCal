@@ -9,7 +9,7 @@ function makeKv() {
   const map = new Map();
   const re = (g) => new RegExp('^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
   return {
-    // Mirrors puter.kv.set's two forms: (key, value) or a batch array of
+    // Mirrors the key-value facade set's two forms: (key, value) or a batch array of
     // { key, value } items (importEvents batches its writes).
     set: async (k, v) => {
       const items = Array.isArray(k) ? k : [{ key: k, value: v }];
@@ -420,10 +420,11 @@ describe('toICS / parseICS', () => {
     // UTC the importer rotates BYDAY MO,SU -> SU,SA; the biweekly WKST anchor
     // must rotate too (MO -> SU) or the whole series lands a week off — the
     // true Google/Apple instants are Jul 12, 18, 26 (and Aug 1, 9, 15).
-    const savedTZ = process.env.TZ;
-    process.env.TZ = 'UTC';
-    try {
-      const ics = [
+    // R43：宿主时区由 `scripts/test.mjs` 固定为 America/New_York；该区下同一
+    // 瞬间同样落在「前一天」，断言与 UTC 下一致。不再在用例里改
+    // `process.env.TZ`——Windows 的 Node 在进程启动后不重读它，写了等于没写，
+    // 结果反而跟着宿主机走。
+    const ics = [
         'BEGIN:VCALENDAR',
         'BEGIN:VEVENT',
         'UID:wkst-rot@test',
@@ -441,10 +442,7 @@ describe('toICS / parseICS', () => {
         .getEventsInRange(new Date(2026, 6, 1).getTime(), new Date(2026, 7, 20).getTime())
         .map((o) => `${new Date(o.start).getMonth() + 1}/${new Date(o.start).getDate()}`);
       expect(dates).toEqual(['7/12', '7/18', '7/26', '8/1', '8/9', '8/15']);
-    } finally {
-      if (savedTZ === undefined) delete process.env.TZ;
-      else process.env.TZ = savedTZ;
-    }
+      // 0.9.29 R43：宿主时区由 `scripts/test.mjs` 统一固定，不再起子进程。
   });
 
   it('round-trips an imported Monday-anchored rule as WKST=MO', () => {
@@ -891,10 +889,10 @@ describe('ORGANIZER / ATTENDEE round-trip', () => {
       'BEGIN:VEVENT',
       'DTSTART:20260720T100000',
       'DTEND:20260720T110000',
-      'UID:abc123@google.com',
+      'UID:abc123@example.com',
       'ORGANIZER;CN=Jane Boss:mailto:jane@corp.com',
       'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=',
-      ' TRUE;CN=Nariman;X-NUM-GUESTS=0:mailto:nj@puter.com',
+      ' TRUE;CN=Nariman;X-NUM-GUESTS=0:mailto:nj@example.com',
       'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Jane B',
       ' oss:mailto:jane@corp.com',
       'SUMMARY:Q3 kickoff',
@@ -905,7 +903,7 @@ describe('ORGANIZER / ATTENDEE round-trip', () => {
     expect(ev.title).toBe('Q3 kickoff');
     expect(ev.organizer).toEqual({ email: 'jane@corp.com', name: 'Jane Boss' });
     expect(ev.guests).toEqual([
-      { email: 'nj@puter.com', name: 'Nariman', status: 'needs-action' },
+      { email: 'nj@example.com', name: 'Nariman', status: 'needs-action' },
       { email: 'jane@corp.com', name: 'Jane Boss', status: 'accepted' },
     ]);
   });

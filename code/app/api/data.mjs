@@ -172,6 +172,8 @@ export function createDataApi({ store, logger = null }) {
       return json(res, 404, { ok: false, code: 'calendar_not_found', message: '目标日历不存在' });
     }
     const meta = await store.readCalendarMeta(calendarId);
+    // 0.8.45 / 0.9.5（复核 P1）：订阅日历（以及任何 readOnly 日历）不接受 REST 导入。
+    // 0.9.4 合并时漏回填这三行，`POST /api/v1/import?calendar=<订阅>` 会 200 写入。
     if (meta && (meta.readOnly === true || meta.subscriptionUrl)) {
       return json(res, 403, { ok: false, code: 'calendar_read_only', message: '订阅日历只读，请在订阅源修改' });
     }

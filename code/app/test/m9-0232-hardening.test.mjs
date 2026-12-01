@@ -1,7 +1,7 @@
 /**
  * 0.2.32（L2 + L3）：账号名严格大小写 + 崩溃/流错误兜底 + 诊断包生命周期尾部
  *
- * 背景（用户 m01405 / m01511）：
+ * 背景（用户）：
  *   1. 诊断包里出现 `PROPFIND /principals/users/PaulCAI/` → 404 与
  *      `PROPFIND /calendars/PaulCAI/` → 207：客户端写了大写用户名，旧代码
  *      `findByUsername` 会 `toLowerCase()`，于是「PaulCAI」被当成 paulcai 放行。

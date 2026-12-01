@@ -2,7 +2,7 @@
 /**
  * M3.5 REST + KV facade tests (port 5297, two accounts; 0.4.22 起 5291 在本机 EACCES)。
  *
- * Verifies the `puter.kv`-shaped surface the web client needs:
+ * Verifies the key-value facade surface the web client needs:
  *   CRUD + prefix list (`cal:evt:*` / `cal:task:*` / `cal:settings` / generic),
  *   If-Match conflict -> 412 {code:'conflict'} with a Chinese message,
  *   per-user isolation (A's keys are invisible in B's session),
@@ -69,7 +69,11 @@ async function login(username, password) {
 async function kv(session, method, pathname, { body, csrf, ifMatch } = {}) {
   const headers = {
     'Content-Type': 'application/json',
-    ...(session ? { Cookie: `caldav_session=${session.session}; caldav_csrf=${session.csrf}` } : {}),
+    // 0.8.31 起 CSRF 是双提交：cookie 或 header 任一匹配即过。
+    // 要测「没有 CSRF」，cookie 里的 `caldav_csrf` 也必须摘掉，否则等于带了 token。
+    ...(session
+      ? { Cookie: `caldav_session=${session.session}${csrf !== false && session.csrf ? `; caldav_csrf=${session.csrf}` : ''}` }
+      : {}),
     ...(csrf !== false && session ? { 'X-CSRF-Token': session.csrf } : {}),
     ...(ifMatch ? { 'If-Match': ifMatch } : {}),
   };
@@ -89,7 +93,7 @@ async function kv(session, method, pathname, { body, csrf, ifMatch } = {}) {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, VAR_DIR);
+  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
 

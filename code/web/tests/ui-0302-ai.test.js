@@ -1,9 +1,9 @@
 /**
  * 0.3.2：AI 页的两处用户反馈。
  *
- *   1. m00746「AI设置修改，直接应用了，应该要点底下的应用按钮才应用」
+ * 1. 「AI设置修改，直接应用了，应该要点底下的应用按钮才应用」
  *      → 服务总开关改为「暂存 → 页脚『应用』才落库」；放弃了就不落库。
- *   2. m00752「MCP连接，也显示json设置」
+ * 2. 「MCP连接，也显示json设置」
  *      → 服务块多一段可直接粘贴的 JSON 配置，含 `Bearer ` 前缀提示，可复制。
  *
  * 断言写调用次数与 DOM 事实，不写「实现了什么函数」，这样回归时能真的变红。
@@ -139,7 +139,7 @@ describe('0.3.2 · AI 页：应用按钮 + MCP JSON 片段', () => {
     const buttons = [...dialog.querySelectorAll('.settings__actions .btn')];
     return buttons[buttons.length - 1];
   };
-  const switchInput = (dialog) => dialog.querySelector('.ai-section--service .switch input');
+  const switchInput = (dialog) => dialog.querySelector('.settings__section--service .switch input');
 
   it('配置片段含 url、type 与带 Bearer 前缀的占位令牌', () => {
     const url = mcpAddress('https://nas.example.com:5581');
@@ -157,7 +157,8 @@ describe('0.3.2 · AI 页：应用按钮 + MCP JSON 片段', () => {
     const dialog = open();
     await openAiTab(dialog);
     const pre = dialog.querySelector('.ai-mcp-json');
-    expect(pre.textContent).toContain('https://<你的地址>/mcp');
+    // 0.9.9（P3）：占位协议跟随页面协议，这里只断言占位符存在。
+    expect(pre.textContent).toMatch(/https?:\/\/<你的地址>\/mcp/);
     expect(pre.textContent).not.toContain('localhost');
     expect(pre.textContent).not.toContain(location.hostname);
   });
@@ -167,7 +168,7 @@ describe('0.3.2 · AI 页：应用按钮 + MCP JSON 片段', () => {
   it('提示写明有独立令牌输入框时只填令牌本体', async () => {
     const dialog = open();
     await openAiTab(dialog);
-    const hints = [...dialog.querySelectorAll('.ai-section--service .ai-hint')]
+    const hints = [...dialog.querySelectorAll('.settings__section--service .ai-hint')]
       .map((n) => n.textContent).join('\n');
     expect(hints).toContain('令牌输入框');
     expect(hints).toContain('不要带 Bearer 前缀');
@@ -249,7 +250,7 @@ describe('0.3.2 · AI 页：应用按钮 + MCP JSON 片段', () => {
   it('提示文案写明 Bearer 前缀、只留本机、不得外传', () => {
     const dialog = open();
     return openAiTab(dialog).then(() => {
-      const hints = [...dialog.querySelectorAll('.ai-section--service .ai-hint')].map((n) => n.textContent).join(' ');
+      const hints = [...dialog.querySelectorAll('.settings__section--service .ai-hint')].map((n) => n.textContent).join(' ');
       expect(hints).toContain('Bearer');
       expect(hints).toContain('本机');
       expect(hints).toContain('不要提交仓库');

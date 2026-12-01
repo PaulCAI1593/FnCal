@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>0.8.8 菜单证据</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css">
+  <link rel="stylesheet" href="/src/styles/base.css">
+  <link rel="stylesheet" href="/src/styles/layout.css">
+  <link rel="stylesheet" href="/src/styles/annual-summary.css">
+  <style>
+    body { margin: 0; min-height: 100dvh; background: var(--bg); }
+    .harness-top { display: flex; align-items: center; justify-content: flex-end; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+    .harness-note { padding: 10px 16px; color: var(--text-2); font-size: 13px; }
+    /* 真机触屏（@media (pointer: coarse)）下 calendar.css 把 .menu-item / .avatar 提到 44px；
+       无头量具不带 coarse 指针，这里按同一组数值模拟手机渲染，便于 390/430 两档度量。 */
+    .avatar { min-width: 44px; min-height: 44px; }
+    .menu-item { min-height: 44px; }
+  </style>
+</head>
+<body>
+  <div class="harness-top">
+    <button class="avatar" type="button" aria-label="账户" aria-haspopup="dialog">P</button>
+  </div>
+  <p class="harness-note">头像菜单展开态（0.8.8）：年度总结换报纸图标（16px 渲染），其余不变。</p>
+  <div id="host"></div>
+  <script type="module">
+    import { icon } from '/src/js/icons.js';
+
+    const items = [
+      ['users', '账号管理'],
+      ['shield', '安全设置'],
+      ['grid', '快捷键'],
+      ['sync', '立即同步'],
+      ['annual-review', '年度总结'],
+      ['download', '检查更新'],
+      ['logout', '登出'],
+    ];
+    const box = document.createElement('div');
+    box.className = 'popover';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', '账户');
+    box.style.minWidth = '240px';
+    box.style.position = 'static';
+    box.style.margin = '8px 16px';
+    const header = document.createElement('div');
+    header.className = 'popover__header';
+    header.innerHTML = '<span class="popover__name">Paul</span><span class="popover__meta">paul@example.com</span>';
+    box.append(header);
+    for (const [name, label] of items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'menu-item' + (name === 'sync' ? ' popover__sync' : '') + (name === 'annual-review' ? ' popover__annual' : '');
+      button.innerHTML = icon(name, { size: 'sm' }) + `<span>${label}</span>`;
+      box.append(button);
+    }
+    document.getElementById('host').append(box);
+  </script>
+</body>
+</html>

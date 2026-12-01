@@ -263,7 +263,7 @@ export function createAiService({
   }
 
   /**
-   * 0.8.28（总监 m01069）：年度总结要用、且**网页侧读同一份 settings** 的三项。
+ * 0.8.28：年度总结要用、且**网页侧读同一份 settings** 的三项。
    *
    * - `weekStartsOn`：0 = 周日开头，1 = 周一开头；
    * - `visibleCalendarIds`：侧栏的显式可见清单（非空则只认这份，空则看每个日历自己的 `visible`）；
@@ -300,7 +300,7 @@ export function createAiService({
     return !meta || meta.visible !== false;
   }
 
-  /* ---------------------------------- 0.8.28：年度总结的点名日历（总监 m01288） */
+  /* ---------------------------------- 0.8.28：年度总结的点名日历 */
 
   /** `calendars` 最多 20 个（与 `list_events` 的 `tags` 同一个上限口径）。 */
   const ANNUAL_CALENDAR_MAX = 20;
@@ -403,12 +403,18 @@ export function createAiService({
    * 任务对外形态（0.8.37 §B）。与 `eventPayload` 同风格：日期一律 ISO，全天任务
    * 另给 `allDayDate`；`notes` 受凭据的「备注」字段掩码约束（与事件 description 同一条）。
    */
-  function taskPayload(credential, task, calendarId) {
+  function taskPayload(credential, task, calendarId, fileUid) {
     const due = Number.isFinite(task.due) ? task.due : null;
+    // 对外 `uid` 一律用**文件 uid**（与 `eventPayload` 同源）：CalDAV 允许资源名与 ICS
+    // UID 不同（外部客户端常写 `<name>@<host>`），若把 ICS 里的 UID 当 uid 返回，客户端
+    // 拿它回头调 get_task / update_task 就会「未找到该任务」（存储层只认文件名）。
+    // ICS 原始 UID 另给 `davUid`，不占用 `uid`。
+    const davUid = String(task.uid || '').trim();
+    const uid = String(fileUid || '').trim()
+      || davUid.replace(/@[^@\s]+$/, '')
+      || String(task.id || '').trim();
     const payload = {
-      // 文件名用的是裸 uid；taskToIcs 会把 UID 行补成 `<uid>@caldav.local`，读回后再去掉，
-      // 否则客户端拿返回值去 get_task / complete_task 会找不到（存储层不允许 `@`）。
-      uid: String(task.uid || task.id || '').replace(/@caldav\.local$/, ''),
+      uid,
       calendarId,
       title: task.title || '',
       due: due === null ? null : isoOf(due),
@@ -421,6 +427,9 @@ export function createAiService({
       lunarRule: lunarRuleViewOf(task),
       recurrence: recurrenceViewOf(task.recurrence),
     };
+    // 客户端写的 UID 与 FnCal 的规范写法（`<文件 uid>@caldav.local`）不同时留下原值，
+    // 便于客户端认回自己的任务；不参与定位。
+    if (davUid && uid && davUid !== `${uid}@caldav.local`) payload.davUid = davUid;
     const masked = maskEventForCredential(credential, { description: task.notes || '' });
     if (masked.description) payload.notes = task.notes;
     return maskEventForCredential(credential, payload);
@@ -854,7 +863,7 @@ export function createAiService({
         access: grantLevel(ctx.credential, meta.id),
         // 0.8.37（任务书 §C）：日历类型 —— calendar（事件）或 vtodo（任务）。
         type: meta.type === 'vtodo' ? 'vtodo' : 'calendar',
-        // 0.8.28（总监 m01069 ②）：`list_calendars` 仍返回全部可读日历，
+        // 0.8.28（②）：`list_calendars` 仍返回全部可读日历，
         // 只多一个只读布尔 —— 该日历在网页侧栏是否**显示**（用户关掉的为 false）。
         // 授权仍是 hidden 优先：这里不会让 hidden 日历出现。
         visible: calendarVisibleFor(meta, resolved.visibleCalendarIds),
@@ -1142,7 +1151,6 @@ export function createAiService({
     throw writeReject('not-writable');
   }
 
-
   async function createEvent(ctx, body) {
     const calendarId = String((body && body.calendarId) || '').trim();
     if (!calendarId) throw invalidError('calendarId', '需要 calendarId');
@@ -1341,7 +1349,7 @@ export function createAiService({
         });
       } catch (err) {
         // 对象没删成就回滚回收站条目，避免「能恢复一条其实还在的日程」。
-        await Promise.resolve(trash.drop(ctx.userId, item.id)).catch(() => {});
+        await Promise.resolve(trash.drop(ctx.userId, item.id, { restoreAttachments: true })).catch(() => {});
         throw err;
       }
       return { applied: true, deleted: true, calendarId: located.calendarId, trashId: item.id, via: 'delete-mode-trash' };
@@ -1365,18 +1373,61 @@ export function createAiService({
     return /^DUE(?:;[^:\r\n]*)?:/im.test(String(content || ''));
   }
 
+  /** 单次定位按 ICS UID 兜底扫描的对象上限（任务书 P4-2：只读、有界）。 */
+  const LOCATE_TASK_SCAN_LIMIT = 500;
+
+  /** 去掉 `@域名` 后缀：`x@caldav.local` 与外部客户端的 `x@fncal.test` 都是这个形状。 */
+  function bareUid(value) {
+    return String(value || '').trim().replace(/@[^@\s]+$/, '');
+  }
+
   async function locateTask(ctx, uid, calendarId) {
     const targets = await targetCalendarsOfType(ctx, calendarId || '', 'vtodo');
     if (!targets) return null;
-    // 兼容两种写法：文件 uid（裸）与 ICS 里的完整 UID（`<uid>@caldav.local`）。
-    const wanted = String(uid || '').trim().replace(/@caldav\.local$/, '');
+    const raw = String(uid || '').trim();
+    if (!raw) return null;
+    // 三种写法按序试：① 原串（文件 uid，或自家老写法 `x@caldav.local` 由 ② 兜住）
+    // ② 去任意 `@域名` 后缀 ③ 扫该任务日历的 ICS UID（CalDAV 允许资源名 ≠ UID）。
+    const candidates = [];
+    for (const value of [raw, bareUid(raw)]) {
+      const v = String(value || '').trim();
+      if (v && !candidates.includes(v)) candidates.push(v);
+    }
     for (const id of targets.ids) {
-      // 与 locateEvent 同理：畸形 uid 不交给存储层，落「未找到」。
+      for (const wanted of candidates) {
+        // 与 locateEvent 同理：畸形 uid 不交给存储层，落「未找到」。
+        try {
+          const object = await aiStore.getObjectFor(ctx.userId, id, wanted);
+          if (object && typeof object.content === 'string') {
+            return { calendarId: id, object, uid: String(object.uid || wanted) };
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+    for (const id of targets.ids) {
+      let objects = [];
       try {
-        const object = await aiStore.getObjectFor(ctx.userId, id, wanted);
-        if (object && typeof object.content === 'string') return { calendarId: id, object };
+        objects = await aiStore.listObjectsFor(ctx.userId, id);
       } catch {
         continue;
+      }
+      const list = (Array.isArray(objects) ? objects : []).slice(0, LOCATE_TASK_SCAN_LIMIT);
+      for (const object of list) {
+        if (!object || typeof object.content !== 'string') continue;
+        let task = null;
+        try {
+          task = await taskFromIcs(object.content);
+        } catch {
+          continue;
+        }
+        if (!task || !task.isTask) continue;
+        const icsUid = String(task.uid || '').trim();
+        if (!icsUid) continue;
+        if (candidates.includes(icsUid) || candidates.includes(bareUid(icsUid))) {
+          return { calendarId: id, object, uid: String(object.uid || '') };
+        }
       }
     }
     return null;
@@ -1440,7 +1491,7 @@ export function createAiService({
         if (done !== null && Boolean(task.done) !== done) continue;
         // 有到期日的落在范围内才算；没有到期日的任务始终返回（不进时间窗判定）。
         if (taskHasDue(object.content) && !range.empty && (task.due < range.startMs || task.due > range.endMs)) continue;
-        tasks.push(withTagPayload(taskPayload(ctx.credential, task, calendarId), tagFields, undefined));
+        tasks.push(withTagPayload(taskPayload(ctx.credential, task, calendarId, object.uid), tagFields, undefined));
       }
     }
     tasks.sort((a, b) => (a.due ? String(a.due) : '\uffff').localeCompare(b.due ? String(b.due) : '\uffff')
@@ -1463,7 +1514,7 @@ export function createAiService({
       calendarId: located.calendarId,
       etag: located.object.etag || null,
       task: withTagPayload(
-        taskPayload(ctx.credential, task, located.calendarId),
+        taskPayload(ctx.credential, task, located.calendarId, located.uid),
         tagFieldsOfText(located.object.content),
         undefined,
       ),
@@ -1532,7 +1583,7 @@ export function createAiService({
         applied: true,
         etag: applied.etag,
         calendarId,
-        task: withTagPayload(taskPayload(ctx.credential, saved, calendarId), null, tagged.tag),
+        task: withTagPayload(taskPayload(ctx.credential, saved, calendarId, uid), null, tagged.tag),
       };
     }
     const proposal = await aiStore.createProposal(ctx.userId, {
@@ -1549,10 +1600,11 @@ export function createAiService({
 
   async function updateTask(ctx, uid, body, { ifMatch = null } = {}) {
     const payload = body || {};
-    // 存储层的文件名用裸 uid；ICS 里的 UID 带 `@caldav.local`，两种写法都接受。
-    uid = String(uid || '').trim().replace(/@caldav\.local$/, '');
+    // 定位容错在 locateTask 里统一做（原串 → 去任意 `@域名` → ICS UID 比对）；
+    // 命中的**文件 uid** 才是存储层与后续写入用的 uid。
     const located = await locateTask(ctx, uid, payload.calendarId || '');
     if (!located) return null;
+    uid = String(located.uid || '').trim() || bareUid(uid);
     await assertWritable(ctx, located.calendarId);
     let current = null;
     try {
@@ -1593,7 +1645,7 @@ export function createAiService({
         applied: true,
         etag: applied.etag,
         calendarId: located.calendarId,
-        task: withTagPayload(taskPayload(ctx.credential, next, located.calendarId), null, tagged.tag),
+        task: withTagPayload(taskPayload(ctx.credential, next, located.calendarId, uid), null, tagged.tag),
       };
     }
     const proposal = await aiStore.createProposal(ctx.userId, {
@@ -1613,10 +1665,10 @@ export function createAiService({
    * 用尽（count / until / 农历表到头）→ 变成已完成，不再推进。
    */
   async function completeTask(ctx, uid, { calendarId = '', note = '' } = {}) {
-    // 存储层的文件名用裸 uid；ICS 里的 UID 带 `@caldav.local`，两种写法都接受。
-    uid = String(uid || '').trim().replace(/@caldav\.local$/, '');
+    // 定位容错在 locateTask 里统一做；写入用命中的文件 uid。
     const located = await locateTask(ctx, uid, calendarId);
     if (!located) return null;
+    uid = String(located.uid || '').trim() || bareUid(uid);
     await assertWritable(ctx, located.calendarId);
     let current = null;
     try {
@@ -1661,7 +1713,7 @@ export function createAiService({
         calendarId: located.calendarId,
         completed: merged.done,
         advanced: next !== null,
-        task: taskPayload(ctx.credential, merged, located.calendarId),
+        task: taskPayload(ctx.credential, merged, located.calendarId, uid),
       };
     }
     const proposal = await aiStore.createProposal(ctx.userId, {
@@ -1677,10 +1729,10 @@ export function createAiService({
   }
 
   async function deleteTask(ctx, uid, { calendarId = '', note = '' } = {}) {
-    // 存储层的文件名用裸 uid；ICS 里的 UID 带 `@caldav.local`，两种写法都接受。
-    uid = String(uid || '').trim().replace(/@caldav\.local$/, '');
+    // 定位容错在 locateTask 里统一做；回收站与删除写用命中的文件 uid。
     const located = await locateTask(ctx, uid, calendarId);
     if (!located) return null;
+    uid = String(located.uid || '').trim() || bareUid(uid);
     await assertWritable(ctx, located.calendarId);
     let current = null;
     try {
@@ -1723,7 +1775,7 @@ export function createAiService({
           credentialId: ctx.credential.id,
         });
       } catch (err) {
-        await Promise.resolve(trash.drop(ctx.userId, item.id)).catch(() => {});
+        await Promise.resolve(trash.drop(ctx.userId, item.id, { restoreAttachments: true })).catch(() => {});
         throw err;
       }
       return { applied: true, deleted: true, calendarId: located.calendarId, trashId: item.id, via: 'delete-mode-trash' };
@@ -1879,11 +1931,11 @@ export function createAiService({
     try {
       const saved = await aiStore.acceptProposal(ctx.userId, proposal.id, { decidedBy: 'agent' });
       if (item && saved && saved.missing) {
-        await Promise.resolve(trash.drop(ctx.userId, item.id)).catch(() => {});
+        await Promise.resolve(trash.drop(ctx.userId, item.id, { restoreAttachments: true })).catch(() => {});
       }
       return saved;
     } catch (err) {
-      if (item) await Promise.resolve(trash.drop(ctx.userId, item.id)).catch(() => {});
+      if (item) await Promise.resolve(trash.drop(ctx.userId, item.id, { restoreAttachments: true })).catch(() => {});
       throw err;
     }
   }
@@ -1934,12 +1986,12 @@ export function createAiService({
     const to = Math.min(yearBounds.to, bounds.endMs);
     const clipped = from > yearBounds.from || to < yearBounds.to;
 
-    // 0.8.28（总监 m01069 ②）：MCP 的年度总结与网页接口同口径——只统计「显示中」的日历。
+    // 0.8.28（②）：MCP 的年度总结与网页接口同口径——只统计「显示中」的日历。
     // 网页侧 `web/src/js/annual-summary.js` 只把当前开启的日历传给 `/api/v1/annual-summary`；
     // 这里按同一条规则（显式清单优先，否则看每个日历的 visible）在统计前过滤。
     const settings = await annualUserSettings(ctx);
     const readableCalendars = await listCalendars(ctx, settings);
-    // 0.8.28（总监 m01288）：调用方点名日历 → 统计范围 = 点名 ∩ 凭据可读，**点名优先于网页开关**。
+    // 0.8.28：调用方点名日历 → 统计范围 = 点名 ∩ 凭据可读，**点名优先于网页开关**。
     // 没点名 → 走默认口径（可读 ∩ 开关）。点名里有解析不到的 → 结构化失败、零渲染。
     const requested = requestedCalendarNames({ calendars: calendarsArg, calendar: calendarArg });
     let calendars;
@@ -2010,7 +2062,7 @@ export function createAiService({
       return null;
     };
 
-    // 0.8.28（总监 m01069 ①）：重点色与「一周从哪天开始」都取自同一份 settings（已在上方读过）。
+    // 0.8.28（①）：重点色与「一周从哪天开始」都取自同一份 settings（已在上方读过）。
     const accent = settings.accentColor;
     const weekStartsOn = settings.weekStartsOn;
 
@@ -2055,6 +2107,9 @@ export function createAiService({
     // 0.8.37（任务书 §B）：任务五件套（列表 / 单条 / 新建 / 修改 / 完成推进 / 删除）
     listTasks,
     getTask,
+    // 0.9.9（P5）：附件删除预检要拿到任务对象本身（内容里有 DUE 与绑定目录），
+    // 与四个任务写工具共用同一套 uid 容错规则，不另写一份定位逻辑。
+    locateTaskObject: locateTask,
     createTask,
     updateTask,
     completeTask,

@@ -98,7 +98,7 @@ export function ensureFonts(canvas) {
  *   { ok: false, reason: 'no-fonts' }         vendored 字体缺失或注册失败
  *   { ok: false, reason: 'missing-glyphs', chars }  卡片文本有字在字体里没有字形
  *
- * 缺字检查按总监 2026-11-14 口径：渲染前把卡片全部文本逐字查 cmap，
+ * 缺字检查按 2026-11-14 口径：渲染前把卡片全部文本逐字查 cmap，
  * 缺一个字就改走 SVG（返回里写明），绝不让位图出现豆腐块。
  */
 export function renderAnnualCardPng(lib, model, { width, height } = {}) {

@@ -41,7 +41,7 @@ function readList(node) {
   return [...node.querySelectorAll('.agenda__day')].map((d) => ({
     day: Number(d.querySelector('.agenda__date-num').textContent),
     rows: [...d.querySelectorAll('.agenda__event')].map((r) => [
-      // 0.7.17（总监 m00333）：跨天标注搬进时间列，时间列的文本现在含「（第 n/m 天）」。
+      // 0.7.17：跨天标注搬进时间列，时间列的文本现在含「（第 n/m 天）」。
       // 这些用例只断言时间本身，先摘掉标注节点再读（标注另有专门用例）。
       (() => {
         const t = r.querySelector('.agenda__event-time').cloneNode(true);
@@ -87,7 +87,7 @@ describe('agenda view — multi-day events', () => {
     };
     const { node } = renderAgenda(makeCtx([deploy]));
     expect(readList(node)).toEqual([
-      // 0.8.25（总监 m03093）：跨天行的可见时间按当天日界截到 00:00，不印日期。
+      // 0.8.25：跨天行的可见时间按当天日界截到 00:00，不印日期。
       { day: 18, rows: [['下午11:00-上午12:00', 'Late night deploy']] },
       // Present from midnight on the 19th — the original 11 PM start would file
       // a row under the 19th claiming it begins the night before. The end is
@@ -97,7 +97,7 @@ describe('agenda view — multi-day events', () => {
   });
 
   it('stops a cross-midnight event at the day boundary, without naming the end date', () => {
-    // 0.8.25（总监 m03093）：用户 m01149 截图桌面出现「15:45-10月25日 03:45」。
+    // 0.8.25：用户 截图桌面出现「15:45-10月25日 03:45」。
     // 现在可见文本一律按当天日界截到 00:00，日期只留在 aria-label 里。
     const ev = {
       id: 'e',
@@ -159,19 +159,19 @@ describe('agenda view — multi-day events', () => {
       reminders: [],
     };
     const { node } = renderAgenda(makeCtx([ev]));
-    // 0.8.25（总监 m03093）：可见时间只到当天日界，没有日期，也没有多余的空白。
-    // 0.7.17（总监 m00333）：跨天标注搬进时间列，时间列文本尾部带「（第 1/2 天）」。
+    // 0.8.25：可见时间只到当天日界，没有日期，也没有多余的空白。
+    // 0.7.17：跨天标注搬进时间列，时间列文本尾部带「（第 1/2 天）」。
     // 这里只断言时间本身，取时间列的 `.agenda__event-time-text`；标注单独断言。
     const timeEl = node.querySelector('.agenda__event-time');
     const textEl = timeEl.querySelector('.agenda__event-time-text') || timeEl;
     expect(textEl.textContent).toBe('下午10:30-上午12:00');
-    // 0.8.21（总监 m02593）：时间列（窄屏显示）用紧凑文案「第1/2天」，名称行仍用完整文案。
+    // 0.8.21：时间列（窄屏显示）用紧凑文案「第1/2天」，名称行仍用完整文案。
     expect(timeEl.querySelector('.agenda__event-daypart--time').textContent).toBe('第1/2天');
     expect(node.querySelector('.agenda__event-main .agenda__event-daypart--name').textContent).toBe('（第 1/2 天）');
   });
 
-  // 0.7.17（总监 m00333）：非全天跨天行的标注挂时间列，时间在上、标注在下。
-  // 0.7.21（总监 m02610）：宽屏那份回名称行右侧（`--name`），窄屏那份在时间列
+  // 0.7.17：非全天跨天行的标注挂时间列，时间在上、标注在下。
+  // 0.7.21：宽屏那份回名称行右侧（`--name`），窄屏那份在时间列
   // （`--time`）；两份都渲染，显示由 CSS 520px 断点切换。
   it('非全天跨天行：窄屏标注在时间列（时间在上、标注在下），宽屏那份在名称行', () => {
     const ev = {
@@ -345,7 +345,7 @@ describe('agenda view — the empty state', () => {
   });
 });
 
-describe('agenda view — 「今天」定位（0.7.18，总监：日程列表点今天定位）', () => {
+describe('agenda view — 「今天」定位（0.7.18）', () => {
   const todayEvent = {
     id: 'today',
     title: 'Today standup',
@@ -422,7 +422,7 @@ describe('agenda view — 「今天」定位（0.7.18，总监：日程列表点
   });
 });
 
-describe('「今天」入口接线（0.7.18，总监）', () => {
+describe('「今天」入口接线（0.7.18）', () => {
   // 沙箱里不能用 `new URL(..., import.meta.url)`：vite 的 asset 插件会 spawn EPERM。
   const HERE = path.dirname(fileURLToPath(import.meta.url));
   const appJs = fs.readFileSync(path.join(HERE, '..', 'src', 'js', 'app.js'), 'utf8');

@@ -307,45 +307,6 @@ body.is-reordering {
   line-height: 1.6;
   color: var(--text-3);
 }
-/* 0.8.46：订阅日历的同步设置（日历设置弹窗内，仅订阅日历显示）。 */
-.cal-subscription {
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.cal-sub-status {
-  margin: 0 0 8px;
-}
-.cal-sub-url {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.cal-sub-url .input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.cal-sub-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-}
-.cal-sub-interval {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.cal-sub-label {
-  color: var(--text-2);
-  font-size: var(--fs-base);
-  white-space: nowrap;
-}
-.cal-sub-interval .input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
 .cal-desc {
   resize: vertical;
   min-height: 66px;
@@ -472,6 +433,20 @@ body.is-reordering {
 .cal-select__list[hidden] {
   display: none;
 }
+/* 日历选择框（触发器与下拉项）的色点。
+   不能复用 .chip__dot：views.css 里 .chip__dot 是全局 display:none（0.7.8 起月视图
+   圆点由左侧 3px 色条取代），复用会让日历下拉与触发器前面的颜色点一起被隐藏。 */
+.cal-select__dot {
+  /* 0.9.38 R67：必须是可设宽高的盒子。原先没有 display，作为行内元素时
+     width/height 被忽略 → CalDAV 表格名称列（block 容器）里的色点宽高为 0、
+     真机看不见；flex 容器（下拉项）里因 flex item 块化才正常。 */
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
 .cal-select__item {
   display: flex;
   /* 0.7.1：同一类压缩坑——.cal-select__list 是 flex column + max-height + 滚动，
@@ -551,12 +526,13 @@ body.is-reordering {
    - 选中页签与内容面板连成一体：底边透明 + margin-bottom:-1px 压住面板上沿线；
    - 未选中：surface-2 底 + 下沿分隔线；hover：surface-3。 */
 .settings__tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
   gap: 0;
   padding: 0;
   max-width: 100%;
-  align-self: flex-start;
+  align-self: stretch;
   overflow: visible;
   background: none;
   border-radius: 0;
@@ -564,14 +540,19 @@ body.is-reordering {
   border-bottom: 1px solid var(--border);
   /* 与下方内容面板的 12px 间距抵消，只留 1px 叠边，形成「贴在一起」的接缝。 */
   margin-bottom: -13px;
+  /* 0.9.12（P8-2）：页签条是固定高度的 flex 项，窄屏（390）内容再长也不许被压扁。 */
+  flex: 0 0 auto;
 }
 .settings__tabs button {
   position: relative;
   height: auto;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 clamp(6px, 1.6vw, 14px);
   line-height: 1.25;
   white-space: nowrap;
+  text-align: center;
   overflow: visible;
   border: 1px solid var(--border);
   border-radius: 8px 8px 0 0;
@@ -601,7 +582,7 @@ body.is-reordering {
     min-height: 44px;
   }
 }
-/* 0.5.22（用户 m00535 / m00549）：设置弹窗页脚收成「按钮行 + 左侧两行小块」。
+/* 0.5.22（用户）：设置弹窗页脚收成「按钮行 + 左侧两行小块」。
    旧结构（常驻提示句 + 右对齐版本号与关于区、提示与版本同行）整体撤掉，不留死样式。 */
 .settings__foot {
   display: flex;
@@ -719,40 +700,351 @@ body.is-reordering {
   max-height: min(70vh, 560px);
   overflow-y: auto;
   padding-right: 2px;
+  /* 0.9.12（P8-2，0.9.8 显示审计 390-03-settings）：页签条与内容区在
+     `.settings__body` 这个 flex 列里，窄屏时两者都被压缩——页签高只剩 12px、
+     内容只剩 29px。页签条不缩（下面一条 `flex: 0 0 auto`），内容区吃掉剩余高度
+     并在内部滚动（`min-height: 0` 允许缩到剩余高度以下再滚），页脚因此不再盖住
+     最后一行的「显示周数」。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .settings__page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
   /* 0.2.9（用户 7）：页签与内容之间留出正常间距。页签保留 -13px 的叠边造型
      （接缝不变），间距由面板内 padding 给——三个页签共用这一个类。 */
-  padding-top: 20px;
+  padding-top: var(--sp-5);
 }
 .settings__page[hidden] {
   display: none;
 }
+/* 0.9.9 §1/§3（design/0.9.9-设置页排版语言.md）：设置区统一「分页线」结构。
+   一套骨架：settings__page > settings__section > (section-title + row)，节与节之间 1px 线，
+   不用卡片（不出现 background + border + border-radius 组合）。 */
+.settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.settings__section + .settings__section {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+/* 0.9.14（规格2裁定 3）：子节（备份大项内 5 节）不画大节分隔线，间距交给父节 gap。 */
+.settings__section--sub {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+/* 0.9.16（B2 规格 §2.4）：相邻子节之间的横线要压掉。上面「.settings__section + .settings__section」
+   权重 0,2,0，单靠 .settings__section--sub（0,1,0）压不住；子节元素同时带 .settings__section，
+   所以补一条同权重选择器（.settings__section + .settings__section--sub）放在后面就够。 */
+.settings__section--sub,
+.settings__section + .settings__section--sub {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.settings__section-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+/* 0.9.16（B2 规格 §2.4 / §7-2）：子节标题降一行档（--fs-base / 600 / --text-2），
+   与大节标题 --fs-md 区分层级；不再与父级同款。 */
+.settings__section-title--sub {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.settings__section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-height: 44px;
+}
+.settings__section-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+/* 无标题的容器（凭据列表、服务块正文）：内容直接纵向排列，间距与节一致。 */
+.settings__section > div:not([class]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+/* 0.9.9 §4：复选行（原 backup__check）与缩进子区（原 backup__fields）。 */
+.settings__checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+.settings__checkbox input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  flex: none;
+}
+.settings__sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  /* 与控件列对齐：标签列 112 + 列间 12。 */
+  padding-left: 124px;
+}
 .settings__row {
   display: grid;
+  /* 0.9.9 §4：标签列全库唯一字面量 112px（原 backup__label 的 96px 并入）。 */
   grid-template-columns: 112px minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
+  gap: var(--sp-3);
+  /* 0.9.13 §3：长标签折行后首行要与控件首行对齐，行容器不再垂直居中。 */
+  align-items: start;
   min-height: 36px;
 }
 .settings__label {
   font-size: var(--fs-base);
   color: var(--text-2);
+  /* 0.9.13 §3：(36 − 20) / 2 = 8，标签首行中线与 36px 控件中线同高。 */
+  line-height: 20px;
+  padding-top: 8px;
+}
+/* 0.9.16（B3 规格 §3）：设置网格的空标签占位——只占标签列宽（12px 列间距由 grid gap 给），
+   不画内容、不发音；状态句因此与同列值控件左缘对齐。 */
+.settings__label--empty {
+  min-height: 20px;
+}
+/* 0.9.25 R16：设置行的纯文本值（如「任务日历」的日历名）与标签同基线；
+   标签是 padding-top 8 + 行高 20，值照抄，首行中线才对得上。 */
+.settings__value {
+  padding-top: 8px;
+  line-height: 20px;
 }
 .settings__control {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   min-width: 0;
 }
 .settings__control .select {
   width: 100%;
 }
-.settings__hint {
+/* 0.9.25（R20）：自动备份五个控件（周期 / 时间 / 星期 / 每 N 天 / 保留份数）
+   统一 132×36、左缘对齐；≤520 单列铺满。只在本作用域生效，不改全局
+   `.settings__row .input--number`（96px）与附件配额宽度。 */
+.backup-schedule .settings__control {
+  align-items: flex-start;
+}
+.backup-schedule .settings__control > * {
+  width: 132px;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+@media (max-width: 520px) {
+  .backup-schedule .settings__control > * {
+    width: 100%;
+  }
+  /* 与上面那条同权重，写在后面，窄屏把保留数量也拉回整行宽。 */
+  .backup-schedule .settings__control > .input--number {
+    width: 100%;
+  }
+}
+/* 0.9.26 R31：保留数量是数字框，但这一行要跟上面三个控件同宽同左缘。
+   `.settings__row .input--number`（96px，见下方）与上面的 132px 同权重且写在
+   后面，会把数字框单独压窄；这里用本作用域更高权重盖住，不动全局窄档，
+   附件配额等别的数字框不受影响。≤520 仍由上面的单列铺满。 */
+.backup-schedule .settings__control > .input--number {
+  width: 132px;
+}
+/* 0.9.17 U8（规格 §5.2）：值列是 column flex，子项默认 stretch 会把 inline-flex 的
+   分段底板拉到整列宽（批次截图里最右按钮右侧的空白）。让底板按内容宽左贴值列起线；
+   编辑器来源分段自带 width:100%，不在这个容器里，不受影响。 */
+.settings__control > .segmented {
+  align-self: flex-start;
+}
+/* 0.9.13 §1：设置区单行控件统一 36px（base.css 的 38px 留给非设置弹窗）。 */
+.settings__row .input,
+.settings__row .select {
+  height: 36px;
+  width: 100%;
+  min-width: 0;
+}
+/* 0.9.13 §2-2：数字框定宽 96px（原 120px 与 flex 1 1 12em 两套废止）。 */
+.settings__row .input--number {
+  width: 96px;
+  text-align: left;
+}
+/* 0.9.13 §2-4：时间框定宽 132px。 */
+.settings__row .input[type='time'] {
+  width: 132px;
+}
+/* 0.9.17 U6（规格 §3.2）：备份时间改用站内 TimeField 后，容器与原生时间框同宽 132px；
+   输入框由 .settings__row .input 的 36px 高 / 100% 宽继承，不再单独写尺寸。 */
+.settings__row .time-field {
+  width: 132px;
+}
+/* 0.9.13 §3：设置行内的复选/单选行容器回到 36px 行高（触屏 44 由 hover:none 块兜）。 */
+.settings__row .settings__checkbox {
+  min-height: 36px;
+}
+/* 0.9.13 §3：短控件（开关 24 / 复选盒 24 / 分段块 30）在 36px 行内居中对齐。 */
+.settings__control > .switch,
+.settings__control > .settings__checkbox,
+.settings__control > .settings__chips,
+.settings__control > .segmented {
+  margin-top: 6px;
+}
+/* 0.9.30 R56（用户 2026-11-26）：三行限额统一「小标题｜开关｜数字框｜单位切换」四列。
+   小标题是 .settings__label（网格第一列），后三列由 .settings__limit 这套 grid 对齐；
+   三行的 grid 与父级同宽，所以同一槽位在行与行之间同宽同左缘。
+   数字框按槽位铺满（不再用 96px 窄档），免得「每用户附件配额」被压窄；
+   96px 窄档只留给组外的独立数字框。 */
+.settings__limit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--sp-2);
+  align-items: center;
+  min-width: 0;
+  min-height: 36px;
+}
+.settings__limit-slot {
+  min-width: 0;
+}
+.settings__limit-slot--toggle {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+.settings__limit-slot--toggle > .switch {
   margin: 0;
+}
+.settings__limit-slot--value > .input-with-unit {
+  width: 100%;
+}
+/* (0,3,0) 压过 .settings__row .input--number 的 96px 定宽。 */
+.settings__row .settings__limit-slot--value .input {
+  width: 100%;
+  min-width: 0;
+}
+.settings__limit-slot--unit > .segmented {
+  flex: none;
+  align-self: center;
+  margin: 0;
+}
+.settings__limit-slot--unit .segmented button {
+  min-width: 44px;
+  padding: 0 var(--sp-2);
+}
+.settings__limit-hints {
+  margin-top: var(--sp-1);
+}
+/* 0.9.30 R56：320px 窄屏下四列仍在一行，只收间距与单位按钮内边距，不压字号。 */
+@media (max-width: 360px) {
+  .settings__limit {
+    column-gap: var(--sp-1);
+  }
+  .settings__limit-slot--unit .segmented button {
+    min-width: 38px;
+    padding: 0 6px;
+  }
+}
+/* 0.9.14 §10：开关 + 同一行文字的唯一写法。文字行盒 24px = 开关高，两者都
+   flex-start，所以首行中线 = 开关中线（单行时与 center 等价，折两行时仍对
+   首行而不是整段中点）。开关固定 40×24 且 flex:none，文字换行不拉伸它。
+   全库只有「任务合并同步」这一处是开关与文字同文本流，其它 .switch 在网格
+   两列结构里，不套这条。 */
+.settings__switch-row {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.settings__switch-row > .switch {
+  flex: none;
+  width: 40px;
+  height: 24px;
+}
+.settings__switch-row > span {
+  line-height: 24px;
+}
+/* 0.9.16（B2 规格 §2.1）：备份域的开关行走设置网格——标签列 + 值列，开关独占值列、
+   从值列左缘起排。值列默认是纵向 flex，这里改成横向、纵向贴首行；开关尺寸仍由
+   base.css 的 .switch 唯一决定，不在这里重复 40×24。 */
+.settings__switch-row__control {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--sp-2);
+}
+/* 0.9.13 §4：文件选择自绘（原生 input 仍 focusable，视觉走按钮 + 文件名）。 */
+.settings__file {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  min-width: 0;
+  cursor: pointer;
+}
+.settings__file__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 36px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.settings__file__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-base);
+  color: var(--text-2);
+}
+.settings__file__name[data-empty='true'] {
+  color: var(--text-3);
+}
+.settings__file__clear {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-sm);
+}
+.settings__file:has(.settings__file__input:focus-visible) .settings__file__btn {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .settings__file:hover .settings__file__btn {
+    background: var(--surface-2);
+    border-color: var(--gray-300);
+  }
+}
+/* 节内直属辅文：纵向间距由 section 的 gap 给，不再叠 margin（否则 12+8 抖动）。 */
+.settings__section > .settings__hint {
+  margin-top: 0;
+}
+.settings__hint {
+  margin: var(--sp-2) 0 0;
   font-size: var(--fs-sm);
   color: var(--text-3);
   /* 0.2.10（1-8）：周数口径说明是两条独立句子，各自成行（\n 生效），
@@ -762,10 +1054,72 @@ body.is-reordering {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+/* 0.9.22 R9：测试可写的结果由按钮本体表达（用户 2026-11-25 定稿）。
+   只认 ok/fail 两态换底色 + 白字；其它 data-state（如授权行的 unknown/warn）不上色。
+   折行由行内既有的 `.folder-field__row .btn` nowrap 规则保底，这里不重复。 */
+.settings__btn[data-state='ok'] {
+  background: var(--success-ink);
+  border-color: var(--success-ink);
+  color: #fff;
+}
+.settings__btn[data-state='fail'] {
+  background: var(--danger-ink);
+  border-color: var(--danger-ink);
+  color: #fff;
+}
+/* 0.9.6 §一·2：附件页签顶部的只读用量行 + 每用户软配额。 */
+.attachment-usage__text {
+  font-variant-numeric: tabular-nums;
+}
+/* 0.9.18 N5：这行值列是多行（用量 + 关联文件夹说明），`.settings__row--split`
+   的 `align-items:center` 会把标签拉到中段。只在这一行改回顶端对齐，标签 8px
+   上内边距与值列首行提示的 8px 上边距对齐；提示行高取 20px（与标签一致）保证
+   首行同基线。`.settings__row--split` 全局仍居中，供「周数算法」等单行行使用。 */
+/* 0.9.19 O4（2026-11-24 23:48 纠正）：单类 `.attachment-usage` 与
+   `.settings__row--split{alignment:center}` 同为 0-1-0 且排在后者之前，center 赢 ——
+   N5 的 start 与本批 v1 的 baseline 都没生效。选择器必须提到 0,2,0；
+   `.settings__row--split` 全局仍 center（「周数算法」等单行行继续居中）。
+   对齐机制：标签字号 --fs-base、值列首行 --fs-sm，盒顶相同但字形顶不同；
+   基线对齐让两侧首行基线完全相同，提示去掉自带 8px 上边距，行距交给值列 row-gap。 */
+.settings__row--split.attachment-usage {
+  align-items: baseline;
+}
+/* 0.9.22 R7：值列提示行字号与标签同档（--fs-base），行高按 1.6；上边距归零，
+   避免基线对齐后再叠 8px。字号相同后首行字形高度也一致，基线对齐只负责兜住
+   多行值列的首行。全局 .settings__hint 仍是 --fs-sm，只在本行提档。 */
+.attachment-usage .settings__hint {
+  margin-top: 0;
+  font-size: var(--fs-base);
+  line-height: 1.6;
+}
+/* 0.9.28 R36（用户 2026-11-26）：同一块里「配额 5 GB，已用 0%。」这句比上一行小一号。
+   R7 已把本块的提示行提到 --fs-base，这句跟着提档，别一个小一个大。只在本作用域改，
+   全局 `.settings__quota-warn`（--fs-sm）不动，分享弹窗等处不受影响。 */
+.attachment-usage .settings__quota-warn {
+  font-size: var(--fs-base);
+  line-height: 1.6;
+}
+/* 0.9.19 O4：值列 `.settings__control--inline` 桌面是 row、窄屏是 column，全局给的
+   `align-items:center` 会让多行值列整体居中。只在本行改 flex-start，块距用 --sp-2
+   与标签行高配平；`.settings__control--inline` 全局不动。 */
+.settings__row--split.attachment-usage .settings__control--inline {
+  align-items: flex-start;
+  row-gap: var(--sp-2);
+}
+.settings__quota-warn {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.settings__quota-warn[data-state='danger'] {
+  color: var(--danger-ink);
+}
 .settings__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 /* 0.2.20（E16）：「周数算法」一行左右排——左边分段控件、右边说明跟着选中项切换
    （原来说明是两行恒显的大段文字，占了三行高）。窄屏可上下排。 */
@@ -807,13 +1161,13 @@ body.is-reordering {
 .settings__segmented {
   align-self: flex-start;
 }
-/* 0.6.4（用户 m00800）：设置页与账号与安全页首的头像/显示名小块删除
+/* 0.6.4（用户）：设置页与账号与安全页首的头像/显示名小块删除
    （`.settings__account` / `.settings__avatar` / 账户名与用户名四组规则已撤），
    页内直接从第一个 section 开始，间距由 .settings__page 的 padding-top 给。 */
 .settings__inline {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .settings__inline .input {
   flex: 1;
@@ -826,15 +1180,50 @@ body.is-reordering {
   color: var(--text-3);
 }
 
-/* 手机：页签可横滑、字段单列（规范 §5 / 移动端要求）。 */
+/* 手机：页签可横滑（规范 §5 / 移动端要求）。 */
 @media (max-width: 520px) {
-  .settings__row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    align-items: start;
-  }
   .settings__pages {
     max-height: none;
+  }
+}
+
+/* 0.9.13 §3：≤430px 行改单列——标签在上、控件占满整行（360/390/412/430 视口）。 */
+@media (max-width: 430px) {
+  .settings__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-2);
+    align-items: start;
+  }
+  .settings__label {
+    padding-top: 0;
+  }
+  .settings__sub {
+    padding-left: 0;
+  }
+  /* 0.9.19 O4（2026-11-24 23:48 纠正）：单列时标签在上、值列在下，不做基线对齐
+     （否则标签会跟着下面第一行下沉）；选择器同样提到 0,2,0，否则被桌面那条 0-2-0 压住。 */
+  .settings__row--split.attachment-usage {
+    align-items: start;
+  }
+}
+
+/* 0.9.9 §6：触屏按输入能力判断（hover:none），只扩命中区，轨道/控件视觉尺寸不变。
+   桌面（hover:hover）保持 36px 密度。 */
+@media (hover: none) {
+  .settings__row {
+    min-height: 44px;
+  }
+  .settings__section-head,
+  .settings__checkbox {
+    min-height: 44px;
+  }
+  .settings__tabs button,
+  .settings__section .segmented button,
+  .tag-table__action,
+  /* 0.9.30 R56：限额行（开关列 + 单位切换）的命中区同样只扩到 44px。 */
+  .settings__limit,
+  .settings__limit-slot--toggle {
+    min-height: 44px;
   }
 }
 
@@ -1410,6 +1799,13 @@ label,
   height: 28px;
   font-size: var(--fs-sm);
 }
+/* 0.9.4（S6 · B）：触屏下搜索日期 / 清除的命中区 ≥44；鼠标端保持 32 / 28，不变松。 */
+@media (pointer: coarse) {
+  .search__date-btn,
+  .search__filter-clear {
+    height: 44px;
+  }
+}
 .search__count {
   padding: 6px 16px 2px;
   font-size: var(--fs-sm);
@@ -1581,6 +1977,13 @@ label,
   .settings__control > .switch + .settings__hint {
     margin-top: 10px;
   }
+  /* 0.9.6 §一·2：附件页签的配额开关只扩命中区（轨道仍 40×24）。
+     0.9.26 R30：GB 数字框改成与 40、20 同款单行（设置行标准 36px 高），原先靠
+     外层 `.attachment-quota__gb-wrap` 留白把命中区抬到 ≥44 的做法随小标签一起删除，
+     三个数字框保持同一高度与同一左缘。 */
+  .attachment-quota .switch input {
+    inset: -10px -2px;
+  }
   /* 0.5.3（S1）：迷你月历是 7 列 × 6 行的密集日期网格，.mini__cell 带 aspect-ratio:1
      （layout.css `.mini__cell`）；触屏再抬 min-height:44px 会把格子撑成 44×44，
      7 列 308px 超出侧栏 207px 可用宽，被 .sidebar{overflow:hidden} 裁掉最右两列
@@ -1715,7 +2118,7 @@ label,
 }
 
 /* ---- 设置 → CalDAV 页里的日历表格块（0.6.4：原「日历」页签整块并入） ---- */
-/* 0.6.4（用户 m00800）：日历表格搬到 CalDAV 页最上面，原页面级的第二层滚动撤掉——
+/* 0.6.4（用户）：日历表格搬到 CalDAV 页最上面，原页面级的第二层滚动撤掉——
    滚动统一交给 .settings__pages 一层，工具条与表格各自按内容高度排。 */
 .settings__cal-table {
   display: flex;
@@ -1727,53 +2130,9 @@ label,
   flex: 0 0 auto;
   margin-bottom: 0;
 }
-/* 0.8.47（任务书 §八）：系统日历历史数据为 hidden 时的警示行（不改排布，只占一整行）。 */
-.cal-table__row--warn {
-  grid-template-columns: 1fr auto;
-  min-height: 36px;
-  cursor: default;
-  background: var(--surface-2);
-}
-.cal-table__warn-text {
-  white-space: normal;
-  color: var(--warn-ink, var(--text-2));
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-.cal-table__warn-action {
-  justify-self: end;
-  white-space: nowrap;
-  overflow: visible;
-}
-.cal-table__warn-fix {
-  font-size: var(--fs-sm);
-  min-height: 28px;
-  padding: 0 10px;
-}
 .settings__cal-table .cal-table__dav-hint {
   flex: 0 0 auto;
   margin: 0;
-}
-/* 0.8.48（任务书 5.1）：合并开启时任务日历权限禁用占位 + 行下一行小字。 */
-.cal-table__cell--merged {
-  grid-auto-flow: row;
-  row-gap: 2px;
-}
-/* 合并行：小字跨整行，行高改为两行（不再裁成省略号）。 */
-.cal-table__row--merged {
-  align-content: center;
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-/* 小字跨整行，避免在 148px 权限列里折成三行。 */
-.cal-table__row .cal-table__dav-hint--row {
-  grid-column: 1 / -1;
-  margin-top: -2px;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  font-size: var(--fs-sm);
-  line-height: 1.35;
 }
 .cal-table__toolbar {
   display: flex;
@@ -1842,7 +2201,6 @@ label,
   display: grid;
   /* 0.2.2（⑥）/ 0.2.3 B3：名称弹性、后两列固定窄宽；表头与数据行同一套 grid。
      表头「CalDAV 权限」单行不换行不裁切（列宽按最长表头给足）。 */
-  /* 0.8.47（任务书 §九）：列改为「名称 | 类型 | CalDAV 权限」，类型列固定 84px。 */
   grid-template-columns: minmax(160px, 1fr) 84px 148px;
   align-items: center;
   gap: 8px;
@@ -1881,6 +2239,23 @@ label,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 0.9.38 R67（用户真机：CalDAV 表格名称前没有色点）：名称列原来是普通 block，
+   色点作为行内元素宽高为 0。这里改成 flex，色点固定 8px，名称按钮拿剩余宽度并省略。 */
+.cal-table__cell--name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cal-table__name {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
 .cal-table__cell--dav {
   justify-content: flex-end;
 }
@@ -1910,6 +2285,50 @@ label,
   :root:not([data-theme='light']) .kind-pill--task { background: #251F3D; color: #B3A2F2; }
   :root:not([data-theme='light']) .kind-pill--subscription { background: #14302C; color: #6FC9BB; }
 }
+/* 0.8.47（任务书 §八）：系统日历历史数据为 hidden 时的警示行（不改排布，只占一整行）。 */
+.cal-table__row--warn {
+  grid-template-columns: 1fr auto;
+  min-height: 36px;
+  cursor: default;
+  background: var(--surface-2);
+}
+.cal-table__warn-text {
+  white-space: normal;
+  color: var(--warn-ink, var(--text-2));
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.cal-table__warn-action {
+  justify-self: end;
+  white-space: nowrap;
+  overflow: visible;
+}
+.cal-table__warn-fix {
+  font-size: var(--fs-sm);
+  min-height: 28px;
+  padding: 0 10px;
+}
+/* 0.8.48（任务书 5.1）：合并开启时任务日历权限禁用占位 + 行下一行小字。 */
+.cal-table__cell--merged {
+  grid-auto-flow: row;
+  row-gap: 2px;
+}
+/* 合并行：小字跨整行，行高改为两行（不再裁成省略号）。 */
+.cal-table__row--merged {
+  align-content: center;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+/* 小字跨整行，避免在 148px 权限列里折成三行。 */
+.cal-table__row .cal-table__dav-hint--row {
+  grid-column: 1 / -1;
+  margin-top: -2px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
 @media (hover: none) {
   .cal-table__row {
     min-height: 44px;
@@ -1919,9 +2338,11 @@ label,
   width: 100%;
   min-width: 0;
 }
-/* 0.2.3 B2：窄屏页签触控命中 >=44px（换行布局，不再横滚）。 */
+/* 0.2.3 B2：窄屏页签触控命中 >=44px。
+   0.9.1（F.4C）：5 枚页签原为等分，390 下「CalDAV」被挤爆而改成不换行 + 横向滚动。
+   0.9.23（R11）：用户要求回到等分——页签条与内容同宽、每格 flex:1，窄档靠收
+   padding/字号兜底，不再出现横滚。 */
 @media (max-width: 720px) {
-  /* §17.1：窄屏三页签等分（flex:1 1 0 + min-width:0），文字完整不裁、不横向滚动。 */
   .settings__tabs {
     display: flex;
     flex-wrap: nowrap;
@@ -1931,7 +2352,7 @@ label,
     flex: 1 1 0;
     min-width: 0;
     min-height: 44px;
-    padding-inline: var(--sp-2);
+    padding-inline: var(--sp-3);
     text-align: center;
     justify-content: center;
   }
@@ -2011,14 +2432,35 @@ label,
   }
 }
 .btn--danger-solid {
+  /* 0.9.25（R23）：实心按钮也带 1px 同色描边，与 .btn--primary 写法一致，
+     同组按钮等高、不因实心少 2px。 */
   color: var(--text-inverse);
   background: var(--danger);
-  border: 0;
+  border: 1px solid var(--danger);
 }
 @media (hover: hover) and (pointer: fine) {
   .btn--danger-solid:hover {
     background: var(--danger-hover);
+    border-color: var(--danger-hover);
   }
+}
+/* 0.9.4（S6 · A）：三档补齐交互态——按压、键盘焦点、禁用，与既有描边/实心写法一致。 */
+.btn--danger-outline:active:not(:disabled) {
+  background: var(--danger);
+  color: var(--text-inverse);
+}
+.btn--danger-solid:active:not(:disabled) {
+  background: var(--danger-hover);
+}
+.btn--danger-outline:focus-visible,
+.btn--danger-solid:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: 2px;
+}
+.btn--danger-outline:disabled,
+.btn--danger-solid:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .cal-clear {
   width: min(480px, calc(100vw - 32px));
@@ -2026,7 +2468,11 @@ label,
   box-shadow: var(--shadow-lg);
 }
 @media (max-width: 720px) {
-  .cal-table__toolbar .btn--danger-outline,
+  /* 0.9.23（R12）：整组抬命中区。旧写法只给 .btn--danger-outline 抬，「清空」的
+     实心按钮仍是 32px，三枚按钮肉眼不同高。 */
+  .cal-table__toolbar .btn {
+    min-height: 44px;
+  }
   .cal-clear .btn--danger-solid {
     min-height: 44px;
   }
@@ -2199,11 +2645,35 @@ label,
   border: 1px solid var(--border);
   border-radius: var(--r-md);
 }
-/* 0.3.10（M13 §3.1/§4.2）：管理员「安全设置」的 4 页签复用 .settings__tabs 造型，只
+/* 0.3.10（M13 §3.1/§4.2）：管理员「安全设置」的页签复用 .settings__tabs 造型，只
    覆盖与下方卡片的接缝——本对话框下面是圆角卡片（不是整幅面板），-13px 的叠边会把
    卡片上沿切断；页签带自己的 1px 下边框当分隔线，与首张卡片留 body 的 16px。 */
 .security-tabs {
   margin-bottom: 0;
+}
+/* 0.9.28（R37）：5 个页签在 ≤360px 每签只剩 51.8px，4 字全称比按钮内容盒宽 10.2px
+   （320 实测）。窄屏只换 2 字短文案，字号与内边距一律不动；完整文案在按钮的
+   aria-label 里，读屏拿到的仍是全称。见 src/js/security-settings.js 的 TABS。 */
+.security-tabs__label-short {
+  display: none;
+}
+@media (max-width: 360px) {
+  .security-tabs__label-full {
+    display: none;
+  }
+  .security-tabs__label-short {
+    display: inline;
+  }
+}
+/* 0.9.28（R37）：361–389 这一段两边都够不着完整/短文案的档——4 字全称 13px 每签最多
+   差 6.4px（375 实测超内容盒 3.2px），换成短文案又还不到必须换的地步（390 只压线
+   0.2px）。这一档收 1px 字号、收 2px 横向内边距：12px 文字 48px + 8px padding + 2px
+   边框 = 58px，361 档最紧也有 1px 余量。用双类选择器压过下面 ≤400 的 6px 规则。 */
+@media (min-width: 361px) and (max-width: 389px) {
+  .settings__tabs.security-tabs button {
+    font-size: var(--fs-sm);
+    padding-inline: 4px;
+  }
 }
 .security-tabpanel {
   display: flex;
@@ -2259,7 +2729,7 @@ label,
   line-height: 1.5;
   color: var(--text-3);
 }
-/* 0.6.5（用户 m01273）：两套凭据「权限互相独立」的说明句，四处共用。
+/* 0.6.5（用户）：两套凭据「权限互相独立」的说明句，四处共用。
    纯文本、不可点；12px / 行高 1.5 / 上下 4-8px，不做告警卡片。 */
 .permission-hint {
   margin: 4px 0 8px;
@@ -2307,6 +2777,10 @@ label,
 /* PEM / 白名单文本域 */
 .security-pem {
   width: 100%;
+  /* 0.9.15 任务 E（裁定 ③）：类由 `.input` 改 `.textarea` 后外观不变——
+     改前是 base.css `.input` 的 38px 被本块 min-height:88px 夹成 88px，
+     改后 `.textarea` 是 height:auto，这里显式给 88px 保持同一渲染高度。 */
+  height: 88px;
   min-height: 88px;
   padding: 8px 10px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -2496,6 +2970,32 @@ label,
   margin: 16px 14px;
   background: var(--border);
 }
+/* 0.9.26（用户）：「登录设备」与「MCP 接入」两块收进一个可滚动框。高度封顶，
+   设备/接入再多也不把「我的安全」对话框拉长；滚到边界后滚轮不再传给对话框。
+   框本身可 Tab 到达（tabindex=0），键盘可上下翻页。 */
+.security-scroll {
+  max-height: min(320px, 45vh);
+  padding: 2px 12px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+/* 键盘焦点环：滚动框是 tabindex=0 的焦点目标，没有环就等于看不见焦点（WCAG 2.4.7）。 */
+.security-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.security-scroll > .security-group__title:first-child {
+  margin-top: 6px;
+}
+@media (max-width: 720px) {
+  .security-scroll {
+    max-height: min(280px, 42vh);
+  }
+}
 .security-app-password--stack {
   align-items: flex-start;
   padding: 10px 0;
@@ -2678,6 +3178,607 @@ label,
   color: var(--text-2);
 }
 
+/* ---- 0.9.0 附件（挂某一次日程）--------------------------------------- */
+/* 编辑器：添加按钮 + 文件名/大小/删除的列表 + 配额与说明。
+   字号一律用 token；文件名过长省略，不留横向溢出。 */
+.attach__main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  min-width: 0;
+  width: 100%;
+}
+/* 0.9.17 U1（规格 §1.3）：`.attach__add` 的 44px / --fs-sm 覆盖退役，两个入口按钮
+   一律走 `.btn` 的 36px 族；44px 命中区只由触屏兜底（见下方 .attach-action-btn）。 */
+.attach__add {
+  /* 保留类名给既有测试与脚本选择器；尺寸不在这里改。 */
+}
+.attach__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.attach__item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.attach__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-3);
+}
+.attach__name {
+  display: block;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.attach__size {
+  flex: none;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.attach__remove {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--danger-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .attach__remove:hover {
+    background: var(--danger-soft);
+  }
+}
+/* 0.9.2：设置 → 高级 → 备份。 */
+/* 0.9.9：备份节改走 settings__section / settings__row（原 backup__* 规则已并入本组）。 */
+.attach__progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+}
+.attach__bar {
+  position: relative;
+  flex: 1 1 120px;
+  min-width: 80px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.attach__bar > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+.attach__progress-text {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.attach__crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 32px;
+}
+.attach__crumb-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.attach__dir {
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 0.9.12（P11）：编辑器里的附件文件名改成按钮，点开预览层；外观与原来的纯文本一致。 */
+.attach__open {
+  justify-content: flex-start;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .attach__open:hover {
+    background: transparent;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+.attach__open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.attach__cancel {
+  flex: none;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-sm);
+}
+.attach__hint,
+.attach__quota,
+.attach__note,
+.attach__series {
+  margin: 0;
+  max-width: 100%;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.attach__series {
+  margin-top: calc(-1 * var(--sp-1));
+}
+/* ---- 0.9.15 任务 C（规格 1 §3–§5）：来源行 / 子目录组标题 / 多图网格 / 显示全部 ---- */
+/* 辅文级：12px / 400 / --text-3，与 .attach__hint 同档，不新造档位。 */
+.attach__from,
+.attach__group {
+  margin: 0;
+  max-width: 100%;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach__group {
+  margin-top: var(--sp-3);
+  padding: 0 2px;
+}
+.attach__group-row,
+.attach__grid-row {
+  list-style: none;
+  min-width: 0;
+}
+.attach__group-row > .attach__group:first-child {
+  margin-top: 0;
+}
+.attach__grid {
+  display: grid;
+  grid-template-columns: repeat(4, 64px);
+  gap: var(--sp-2);
+}
+@media (min-width: 1024px) {
+  .attach__grid {
+    grid-template-columns: repeat(5, 64px);
+  }
+}
+@media (max-width: 430px) {
+  .attach__grid {
+    grid-template-columns: repeat(3, 64px);
+  }
+}
+.attach__thumb {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.attach__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.attach__grid-more {
+  height: 44px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+/* ---- 0.9.16 B7（用户；规格 §2.2/§7）：附件来源滑块 ----
+ * 只看增量：两段等宽、32px 高（分段控件自身 3px 上下内边距 → 总高 38px），
+ * 禁用态沿用 `.settings__segmented` 的 opacity .55，触屏再加到 44px。
+ * 不新造 token；`.segmented` 的底、圆角、字号、选中态全部复用。 */
+.attachment-mode {
+  width: 100%;
+  border-radius: var(--r-md);
+}
+
+/* 修订版规格 §2：两项等宽、min-height 32 → 3+32+3 = 38px，与同行/下方输入框同高。 */
+.attachment-mode .attachment-mode__btn--file,
+.attachment-mode .attachment-mode__btn--folder {
+  flex: 1 1 0;
+  min-width: 0;
+  /* 基础 `.segmented button` 是 height:30；这里抬到 32 → 3+32+3 = 38，与输入框同高。 */
+  height: 32px;
+}
+
+.attachment-mode__btn--file:disabled,
+.attachment-mode__btn--folder:disabled {
+  opacity: 0.55;
+}
+
+/* 修订版规格 §5：行内提示，位置在滑块与内容区之间；不用 toast。 */
+.attachment-mode__error {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  color: var(--danger-ink);
+  overflow-wrap: anywhere;
+}
+
+.attachment-mode__error[hidden] {
+  display: none;
+}
+
+.attach__pane[hidden] {
+  display: none;
+}
+.attach__folder-readonly[hidden] {
+  display: none;
+}
+/* 修订版规格 §6：触屏不高拉到 44，滑块本体 38px 即达标（否则破坏与输入框同高）。 */
+
+/* 详情卡：缩略图条（最多 10 张，两行 5×2）+ 文件行。 */
+.view__attach {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+/* 0.9.30 R54（用户 2026-11-26）：详情卡附件区固定槽位——卡片第一次绘制就占「一行预览」
+   的高度（缩略图格 64×64，border-box），列表到达前是留白，到达后填 0/1/2 行。
+   最少 0 行留白、最多 2 行只向下长：附件区上边缘与卡片顶边都不随列表到达而移动。 */
+.view__attach--slot {
+  min-height: 64px;
+  /* R64（0.9.31）：最多两行（64×2 + 行距 8）。第三行起裁掉，卡片顶边与底边不再变化。 */
+  max-height: calc(64px * 2 + var(--sp-2));
+  overflow: hidden;
+}
+.view__attach-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.view__attach-thumb {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.view__attach-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* 0.9.16（B1 规格 §1.3）：第 10 格「+X」直接复用缩略图格子（64×64 / --r-md /
+   1px --border / --surface-2），这里只写文字态、不另写尺寸；hover 只加深描边与
+   文字色，不加底色——格子与图片格同底，再铺一层底反而不一致。 */
+.view__attach-thumb--more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) and (pointer: fine) {
+  .view__attach-thumb--more:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+}
+.view__attach-thumb--more:active {
+  box-shadow: inset 0 0 0 2px var(--border-strong);
+}
+/* 0.9.18 N3：非图片附件与图片同格——64×64 里上图标、下文件名（过长省略）。
+   尺寸沿用 `.view__attach-thumb`，这里只写内部排布，不另写宽高。 */
+.view__attach-thumb--file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  color: var(--text-2);
+}
+.view__attach-thumb-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-3);
+}
+.view__attach-thumb-name {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+  text-align: center;
+}
+
+/* 预览层：全屏遮罩，390 宽即整屏；关闭按钮在右上，箭头只在多附件时出现。 */
+.attach-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  flex-direction: column;
+  background: rgba(16, 16, 18, 0.86);
+}
+/* 0.9.14（用户第 5 条）：三列 grid，序号列固定居中，文件名过长只压左列。 */
+.attach-viewer__bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  color: #fff;
+}
+.attach-viewer__info {
+  /* 0.9.19 O1：单附件时 counter 被 hidden（不再是 grid item），不钉列的话
+     `.attach-viewer__actions` 会落进第 2 列 auto，两按钮就居中了。 */
+  grid-column: 1;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.attach-viewer__actions {
+  /* 0.9.19 O1：固定在 1fr 的末列，两态右缘一致、都贴右；三列结构不动。 */
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+.attach-viewer__counter {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.attach-viewer__counter[hidden] {
+  display: none;
+}
+.attach-viewer__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.attach-viewer__meta {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: rgba(255, 255, 255, 0.86);
+  font-variant-numeric: tabular-nums;
+}
+.attach-viewer__download {
+  flex: none;
+  height: 44px;
+  color: #fff;
+  background: #3a3d46;
+  border-color: #5b5f6b;
+}
+@media (hover: hover) and (pointer: fine) {
+  .attach-viewer__download:hover {
+    background: #4a4e58;
+    border-color: #737886;
+  }
+}
+.attach-viewer__close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: #fff;
+  background: #3a3d46;
+  border: 1px solid #5b5f6b;
+}
+@media (hover: hover) and (pointer: fine) {
+  .attach-viewer__close:hover {
+    background: #4a4e58;
+  }
+}
+.attach-viewer__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 0.9.15 任务 C（规格 1 §6）：底部留缩略图条高度 56px，≤520 改 52px。 */
+  padding: var(--sp-3) var(--sp-4) 56px;
+}
+.attach-viewer__image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.attach-viewer__video {
+  max-width: 100%;
+  max-height: 100%;
+  background: #000;
+  border-radius: var(--r-md);
+}
+.attach-viewer__frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: var(--r-md);
+  background: #fff;
+}
+.attach-viewer__text {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--sp-3);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.attach-viewer__hint {
+  position: absolute;
+  inset-inline: var(--sp-4);
+  bottom: var(--sp-2);
+  margin: 0;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+.attach-viewer__nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #5b5f6b;
+  background: #3a3d46;
+  color: #fff;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .attach-viewer__nav:hover {
+    background: #4a4e58;
+  }
+}
+.attach-viewer__nav--prev {
+  left: var(--sp-3);
+}
+.attach-viewer__nav--next {
+  right: var(--sp-3);
+}
+/* ---- 0.9.15 任务 C（规格 1 §6.1）：底部缩略图条，只收图片，多图才显示 ---- */
+.attach-viewer__strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 56px;
+  padding: 0 var(--sp-4);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.attach-viewer__strip[hidden] {
+  display: none;
+}
+.attach-viewer__strip-item {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  /* 非当前项 1px 透明描边，切到当前 2px --accent 不撑动布局。 */
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+.attach-viewer__strip-item[data-current='true'],
+.attach-viewer__strip-item--current {
+  border: 2px solid var(--accent);
+}
+.attach-viewer__strip-item img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* 0.9.18 N4：非图片格与图片格同尺寸，只给类型图标；深色遮罩上用浅色前景。 */
+.attach-viewer__strip-item--file {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.86);
+}
+.attach-viewer__strip-icon {
+  display: inline-flex;
+}
+/* 0.9.15 任务 C（规格 1 §6.3）：绑定文件夹条目在文件名后标「只读」，A 态不渲染。 */
+.attach-viewer__readonly {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  .attach-viewer__bar {
+    padding: var(--sp-2) var(--sp-3);
+  }
+  .attach-viewer__stage {
+    padding: var(--sp-2) var(--sp-2) 52px;
+  }
+  .attach-viewer__strip {
+    height: 52px;
+    padding: 0 var(--sp-2);
+  }
+  .attach-viewer__nav--prev {
+    left: var(--sp-1);
+  }
+  .attach-viewer__nav--next {
+    right: var(--sp-1);
+  }
+}
+
 /* =============================================================================
    0.3.0（P4）：设置 → 「AI」页签
    设计侧真源：design/M8-AI接入设置页-规范.md（§8 类名与变量）。
@@ -2685,35 +3786,7 @@ label,
    栅格一律 minmax(0,1fr)；触控目标 ≥44px（按钮沿用 .btn 既有尺寸）。
    ============================================================================= */
 /* 0.6.6（用户）：页内大标题 `.ai-page__title` 已删（与页签「AI」重复）。 */
-/* 三块共用外壳：服务 / 凭据 / 提案队列。 */
-.ai-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-}
-.ai-section__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-height: 32px;
-}
-.ai-section__title {
-  margin: 0;
-  font-size: var(--fs-base);
-  font-weight: 600;
-  color: var(--text);
-}
-.ai-section__body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
+/* 三块共用外壳：服务 / 凭据 / 提案队列。0.9.9 §1：卡片退役，改 settings__section 分页线。 */
 .ai-count {
   font-size: var(--fs-sm);
   color: var(--text-3);
@@ -2764,15 +3837,15 @@ label,
   font: inherit;
   color: var(--text-2);
 }
-.ai-skill-prompt {
-  /* 0.8.43：技能 Prompt 是长文本 + 长 URL，允许换行，390 宽也不出横向滚动。 */
-  max-height: none;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .ai-mcp-json:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+/* 0.8.43：技能配置 Prompt 含长 URL，必须换行，不得横向滚动、不得撑宽设置弹窗。 */
+.ai-skill-prompt {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* 0.3.2：「未应用」提示，只在服务总开关有暂存值时出现。 */
 .ai-staged {
@@ -3226,6 +4299,10 @@ label,
   .security-tabs button {
     font-size: var(--fs-sm);
   }
+  /* 0.9.23（R11）：5 枚页签等分到 320 宽时每格约 57px，CalDAV 压线，收字号兜底。 */
+  .settings__tabs button {
+    font-size: var(--fs-sm);
+  }
 }
 /* 窄屏：矩阵行改成上下排，单选组靠左，避免三档被裁。
    0.6.5：手机档（≤520）改回单行，所以这里只覆盖 521–720。 */
@@ -3248,7 +4325,7 @@ label,
    头部吸顶、刷新按钮右贴，卡片列表在其下滚动；不改滚动容器、不用负 margin、不改圆角。
    0.4.11：滚动容器 padding-top 已归零（layout.css 的 .popover--proposals），顶部留白改由
    本头部的 padding-top 提供——否则吸顶头部与面板顶边之间会留出 12px 条带，滚上去的卡片透出来。 */
-.proposals-panel .ai-section__head {
+.proposals-panel .settings__section-head {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -3387,7 +4464,7 @@ label,
 }
 /* 0.4.12（规范 M20 §3/§4/§6）：提案面板头部的批量操作。右侧按钮组整体右对齐，
    DOM 顺序 = 视觉顺序 = Tab 顺序：刷新 → 全部批准 → 全部拒绝。 */
-.ai-section__actions {
+.settings__section-actions {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
@@ -3395,7 +4472,7 @@ label,
   flex: 0 0 auto;
 }
 /* 标题可收缩（窄屏保底 80px 见 §6），计数不收缩。 */
-.proposals-panel .ai-section__title {
+.proposals-panel .settings__section-title {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -3406,52 +4483,62 @@ label,
   flex: 0 0 auto;
 }
 /* 桌面（> 420px）文字按钮：图标不出现，避免三个按钮在 400px 面板里挤爆。 */
-.ai-section__actions .btn__icon {
+.settings__section-actions .btn__icon {
   display: none;
 }
-.ai-section__actions .btn__label {
+.settings__section-actions .btn__label {
   display: inline;
 }
 /* 按钮左右内边距收到 8px（不是新尺寸档，高度仍沿用 .btn）：桌面 400px 面板里三个文字按钮 + 计数
    会把标题挤到 80px 以下（12px 内边距实测 70.95px，仍不足），收到 8px 后标题 95px，满足 M20 §3 的 80px 下限。 */
-.ai-section__actions .btn {
+.settings__section-actions .btn {
   padding: 0 var(--sp-2);
 }
 /* 全部拒绝默认描边式（§4）：危险色文字 + 常规边框，hover 才加底色，不压过主按钮。 */
-.ai-section__actions .ai-proposals-reject {
+.settings__section-actions .ai-proposals-reject {
   border-color: var(--border-strong);
 }
 @media (hover: hover) and (pointer: fine) {
-.ai-section__actions .ai-proposals-reject:hover {
+.settings__section-actions .ai-proposals-reject:hover {
   background: var(--danger-soft);
   border-color: var(--danger-ink);
 }
 }
 /* ≤ 420（§6）：三个按钮纯图标 32×32，文字进 aria-label。 */
 @media (max-width: 420px) {
-  .ai-section__actions {
+  .settings__section-actions {
     gap: var(--sp-1);
   }
-  .ai-section__actions .btn {
+  .settings__section-actions .btn {
     width: 32px;
     height: 32px;
     min-height: 32px;
     padding: 0;
   }
-  .ai-section__actions .btn__icon {
+  .settings__section-actions .btn__icon {
     display: inline-flex;
   }
-  .ai-section__actions .btn__label {
+  .settings__section-actions .btn__label {
     display: none;
   }
 }
 /* ≤ 340（§6）：图标间距 4px，标题保底 80px，不换行、不横向滚动。 */
 @media (max-width: 340px) {
-  .ai-section__actions {
+  .settings__section-actions {
     gap: 4px;
   }
-  .proposals-panel .ai-section__title {
+  .proposals-panel .settings__section-title {
     min-width: 80px;
+  }
+}
+
+/* 0.9.4（S6 · B）：触屏命中区 ≥44。必须排在 ≤420 / ≤340 的 32px 规则之后，
+   否则宽屏触屏（≥421）与窄屏触屏都会被上面的固定尺寸覆盖。 */
+@media (pointer: coarse) {
+  .settings__section-actions .btn {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
 }
 
@@ -3669,7 +4756,6 @@ label,
 .ai-trash__head {
   display: flex;
   align-items: center;
-  /* 0.8.43：标题 + 计数 + 清空 + 收起同一行，不换行（窄屏靠标题省略）。 */
   flex-wrap: nowrap;
   gap: var(--sp-2);
   min-height: 32px;
@@ -3812,8 +4898,19 @@ label,
 .modal--update .update__status {
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  /* 0.9.16（B3 规格 §3）：状态句从值列左缘起排，不再左右分居。 */
+  justify-content: flex-start;
   gap: var(--sp-2);
+}
+/* 0.9.16（B3 规格 §3）：状态行就是标准设置行（.settings__row 的网格），这里只留
+   收缩保护；旧的「整行右对齐」删掉——状态句起点跟值列对齐，四种状态才在同一条线上。 */
+.modal--update .update__status-row {
+  min-width: 0;
+}
+/* 0.9.26（用户 2026-11-26）：检查有结果后状态行整行收起；.settings__row 是 grid，
+   hidden 属性必须显式声明才生效（同 .settings__page[hidden] 的做法）。 */
+.modal--update .update__status-row[hidden] {
+  display: none;
 }
 .modal--update .update__status-text {
   min-width: 0;
@@ -4067,7 +5164,8 @@ label,
   background: var(--accent-soft, var(--surface-2));
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
-.tag-editor__emoji-input { width: 100%; max-width: 280px; }
+/* 0.9.15 任务 E（规格 §2.2-1）：emoji 输入框那条 `width:100%; max-width:280px` 已整条删除。
+   Emoji 框只留裸 `.input`，与名称框同宽（右边缘同贴 `settings__control` 列尾）。 */
 .tag-editor__error { margin: 0; font-size: var(--fs-sm); color: var(--danger-ink); }
 .tag-delete__text { margin: 0 0 6px; font-size: var(--fs-base); }
 /* 0.7.1（用户）：页脚左侧「从标题识别」，触屏命中区不小于 40px。 */
@@ -4196,7 +5294,7 @@ label,
   gap: 2px;
 }
 .editor__tag-list[hidden] { display: none; }
-/* 0.7.22（总监 m00…）：编辑器标签下拉打开时由 `floating-layer.js` 挂到 body、按
+/* 0.7.22（m00…）：编辑器标签下拉打开时由 `floating-layer.js` 挂到 body、按
    `.editor__tag` 按钮的 rect 定位；这里只留 fixed + 浮层 z-index（150：高于
    `.search-scrim` 110、弹窗 100、`.dialog-scrim` 130，低于 toast 200），并清掉旧的
    `top/left/min-width/max-width`，宽度改由 JS 写行内值。
@@ -4236,7 +5334,9 @@ label,
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 44px;
+  /* 0.9.15 任务 E（裁定 ①，规格 §2.1-1）：桌面与同排名称/Emoji 统一 36px；
+     触屏命中由 ≤520 档的 44 与 `.settings__row` 行 min-height 兜，不新增断点。 */
+  min-height: 36px;
   padding: 0 10px;
   text-align: left;
   cursor: pointer;
@@ -4260,7 +5360,7 @@ label,
   box-shadow: var(--shadow-md);
 }
 .tag-editor__group-menu[hidden] { display: none; }
-/* 0.7.22（总监 m00…）：分组下拉同样改成浮层（挂 body、fixed、按触发器 rect 定位），
+/* 0.7.22（m00…）：分组下拉同样改成浮层（挂 body、fixed、按触发器 rect 定位），
    不再被标签编辑页的滚动容器裁剪；z-index 用 150（高于 `.dialog-scrim` 130，
    低于 toast 200），否则会躲在「新建标签」对话框下面看不见。 */
 .tag-editor__group-menu.is-floating {
@@ -4365,7 +5465,7 @@ label,
 .agenda__event-main--tagged > .agenda__event-daypart { grid-column: 3; padding-left: var(--sp-2); }
 .agenda__event-main--tagged > .agenda__event-location { grid-column: 1 / -1; }
 .agenda__event-tag-emoji { flex: 0 0 auto; font-size: 1em; }
-/* 0.7.17（总监 m00284 B）：带标签的日程标题把 emoji 内联进标题自身（`data-tag-emoji`
+/* 0.7.17（B）：带标签的日程标题把 emoji 内联进标题自身（`data-tag-emoji`
    的 `::before`），标题占满整行。这样名称折行时第二行起于标题左沿，不再被单独的
    emoji 网格列缩进约一个字符宽。 */
 .agenda__event-main--tagged > .agenda__event-title--tagged { grid-column: 1 / -1; }
@@ -4425,7 +5525,7 @@ label,
   background: var(--surface);
   box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, .18));
 }
-/* 0.7.22（总监 m00…，用户「筛选面板里的标签下拉被裁剪」）：菜单打开时由
+/* 0.7.22（m00…，用户「筛选面板里的标签下拉被裁剪」）：菜单打开时由
    `floating-layer.js` 挂到 `document.body` 并写 left/top/width/max-height，
    这里只留固定定位与浮层 z-index（150：高于 `.search-scrim` 110 与弹窗 100，
    低于 toast 200），并清掉行内绝对定位的 top/left/right，
@@ -4570,12 +5670,23 @@ label,
   margin: 0;
   padding: 4px;
   overflow-y: auto;
+  /* 0.9.23（R10）：滚到菜单首尾不把滚动接力给页面。 */
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-md);
 }
 .select-listbox__menu[hidden] { display: none; }
+/* 0.9.25（R24）：打开时由 floating-layer 接管几何，菜单挂到 body 上。 */
+.select-listbox__menu.is-floating {
+  position: fixed;
+  z-index: 2000;
+  top: auto;
+  left: auto;
+  right: auto;
+  max-height: none;
+}
 .select-listbox__option {
   display: block;
   width: 100%;
@@ -4592,6 +5703,19 @@ label,
 }
 .select-listbox__option[aria-selected='true'] { background: var(--accent-soft); color: var(--accent); }
 .select-listbox__option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 0.9.38 R67：带日历色点的选项用行内 flex 排「色点 + 文字」；没有 data-color 的选项
+   （如「上次使用」）保持原来的 block 外观，不加任何留白。 */
+.select-listbox__option--with-dot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.select-listbox__option--with-dot > .select-listbox__option-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* 0.7.5（mobile-layout 断言）：悬停态只给鼠标设备。 */
 @media (hover: hover) and (pointer: fine) {
   .select-listbox__option:hover { background: var(--surface-2); }
@@ -4619,129 +5743,360 @@ label,
   transform: translate(-50%, -50%);
   border-radius: var(--r-sm);
 }
-/* 0.8.48（用户）：任务合并同步（设置 → CalDAV，表格之后、地址之前）。 */
-.settings__merge {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.settings__merge-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--fs-md);
-  color: var(--text);
-  cursor: pointer;
-}
-.settings__merge-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-.settings__merge-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.settings__merge-label {
-  flex: 0 0 auto;
-  min-width: 96px;
-  font-size: var(--fs-base);
-  color: var(--text-2);
-}
-.settings__merge-task {
-  font-size: var(--fs-base);
-  color: var(--text);
-}
-.settings__merge .select-listbox {
-  flex: 1 1 200px;
-  width: auto;
-  min-width: 160px;
-}
-.settings__merge-select {
-  flex: 1 1 200px;
-  min-width: 160px;
-}
-.settings__merge .account-hint--danger {
-  color: var(--danger-ink);
-}
-@media (max-width: 720px) {
-  .settings__merge-label { min-width: 0; }
-  .settings__merge-select { flex-basis: 100%; }
+
+
+
+/* 0.9.18 N7（用户 m00003；口径 `product/0.9.18-批次口径.md:75-83`）：解除绑定单独一行、
+   危险色，左右顶到该栏可用宽度、与上方路径输入框左右缘对齐。
+   本条推翻 0.9.17 U9 的「居中定宽」；不动 `.btn--danger` 全局、不改字号与高度。 */
+.attach__unbind-row {
+  display: block;
+  margin-top: var(--sp-2);
 }
 
-@media (hover: hover) {
-  .cal-table__row--warn:hover { background: var(--surface-2); }
+.attach__unbind {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
-
-/* 0.8.52（任务书 F.1）：共享日期字段——可见按钮 + 视觉隐藏的原生真值。
-   规格与 .input 一致：38px / 14px / --r-md / 左内边距 --sp-2。 */
-.date-field {
-  position: relative;
-  display: flex;
+/* 0.9.17 U1（规格 §1.3）：附件区第一行两枚等宽入口按钮，1280/390 都不降级为上下堆叠。 */
+.attach-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-2);
+  width: 100%;
+}
+.attach-action-btn {
   min-width: 0;
 }
-.date-field__btn {
+@media (hover: none) {
+  .attach__unbind,
+  .attach-action-btn {
+    min-height: 44px;
+  }
+}
+/* 0.9.1（D/E）：编辑器里的文件夹行与设置页的附件存放位置。 */
+.folder-field__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+}
+.folder-field__row .input {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+/* 0.9.28 R36：框内单位后缀。「每用户附件配额」这行把 GB 放进数字框右端——标签列只有
+   112px，「每用户附件配额（GB）」实测约 132px 会折成两行、与框左缘错开。
+   外框吃满整行（与 40/20 同款），后缀绝对定位在框内右端，不占布局宽度。 */
+.input-with-unit {
+  position: relative;
+  display: flex;
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.input-with-unit .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: calc(var(--sp-3) + 2.4em);
+}
+.input-with-unit__unit {
+  position: absolute;
+  top: 50%;
+  right: var(--sp-3);
+  transform: translateY(-50%);
+  font-size: var(--fs-base);
+  color: var(--text-2);
+  pointer-events: none;
+}
+/* 0.9.16 B10（规格 §2.5）：口令行要求「输入框与按钮同一行、高差 ≤1px」。
+   `.input` 的自然高度是 38（行高 + padding + 边框），按钮是 36，压到 36 对齐。 */
+.settings__sub .folder-field__row .input {
+  height: 36px;
+}
+/* 0.9.16 B9（口径 §B9，用户 m00175/m00176）：设置→一般→附件存放位置的 NAS 行
+   改成纯值列，直接铺满 `settings__stack`；此前 `.settings__row--split` + 空
+   `settings__label` 把值列推到右边，左侧留空。行内输入框吃剩余宽，两个按钮
+   不压缩、不换行。 */
+.attachment-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.attachment-root[hidden] {
+  display: none;
+}
+.attachment-root .folder-field__row {
+  flex-wrap: nowrap;
+}
+.attachment-root .folder-field__row .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* 0.9.26 R30（用户 2026-11-26 截图）：「测试写入」从路径行挪到「迁移附件」同一行，
+   两钮等宽均分；应用文件夹态「测试写入」隐藏后只剩「迁移附件」，它自然占满整行。 */
+.attachment-actions {
+  flex-wrap: nowrap;
+}
+.attachment-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* 手机上值列只有约 292px：路径行现在只剩输入框 + 「选择 NAS 文件夹」（约 143）两项，
+   同排留给路径只有约 140px，`/vol2/1000/Docker/` 这类值会被裁掉。这里让输入框独占
+   一行、按钮换到下一行并保持原宽（不压缩、不折字），仍是铺满值列。 */
+@media (max-width: 520px) {
+  .attachment-root .folder-field__row {
+    flex-wrap: wrap;
+  }
+  .attachment-root .folder-field__row .input {
+    flex: 1 1 100%;
+  }
+}
+.folder-field__mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.folder-field__mode[hidden] {
+  display: none;
+}
+.folder-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  cursor: pointer;
+}
+/* check_design 按 input 自身的盒子量点击区；13px 的原生圆点会被判太小，
+   把盒子放到 24px（label 仍是 44px 高的整行可点），观感与命中区一起够用。 */
+.folder-mode input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  flex: none;
+}
+.settings__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+/* 0.9.13 §1：禁用态从「高级页专用」提升为设置/账号/管理员弹窗通用，
+   原生 disabled 的淡化不够明显，统一降到 .55 并把光标改成默认。 */
+.settings__body .input:disabled,
+.settings__body .select:disabled,
+.settings__body .textarea:disabled,
+.settings__body .segmented button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.settings__body .switch:has(input:disabled),
+.settings__body .settings__checkbox:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.settings__body .settings__file:has(.settings__file__input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.attach__storage {
+  color: var(--text-2);
+}
+.folder-browser {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: min(640px, 100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: var(--sp-4);
+  overflow: hidden;
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: 0 0 0 100vmax var(--overlay-scrim), var(--shadow-lg);
+  outline: none;
+}
+.folder-browser__status[data-tone='ok'] {
+  color: var(--text-2);
+}
+.folder-browser__status[data-tone='danger'] {
+  color: var(--danger-ink);
+}
+.folder-browser__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-browser__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .folder-browser__row:hover {
+    background: var(--surface-2);
+  }
+}
+.folder-browser__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-browser__meta {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.folder-browser__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  width: 100%;
-  height: 38px;
-  padding: 0 var(--sp-2);
-  text-align: left;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
-}
-@media (hover: hover) {
-  .date-field__btn:hover { border-color: var(--border-strong); }
-}
-.date-field__btn:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--ring);
-}
-.date-field__btn:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.date-field__text {
-  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
-.date-field__text[data-placeholder] { color: var(--text-3); }
-.date-field__icon {
+.folder-browser__title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 650;
+}
+.folder-browser__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 0;
+}
+.folder-browser__crumb,
+.folder-browser__status {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.folder-browser__status:empty {
+  display: none;
+}
+.folder-browser__item {
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+.folder-browser__row--dir .folder-browser__name {
+  font-weight: 600;
+}
+.folder-browser__icon {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: none;
   color: var(--text-3);
 }
-.date-field__icon svg { width: 16px; height: 16px; }
-/* 真值只给表单与 change 用；不显示，也不进 Tab 序（tabindex="-1"）。 */
-.date-field__native {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  opacity: 0;
-  pointer-events: none;
+.folder-browser__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
 }
-@media (max-width: 720px) {
-  .date-field { max-width: 100%; }
+.folder-browser__crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.folder-browser__empty {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  margin: 0;
+  padding: 12px 8px;
+}
+/* 0.9.18 N2（口径 §2 N2）：NAS 多选层的已选态与底栏计数。
+   选中用底色 + 名称加重，不用左侧色条；规则写在悬停规则之后且同权重，
+   悬停（surface-2）时仍能看出这一行已选。 */
+.folder-browser__row.folder-browser__row--selected {
+  background: var(--accent-soft);
+}
+.folder-browser__row--selected .folder-browser__name {
+  font-weight: 600;
+}
+.folder-browser__row--selected .folder-browser__icon {
+  color: var(--accent);
+}
+.folder-browser__count {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+@media (max-width: 390px) {
+  .folder-browser {
+    width: 100%;
+    max-width: none;
+    border-radius: 0;
+  }
+}
+
+/* 0.9.25（R24）：表单型单选的唯一壳——原生 radio 隐藏（.sr-only）后仍可 Tab/方向键操作，
+   可见部分是圆点；视图 / 范围 / 模式的 ≤4 项选择继续用 .segmented。 */
+.radio-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding-inline: 2px;
+  cursor: pointer;
+}
+.radio-row__dot {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.radio-row input:checked + .radio-row__dot {
+  border-color: var(--accent);
+}
+.radio-row input:checked + .radio-row__dot::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.radio-row input:focus-visible + .radio-row__dot {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.radio-row input:disabled + .radio-row__dot {
+  opacity: 0.5;
+}
+@media (pointer: coarse) {
+  .radio-row { min-height: 44px; }
 }

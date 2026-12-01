@@ -1,5 +1,5 @@
 /**
- * 0.4.15（`design/M23-删除类提案卡片-规范.md`，§13 总监终定）：删除类提案卡与回收站记录卡。
+ * 0.4.15（`design/M23-删除类提案卡片-规范.md`，§13 终定）：删除类提案卡与回收站记录卡。
  *
  * 本文件锁这些事实：
  *   1. 删除类卡片**不出行⑤ diff**（不出现「前 / 后 / （将删除）」），行④换固定影响文案；
@@ -446,7 +446,7 @@ describe('0.4.15 · 模式提示行（M23 §7.1）', () => {
     expect(hint.classList.contains('ai-hint')).toBe(true);
     expect(hint.textContent).toBe(t('settings.ai.proposals.modeHintTrash', { n: 14 }));
     // 第一行：在提案列表之前。
-    const body = panel.node.querySelector('.ai-section__body');
+    const body = panel.node.querySelector('.settings__section > div:not([class])');
     expect(body.firstElementChild).toBe(hint);
   });
 

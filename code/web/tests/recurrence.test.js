@@ -506,35 +506,28 @@ describe('DST — wall-clock is preserved', () => {
     // Regression: an all-day occurrence must span whole calendar days. Deriving
     // its end from a fixed-ms duration pushes it ~59min into the next (23h) day,
     // so it renders on two days. Run in a DST zone so the 23h day is real.
-    const savedTZ = process.env.TZ;
-    process.env.TZ = 'America/New_York';
-    try {
-      const mar8 = new Date(2026, 2, 8).getTime();
-      const mar9 = new Date(2026, 2, 9).getTime();
-      const mar10 = new Date(2026, 2, 10).getTime();
-      expect((mar9 - mar8) / H).toBe(23); // guard: spring-forward is in effect
+    // R43：这条要一个真有 23 小时日的时区（America/New_York 的 3 月第二个
+    // 周日）。宿主 TZ 由 `scripts/test.mjs` 在启动 vitest 前固定，用例体与断言不变。
+    const mar8 = new Date(2026, 2, 8).getTime();
+    const mar9 = new Date(2026, 2, 9).getTime();
+    const mar10 = new Date(2026, 2, 10).getTime();
+    expect((mar9 - mar8) / H).toBe(23); // guard: spring-forward is in effect
 
-      const s = new Date(2026, 0, 15).getTime(); // Jan 15, a normal 24h day
-      const m = master(new Date(2026, 0, 15), { freq: 'daily', interval: 1 }, {
-        allDay: true,
-        start: s,
-        end: s + DAY - 1,
-      });
+    const s = new Date(2026, 0, 15).getTime(); // Jan 15, a normal 24h day
+    const m = master(new Date(2026, 0, 15), { freq: 'daily', interval: 1 }, {
+      allDay: true,
+      start: s,
+      end: s + DAY - 1,
+    });
 
-      // The Mar 9 cell must contain exactly one occurrence (Mar 9's own), not
-      // also a Mar 8 occurrence that spilled across the 23-hour day.
-      expect(expandOccurrences(m, mar9, mar10)).toHaveLength(1);
+    // The Mar 9 cell must contain exactly one occurrence (Mar 9's own), not
+    // also a Mar 8 occurrence that spilled across the 23-hour day.
+    expect(expandOccurrences(m, mar9, mar10)).toHaveLength(1);
 
-      // And the Mar 8 occurrence ends within Mar 8.
-      const occ8 = expandOccurrences(m, mar8, mar9).find((o) => o.recurrenceId === mar8);
-      expect(occ8).toBeTruthy();
-      expect(occ8.end).toBeLessThan(mar9);
-    } finally {
-      // Restore precisely: assigning `undefined` would set TZ to the string
-      // "undefined" (→ UTC) and skew every later test's local-time dates.
-      if (savedTZ === undefined) delete process.env.TZ;
-      else process.env.TZ = savedTZ;
-    }
+    // And the Mar 8 occurrence ends within Mar 8.
+    const occ8 = expandOccurrences(m, mar8, mar9).find((o) => o.recurrenceId === mar8);
+    expect(occ8).toBeTruthy();
+    expect(occ8.end).toBeLessThan(mar9);
   });
 });
 

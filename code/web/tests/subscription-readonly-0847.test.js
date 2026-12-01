@@ -114,7 +114,7 @@ describe('0.8.47 · 订阅日历只读（AI 权限矩阵）', () => {
   });
 
   it('matrixLevelsFor：订阅只有「不可见 / 只读」，普通日历仍是三档', () => {
-    expect(matrixLevelsFor({ id: 'sub-1', subscriptionUrl: 'https://x/y.ics' })).toEqual(['hidden', 'read']);
+    expect(matrixLevelsFor({ id: 'sub-1', subscriptionUrl: 'https://example.com/y.ics' })).toEqual(['hidden', 'read']);
     expect(matrixLevelsFor({ id: 'sub-1', isSubscription: true })).toEqual(['hidden', 'read']);
     expect(matrixLevelsFor({ id: 'work' })).toEqual(PERM_LEVELS);
   });

@@ -171,12 +171,13 @@ describe('0.3.11 管理员「安全设置」的开关结构', () => {
     expect(bare).toEqual([]);
   });
 
-  it('隐藏面板里的开关也带滑块（4 个页签全部挂载，不只当前页）', async () => {
+  it('隐藏面板里的开关也带滑块（5 个页签全部挂载，不只当前页）', async () => {
     openAdmin();
     await flushTwice();
     const root = document.querySelector('.security-modal');
     const panels = [...root.querySelectorAll('[role="tabpanel"]')];
-    expect(panels.length).toBe(4);
+    // 0.9.26（R37）：页签 4 → 5，新增「其他用户」面板。
+    expect(panels.length).toBe(5);
     for (const panel of panels) {
       const count = panel.querySelectorAll('.switch').length;
       expect(panel.querySelectorAll('.switch__thumb').length).toBe(count);
@@ -203,13 +204,17 @@ describe('0.3.11 「我的安全」的开关结构', () => {
 
 describe('0.3.11 结构一致性（静态）', () => {
   it('security-settings.js 的 wrapSwitch 与 account-dialog.js 的 switchToggle 同构', () => {
+    // 0.9.25（R24）：开关结构只剩一份实现（switch-field.js），两个调用方都引用它。
     const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'js');
     const canonical = /class: 'switch' \}, \[\s*input,\s*el\('span', \{ class: 'switch__track' \}\),\s*el\('span', \{ class: 'switch__thumb' \}\),?\s*\]/;
-    const security = readFileSync(join(dir, 'security-settings.js'), 'utf8');
-    const account = readFileSync(join(dir, 'account-dialog.js'), 'utf8');
-    expect(account).toMatch(canonical);
-    expect(security).toMatch(canonical);
-    // 回归守卫：共享 helper 里不许再出现「只有轨道」的旧写法。
-    expect(security).not.toMatch(/class: 'switch' \}, \[input, el\('span', \{ class: 'switch__track' \}\)\]/);
+    const shared = readFileSync(join(dir, 'switch-field.js'), 'utf8');
+    expect(shared).toMatch(canonical);
+    for (const name of ['security-settings.js', 'account-dialog.js']) {
+      expect(readFileSync(join(dir, name), 'utf8')).toContain("from './switch-field.js'");
+    }
+    // 回归守卫：任何文件都不许再手写「只有轨道」的旧写法。
+    for (const name of ['security-settings.js', 'account-dialog.js', 'switch-field.js']) {
+      expect(readFileSync(join(dir, name), 'utf8')).not.toMatch(/class: 'switch' \}, \[input, el\('span', \{ class: 'switch__track' \}\)\]/);
+    }
   });
 });

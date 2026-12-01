@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 0.7.2 数据安全复现（总监 m01187）：从标题识别（apply-from-titles）写入后
+ * 0.7.2 数据安全复现：从标题识别（apply-from-titles）写入后
  * 是否会破坏 CalDAV 数据 —— 日历归属、文件、UID/RRULE/RECURRENCE-ID、
  * 临时文件、重复文件、.ics.ics，以及回读的 calendarId。
  *

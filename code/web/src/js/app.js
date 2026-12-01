@@ -4,6 +4,7 @@
  * store changes, resizing, and the per-minute "now" tick.
  */
 import { el, clear } from './dom.js';
+import { switchNode } from './switch-field.js';
 import { shouldFallbackToggle } from './brand-toggle.js';
 import { versionedAsset } from './build-info.js';
 import { icon } from './icons.js';
@@ -37,7 +38,7 @@ import { openAccountDialog, openAccountSecurityDialog } from './account-dialog.j
 // 0.6.15（用户）：「快捷键」从设置页签搬到头像菜单；清单与弹窗拆到独立小模块。
 import { openShortcutsDialog } from './shortcuts-dialog.js';
 import { bindCalendarFileDrop } from './file-drop.js';
-// 0.3.7（用户 m00779）：AI 待审批提案红点——顶栏齿轮与设置「AI」页签同源。
+// 0.3.7（用户）：AI 待审批提案红点——顶栏齿轮与设置「AI」页签同源。
 // 0.4.8（用户 2026-11-04 / 规范 M18 §1–§3）：唯一入口改为顶栏铃铛；红点与
 // `paintAiBadge()` 已删，铃铛只订阅状态源改类名与 aria-label。
 import { startAiBadge, stopAiBadge, onAiBadgeChange, getAiBadgeState } from './ai-badge.js';
@@ -301,14 +302,7 @@ export function createApp(root, { store, user }) {
             reportWriteFailure(t('calendar.error.create')),
           ),
       }),
-    calendarSettings: (cal) => {
-      const requestCalendarSync = (calendarId) => {
-        if (typeof store.syncCalendar === 'function') return store.syncCalendar(calendarId);
-        console.error('store.syncCalendar 不可用：构建产物缺少导出，请刷新页面或重装应用');
-        const message = t('calendar.subscription.syncUnavailable');
-        toast(message, { variant: 'danger' });
-        return Promise.resolve({ ok: false, error: message });
-      };
+    calendarSettings: (cal) =>
       openCalendarSettings({
         calendar: cal,
         onSave: (patch) =>
@@ -316,20 +310,9 @@ export function createApp(root, { store, user }) {
             () => toast(t('common.saved'), { variant: 'success' }),
             reportWriteFailure(t('calendar.error.save')),
           ),
-        // 0.8.46：订阅日历可在设置里改订阅地址并立即同步。
-        // 0.8.52（F.5）：把后端「顺手同步」的 `sync` 结果一并交给弹窗。
-        onSaveUrl: (url) =>
-          typeof store.updateSubscriptionCalendar === 'function'
-            ? store.updateSubscriptionCalendar(cal.id, url)
-            : Promise.resolve(store.updateCalendar(cal.id, { subscriptionUrl: url })).then((next) => ({
-                calendar: next,
-              })),
-        // 0.8.50：同步由 app.js 注入，弹窗只调用回调。
-        onSyncCalendar: requestCalendarSync,
         // 0.2.1（#12）：导出入口只在日历设置弹窗里。
         onExport: () => actions.exportCalendar(cal),
-      });
-    },
+      }),
     // 0.2.1（#12）：行菜单只留「日历设置 / 共享（本版灰置）/ 更改颜色 / 只显示」；
     // 删除保留给非系统日历（0.2.0 真机已验证的删除+10 秒撤销，不能丢入口）。
     // 0.2.2（②）：「更改颜色」展开二级菜单 —— 9 色快捷切换（当前色带勾）+ 自定义颜色入口。
@@ -778,7 +761,7 @@ export function createApp(root, { store, user }) {
     render();
   }
   function goToday() {
-    // 0.7.18（总监：日程列表点「今天」定位）：日程列表除了换日期，还要滚到今天
+    // 0.7.18（：日程列表点「今天」定位）：日程列表除了换日期，还要滚到今天
     // 那一段并闪一下日期头；范围一定包含今天（游标就是今天、分页锚点随之重置）。
     const jumpAgenda = state.view === 'agenda';
     state.cursor = startOfDay(new Date());
@@ -1096,7 +1079,7 @@ export function createApp(root, { store, user }) {
     on: { click: () => openSettings() },
   });
 
-  // 0.3.7（用户 m00779 / 规范 design/M11-设置红点-规范.md §6）：齿轮红点已于 0.4.8
+  // 0.3.7（用户 / 规范 design/M11-设置红点-规范.md §6）：齿轮红点已于 0.4.8
   // 整体删除（规范 M18 §5）——齿轮回到纯图标按钮，不再有红点类名/伪元素。
 
   // 0.4.9（用户 2026-11-04）：铃铛按两档摆放，共用同一状态与同一浮层——
@@ -1788,7 +1771,7 @@ export function createApp(root, { store, user }) {
     clear(headerTitleEl);
     headerTitleEl.append(document.createTextNode(title.main));
     if (title.muted) headerTitleEl.append(el('span', { class: 'muted', text: ' ' + title.muted }));
-    // 0.7.18（总监：日程列表点「今天」定位）：日程列表里「今天」会滚到今天那一段，
+    // 0.7.18（：日程列表点「今天」定位）：日程列表里「今天」会滚到今天那一段，
     // 读屏名字要把这次跳转说出来；其它视图仍只叫「今天」。
     const todayBtnEl = shell.querySelector('.header__today');
     if (todayBtnEl) {
@@ -1929,6 +1912,21 @@ export function createApp(root, { store, user }) {
    * 不回到今天。同步期间 syncing 置位，菜单项禁用并显示「同步中…」。
    */
   let syncing = false;
+
+  /**
+   * 0.9.16 B13（派单 m01933）：统一数据重载入口。
+   * 恢复备份成功后日历、事件、标签都可能整批变化，这里重拉一遍并重渲染。
+   * `backup-settings.js` 通过 `window.__fncalReloadData` 调它，取不到才退回整页刷新。
+   */
+  async function reloadData() {
+    if (typeof store.load === 'function') await store.load();
+    else if (typeof store.refreshCalendars === 'function') await store.refreshCalendars();
+    // 标签不在 store.load() 的快照里，单独重拉一次，恢复后标签栏与筛选才能对上。
+    if (typeof store.loadTags === 'function') await store.loadTags();
+    render();
+  }
+  if (typeof window !== 'undefined') window.__fncalReloadData = reloadData;
+
   async function syncNow() {
     if (syncing) return;
     const offline = isBlocked() || (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -2324,11 +2322,7 @@ export function createApp(root, { store, user }) {
     });
     return el('label', { class: 'menu-item', style: { cursor: 'pointer', justifyContent: 'space-between' } }, [
       el('span', { text: label }),
-      el('span', { class: 'switch' }, [
-        input,
-        el('span', { class: 'switch__track' }),
-        el('span', { class: 'switch__thumb' }),
-      ]),
+      switchNode(input),
     ]);
   }
 

@@ -58,8 +58,9 @@ dev-mock/            契约 mock server（开发用）
 
 ## 零云
 
-`src/`、`index.html`、`public/`、`dist/` 中 `js.puter|puter.com|puter.work|plausible|
-jsdelivr|unpkg|cdnjs|googleapis` 命中数为 **0**。MIT 许可文本中的 “Puter” 字样
+`src/`、`index.html`、`public/`、`dist/` 的零云禁词表与命中数：见
+`code/scripts/audit-zero-cloud.mjs`（第三方托管域名、CDN、统计服务的禁用名单），
+当前命中数为 **0**。MIT 许可文本中的 “Puter” 字样
 保留在 `LICENSE` / `THIRD_PARTY_NOTICES.md` 与文件头注释中。
 
 ## 许可

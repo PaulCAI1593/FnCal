@@ -1,7 +1,7 @@
 /**
  * 0.2.39（M1）修的是真机上的一条回归：搜索筛选里点日期，弹层连搜索条一起「缩回去」。
  *
- * 用户原话（m00633）：「筛选-选择日期点击直接缩回去了」。
+ * 用户原话：「筛选-选择日期点击直接缩回去了」。
  *
  * 根因：0.2.36 把筛选的两个日期字段从原生 `<input type="date">` 换成「可见按钮 +
  * 项目自己的弹层日历」；弹层挂在 `document.body` 下，**不在常驻搜索条面板
@@ -151,7 +151,9 @@ describe('M1 常驻搜索条里点日期弹层，不能把搜索条一起收起�
   it('源码口径：常驻条的白名单里放行日期弹层，弹层导出判定函数', () => {
     const searchSrc = readSrc('src/js/search.js');
     const popSrc = readSrc('src/js/date-popover.js');
-    expect(searchSrc).toContain("import { isInsideDatePopover, openDatePopover } from './date-popover.js'");
+    // 0.9.25（R24）：弹层由 date-field.js 打开，搜索侧只留「是否点在弹层内」的判定。
+    expect(searchSrc).toContain("isInsideDatePopover");
+    expect(searchSrc).toContain("createDateFieldButton");
     expect(searchSrc).toContain('if (isInsideDatePopover(e.target)) return;');
     expect(popSrc).toContain('export function isInsideDatePopover(target)');
     expect(popSrc).toContain('contains: (node) => Boolean(node) && box.contains(node)');

@@ -80,13 +80,13 @@ async function call(pathname, { method = 'GET', body, session, headers = {}, red
 eq('normalizeIp 去 ::ffff: 前缀', '203.0.113.9', normalizeIp('::ffff:203.0.113.9'));
 eq('isLoopback IPv4', true, isLoopback('127.0.0.1'));
 eq('isLoopback IPv6 回环', true, isLoopback('::1'));
-eq('isLoopback 非回环', false, isLoopback('10.0.0.5'));
+eq('isLoopback 非回环', false, isLoopback('192.0.2.5'));
 
-let proxySettings = { proxy: { enabled: true, trusted: ['10.0.0.5'] }, https: { behindProxy: true } };
+let proxySettings = { proxy: { enabled: true, trusted: ['192.0.2.5'] }, https: { behindProxy: true } };
 const resolver = createProxyResolver({ getSettings: () => proxySettings });
 
-const viaProxy = resolver.resolve(fakeReq('10.0.0.5', {
-  'x-forwarded-for': '203.0.113.9, 10.0.0.5',
+const viaProxy = resolver.resolve(fakeReq('192.0.2.5', {
+  'x-forwarded-for': '203.0.113.9, 192.0.2.5',
   'x-forwarded-proto': 'https',
 }));
 eq('可信代理 → 真实客户端 IP', '203.0.113.9', viaProxy.ip);
@@ -103,9 +103,9 @@ eq('非可信对端忽略 X-Forwarded-Proto', 'http', spoofed.proto);
 const loopbackTrusted = resolver.resolve(fakeReq('127.0.0.1', { 'x-real-ip': '203.0.113.50' }));
 eq('本机回环默认可信', '203.0.113.50', loopbackTrusted.ip);
 
-proxySettings = { proxy: { enabled: false, trusted: ['10.0.0.5'] }, https: { behindProxy: false } };
-const disabled = resolver.resolve(fakeReq('10.0.0.5', { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' }));
-eq('关闭反代时忽略转发头', '10.0.0.5', disabled.ip);
+proxySettings = { proxy: { enabled: false, trusted: ['192.0.2.5'] }, https: { behindProxy: false } };
+const disabled = resolver.resolve(fakeReq('192.0.2.5', { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' }));
+eq('关闭反代时忽略转发头', '192.0.2.5', disabled.ip);
 eq('关闭反代时忽略外部协议', 'http', disabled.proto);
 
 /* ------------------------------------------------------------------ S4 加密封装 */

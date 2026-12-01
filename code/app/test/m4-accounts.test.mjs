@@ -83,7 +83,8 @@ async function rest(session, method, pathname, { body, csrf = true, headers = {}
     method,
     headers: {
       'Content-Type': 'application/json',
-      Cookie: `caldav_session=${session.session}; caldav_csrf=${session.csrf}`,
+      // 0.8.31 起 CSRF 是双提交：缺 header 的用例必须同时摘掉 `caldav_csrf` cookie。
+      Cookie: `caldav_session=${session.session}${csrf && session.csrf ? `; caldav_csrf=${session.csrf}` : ''}`,
       ...(csrf && session.csrf ? { 'X-CSRF-Token': session.csrf } : {}),
       ...headers,
     },
@@ -112,7 +113,7 @@ async function stopServer() {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, VAR_DIR);
+  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
 

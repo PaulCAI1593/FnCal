@@ -45,6 +45,29 @@ const PRODID = '-//FnCal//FnCal Calendar//ZH';
 export const UID_DOMAIN = 'caldav.local';
 const ICS_WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
+// 0.9.36 R66 / 0.9.37 R66b：事件级手动色（`colorOverride`）。与后端
+// `app/lib/ical.mjs` 同名同值，但这里独立实现——网页保存走 CalDAV，服务端序列化器不参与。
+const COLOR_PROP = 'X-FNCAL-COLOR';
+const COLOR_HEX_RE = /^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$/;
+// 与 `colors.js` 的 EVENT_COLORS 一一对应，也与后端 `COLOR_PALETTE_KEYS` 同集合。
+const COLOR_PALETTE_KEYS = new Set([
+  'blue', 'indigo', 'violet', 'pink', 'red', 'orange', 'green', 'teal', 'graphite',
+]);
+
+/** 合法 hex → 大写；调色板键名 → 小写；其余 → 空串（= 没有合法手动色）。 */
+function normalColorValue(raw) {
+  const value = String(raw == null ? '' : raw).trim();
+  if (COLOR_HEX_RE.test(value)) return value.toUpperCase();
+  const key = value.toLowerCase();
+  return COLOR_PALETTE_KEYS.has(key) ? key : '';
+}
+
+/** 只有「显式手动色」才谈得上写属性；跟随日历色一律空串。 */
+function manualColorValue(ev) {
+  if (!ev || ev.colorOverride !== true) return '';
+  return normalColorValue(ev.color);
+}
+
 // RSVP participation status, app <-> RFC 5545 PARTSTAT.
 const PARTSTAT_OUT = {
   accepted: 'ACCEPTED',
@@ -272,6 +295,14 @@ function emitVevent(lines, ev, { uid, stamp, tzid, sequence, status, alarms, rec
       }
     }
   }
+
+  // 0.9.36 R66（用户真机：改色后刷新还原）：事件级手动色随事件落盘。
+  // 网页端是 CalDAV 客户端——自己拼 ICS 再 PUT，服务端 `app/lib/ical.mjs` 的
+  // 读写在这条路径上根本不执行，所以颜色必须这里写、`blockToEvent` 里读。
+  // 只有显式改过色（`colorOverride === true`）且颜色合法才写；不写 = 跟随日历色。
+  // 值与 `ical.mjs` 同口径：#RRGGBB / #RRGGBBAA，统一大写。
+  const manualColor = manualColorValue(ev);
+  if (manualColor) lines.push(`${COLOR_PROP}:${manualColor}`);
 
   // Sub-components come after every property (RFC 5545 §3.6.1). One DISPLAY
   // alarm per stored offset, written as a negative duration from the start —
@@ -771,6 +802,14 @@ function blockToEvent(b) {
       );
       if (Number.isFinite(until.getTime())) ev.lunarUntil = until.getTime();
     }
+  }
+  // 0.9.36 R66 / 0.9.37 R66b：读回事件级手动色（调色板键名或 HEX）。属性存在且
+  // 合法才设 `color` 与 `colorOverride`；属性缺失或不合法就两个都不设——显示层
+  // 照旧按 `applyCalendarColors()` 继承日历色。
+  const colorProp = normalColorValue(valueOf(b, COLOR_PROP));
+  if (colorProp) {
+    ev.color = colorProp;
+    ev.colorOverride = true;
   }
   return ev;
 }

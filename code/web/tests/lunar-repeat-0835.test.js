@@ -120,7 +120,7 @@ describe('0.8.38 农历系列在视图里的展开', () => {
   });
 
   it('农历实例带上农历字段，详情卡才能显示农历与「第 N 次」（0.8.39）', async () => {
-    // 总监 m00890：buildOccurrence 原先不复制 lunar / lunarMonth / lunarDay /
+    //：buildOccurrence 原先不复制 lunar / lunarMonth / lunarDay /
     // lunarLeap / lunarRule，农历第 2 次起详情卡的 viewLunarHint 第一行
     // （`if (!item.lunar) return ''`）就返回空，序号也走了公历分支。
     await makeMonthly(store);

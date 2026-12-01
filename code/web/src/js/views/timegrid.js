@@ -46,7 +46,7 @@ const MINUTES_PER_DAY = 24 * 60;
 // roughly one chip-height at HOUR_H — the visual footprint we want to de-conflict.
 const TASK_SPAN_MS = 30 * 60_000;
 
-/* 0.6.3（B，用户 m01078）：「周/四日/日卡片里，有空间就换行显示，优先级名称、时间、
+/* 0.6.3（B，用户）：「周/四日/日卡片里，有空间就换行显示，优先级名称、时间、
    地点，但先确保都有至少一行的空间」。行数与行高不再写死档位，而是从 CSS 读内距与
    各行 line-height，再按可用高度分配；`--tevent-lines-*` 交给 CSS 的 line-clamp。
    无布局环境（jsdom / 首次绘制前）读不到 computed style 时用下面这组回退值——它们
@@ -77,14 +77,14 @@ export function applyTagTitlePriority(root) {
   const metrics = readTeventMetrics();
   for (const node of nodes) {
     const block = node.closest ? node.closest('.tevent') : null;
-    // 0.7.17（总监 m00259）：多行块的名称独占整行，判定必须用名称区宽（块内容宽），
+    // 0.7.17：多行块的名称独占整行，判定必须用名称区宽（块内容宽），
     // 不能扣掉 emoji 与间距——那样 33px 的周视图块会被算成 10px，「四十五」「一小时」
     // 这类名称整段消失。名称行数由 teventLayoutLines 保证 ≥1，放不下交给 clamp。
     if (block && teventLayoutLines(blockMeasuredHeight(block), metrics) >= 2) {
       node.classList.remove('tevent--tag-only');
       continue;
     }
-    // 0.7.17（总监 m02263）：档位已经判过名称放得下（S1 / S2b），这里不得再用
+    // 0.7.17：档位已经判过名称放得下（S1 / S2b），这里不得再用
     // 标题自身宽二次判「只 emoji」——那会把刚恢复的名称又藏掉（四日 390 实测）。
     const tier = block && block.dataset ? block.dataset.teventTier : '';
     if (tier === 'S1' || tier === 'S2b') {
@@ -298,7 +298,7 @@ function measureTimeText(text) {
 }
 
 /**
- * 0.7.23（总监 m01687 ② / m01712 ②）：按**参照元素的实际字体**量一段文字。
+ * 0.7.23（② / ②）：按**参照元素的实际字体**量一段文字。
  * `.tevent__time` 与 `.tevent__title-text` 字号不同，同串 156px 用时间字体量只有
  * 120px（低估 23%）——名称与地点必须各用自己的 computed font（family / size /
  * weight / letter-spacing），不许再借 `measureTimeText`。
@@ -387,7 +387,7 @@ function blockContentWidth(block) {
 }
 
 /**
- * 0.7.17（总监 m01931，用户定稿；此前 L1–L7 与「时间折两行」作废）：
+ * 0.7.17（，用户定稿；此前 L1–L7 与「时间折两行」作废）：
  * 行数按块**实测高度**分配——第 1 行时间（固定 1 行），中间各行 `emoji + 名称`
  * （名称按剩余行数折行），最后 1 行地点（固定 1 行，放不下用省略号）。
  *
@@ -398,7 +398,7 @@ function blockContentWidth(block) {
  */
 const SHORT_TIER_GAP = 5;
 /**
- * 0.7.19（总监 m01475 / m01482，用户真机反馈）：地点不再用 108px 固定门槛——
+ * 0.7.19（/，用户真机反馈）：地点不再用 108px 固定门槛——
  * 手机上周/四日块的内容宽只有 19–69px，108px 等于永远不显示地点。改成
  * 「至少放得下 2 个字」才显示，占最后一行；行数不够时按牺牲序先丢地点、
  * 把那一行让给名称。CSS 侧同步删掉 `@container (max-width: 108px)` 的隐藏。
@@ -456,7 +456,7 @@ export function teventLinePlan(height, metrics = null, hasLoc = false) {
   while (used.title < TEVENT_MAX_LINES.title && take('title')) {}
   return { ...used, total: total(), short: false };
 }
-/** 块高按实测阈值折成 1 / 2 / 3 行（总监 m01875：不用固定 33px）。 */
+/** 块高按实测阈值折成 1 / 2 / 3 行（：不用固定 33px）。 */
 export function teventLayoutLines(height, metrics = null) {
   const tiers = teventLayoutTiers(metrics);
   if (height >= tiers.threeLine) return 3;
@@ -499,7 +499,7 @@ function blockHeight(block) {
 }
 
 /**
- * 0.7.23（总监 m01712，验收不变量）：名称 / 地点被截时，块内不得还剩 1 行以上的
+ * 0.7.23（，验收不变量）：名称 / 地点被截时，块内不得还剩 1 行以上的
  * 垂直空间——「块里还有空行、名称仍被截」一律判失败。
  * 纯函数：`availableH` = 块内容高，`usedH` = 已排内容高，`rows` = 当前给的行数，
  * `needRows` = 按字体量出的需要行数；`rowsLeft` 用（行高 + 行距）向下取整。
@@ -516,7 +516,7 @@ export function teventRowAudit({ availableH = 0, usedH = 0, lineH = 0, gap = 0, 
 }
 
 /**
- * 0.7.24（总监 m02597，用户 m00189）：显示优先级 时间 > emoji > 名称 > 地址 的验收不变量。
+ * 0.7.24（，用户）：显示优先级 时间 > emoji > 名称 > 地址 的验收不变量。
  * 纯函数，探针页逐块调用、单测逐例判定。
  * - 有标签 emoji 却不可见 → 违规；
  * - 名称被隐藏，但块内还剩 ≥ 1 行、且 emoji 后有 ≥ 1 个字宽 → 违规；
@@ -538,7 +538,7 @@ export function teventPriorityAudit({
 }
 
 /**
- * 0.7.26（总监 2026-11-12 派单，用户「名称可以被省略或隐藏，时间不能没有」）：
+ * 0.7.26（2026-11-12 派单，用户「名称可以被省略或隐藏，时间不能没有」）：
  * 多行块的时间验收不变量。纯函数，探针页用真实渲染值调用、单测注入度量值判定。
  * - 多行块（`maxLines ≥ 2`）时间文本不得为空；
  * - 多行块时间节点实测高不得小于一个行高（防 CSS flex 收缩把它压扁）；
@@ -558,11 +558,11 @@ export function teventTimeAudit({ maxLines = 0, tier = '', text = '', height = 0
 
 function applyTimeTierLadder(block, timeEl, avail, ctx) {
   const { rangeText, startText, measure, metrics } = ctx;
-  // 0.7.19（总监 m01475 ②）：幂等——每次重排先清掉上一轮的行结构与 emoji 副本。
-  // 0.7.21 重打（总监 2026-11-12 裁决 ①）：时间行不再挂 emoji，这里只做历史清理。
+  // 0.7.19（②）：幂等——每次重排先清掉上一轮的行结构与 emoji 副本。
+  // 0.7.21 重打（2026-11-12 裁决 ①）：时间行不再挂 emoji，这里只做历史清理。
   block.classList.remove('tevent--emoji-on-time');
   block.classList.remove('tevent--emoji-own-line');
-  // 0.7.24（总监 m02597）：`tevent--name-no-emoji` 机制已整条删除；仍做一次历史清理，
+  // 0.7.24：`tevent--name-no-emoji` 机制已整条删除；仍做一次历史清理，
   // 避免旧 DOM 残留类把 emoji 藏起来（热更新/复用节点时可能出现）。
   block.classList.remove('tevent--name-no-emoji');
   for (const stray of block.querySelectorAll('.tevent__tag-emoji--on-time')) stray.remove();
@@ -579,7 +579,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
       if (strayGap) titleEl.insertBefore(strayGap, titleTextEl);
     }
   }
-  // 0.7.23（总监 m01687 ② / m01712 ②）：名称宽度必须用名称字体量——`.tevent__time`
+  // 0.7.23（② / ②）：名称宽度必须用名称字体量——`.tevent__time`
   // 的字号比 `.tevent__title-text` 小，实测同串 156px 会被量成 120px（低估 23%），
   // 名称需要行数因此少算，块内还有空行却只给 1 行。注入的 `measureTitle` 优先，
   // 否则按 `.tevent__title-text` 的 computed font 直接量（jsdom 量不到再退回 `measure`）。
@@ -587,7 +587,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
     typeof ctx.measureTitle === 'function'
       ? ctx.measureTitle
       : (text) => measureTextWithFont(text, titleTextEl) || measure(text);
-  // 地点同理（总监 m01712 ③）：`.tevent__loc` 的字号比时间更小，借时间字体会低估。
+  // 地点同理（③）：`.tevent__loc` 的字号比时间更小，借时间字体会低估。
   const measureLocText =
     typeof ctx.measureLoc === 'function'
       ? ctx.measureLoc
@@ -596,7 +596,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   const startW = measure(startText) || rangeW;
   const hourW = measure(startText.split(':')[0] || startText) || 0;
   const emojiEl = block.querySelector('.tevent__tag-emoji');
-  // 0.7.17（总监 m02263 复核）：flex/grid 行里 emoji 的**盒子**会被撑宽——四日 390 实测
+  // 0.7.17（复核）：flex/grid 行里 emoji 的**盒子**会被撑宽——四日 390 实测
   // 盒子 29.5px、同字号字形只有 16.5px，用盒子宽判档会让 S2b 差 1.4px 落空、名称白丢。
   // 取两者较小值：盒子更宽说明被拉伸，以字形宽为准；盒子更窄说明被裁，以可见宽为准。
   const emojiBox = emojiEl ? elementWidth(emojiEl) || 0 : 0;
@@ -607,7 +607,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   const emojiAdvance = Math.max(emojiBox, emojiGlyph) || emojiW;
   const spaceW = measure(' ') || 3;
   const titleMin = measure('测') || 12;
-  // 总监 m01101：严格放得下，不加 1px。
+  //：严格放得下，不加 1px。
   const fits = (w) => w <= avail;
 
   // 0.7.19（用户「高度按实际的格子高度来算」）：行预算按块真实内容高算，
@@ -615,8 +615,8 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   const plan = teventLinePlan(ctx.height, metrics, Boolean(ctx.hasLoc));
   const maxLines = plan.total;
 
-  // ── 只有一行（总监 m02031，用户 m01091）：时间 + emoji 同进同退，名称是唯一
-  //    会被让掉的一项。档位由宽到窄（总监 m02263 加 S2b；0.7.19 / m01475 删 S2，
+  // ── 只有一行（，用户）：时间 + emoji 同进同退，名称是唯一
+  // 会被让掉的一项。档位由宽到窄（加 S2b；0.7.19 / 删 S2，
   //    因 S2 判 `rangeW + gap + emoji` 而 S2b 判 `startW + gap + emoji + space + titleMin`，
   //    后者恒更窄 ⇒ S2 一旦命中 S2b 必然也命中，S2 只会白丢名称，是死档）：
   //    区间+emoji+名称 → 开始+emoji+名称 → 开始+emoji → 只小时+emoji。
@@ -636,7 +636,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
       tier = 'S1';
       text = rangeText;
     } else if (fits(startW + SHORT_TIER_GAP + emojiW + spaceW + titleMin)) {
-      // 0.7.17（总监 m02263）：完整区间放不下时先试「开始时间 + emoji + 名称」，
+      // 0.7.17：完整区间放不下时先试「开始时间 + emoji + 名称」，
       // 名称还有余量就不该消失。
       tier = 'S2b';
       text = startText;
@@ -674,14 +674,14 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   // ── 两行及以上：第 1 行时间（固定 1 行），中间各行名称（可折行），末行地点 ──
   block.classList.remove('is-short');
   const hasLoc = Boolean(block.querySelector('.tevent__loc'));
-  // 0.7.19（总监 m01482）：地点只占最后一行，且必须在时间与名称之后（maxLines ≥ 3 才有它）。
+  // 0.7.19：地点只占最后一行，且必须在时间与名称之后（maxLines ≥ 3 才有它）。
   // 判据从「内容宽 > 108px」改成「至少放得下 2 个字」；手机窄块也能显示地点。
   // 行数不够时按牺牲序先丢地点（后面按名称实际行数再回退），那一行还给名称。
   const contentW = blockContentWidth(block);
-  // 0.7.20（总监 m02349）：地点只在 L ≥ 4 时出现，具体行数在下面按名称实际行数再定。
+  // 0.7.20：地点只在 L ≥ 4 时出现，具体行数在下面按名称实际行数再定。
   let locLines = 0;
 
-  // 0.7.26（总监 2026-11-12 派单，用户「多行的时候时间至少保证一行；名称可以被省略
+  // 0.7.26（2026-11-12 派单，用户「多行的时候时间至少保证一行；名称可以被省略
   // 或隐藏，时间不能没有」）：多行块的档序补到小时，删除「整段省略时间」那一档——
   // 完整区间 → 开始时间 → 小时，时间文本永不为空；只降档、不裁字（不出现 `18:3…`）。
   if (block.dataset) delete block.dataset.teventTimeOverflow;
@@ -713,28 +713,28 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   const timeShown = true;
   block.style.setProperty('--tevent-lines-time', '1');
 
-  // 0.7.23（总监 m01687 / m01712）：结构只由「块高能容几行」与「emoji 后是否还剩
+  // 0.7.23（）：结构只由「块高能容几行」与「emoji 后是否还剩
   // 1 个字宽」决定，不再用 L 档固定结构：
   //   - 两行块（扣掉时间行只剩 1 行）：0.7.22 的「名称优先」，隐藏 emoji；
   //   - 其余先试 `emoji 名称` 同行（emoji 后 ≥ 1 个字宽）；
   //   - 同行放不下才让 emoji 独占第 2 行；连 emoji 行的高度都没有则隐藏 emoji。
   const label = String((titleTextEl ? titleTextEl.textContent : titleEl ? titleEl.textContent : '') || '');
   const nameW = label ? measureName(label) || 0 : 0;
-  // 0.7.24（总监 m02597，用户 m00189）：emoji 后能放几个字按**排版推进宽**算
+  // 0.7.24（，用户）：emoji 后能放几个字按**排版推进宽**算
   // （`emojiAdvance` ≈ 盒宽，不是 13.7px 的字形宽）；用字形宽会把首行容量算大 9–10px，
   // 于是「≥ 1 字宽」误判成立、名称实际一个字也显示不出来（周 390 m45 实测 vis 0/4）。
   const nameCapInline = Math.max(0, avail - (emojiEl ? emojiAdvance + spaceW : 0));
 
-  // 0.7.20（总监 m02349）：可用行数 L 决定结构，地点只在 L ≥ 4 出现——
+  // 0.7.20：可用行数 L 决定结构，地点只在 L ≥ 4 出现——
   //   L = 2：时间 + `emoji 名称`（emoji 不得把名称挤没）；
   //   L >= 3：先试 `emoji 名称` 同行；
   //   L >= 4：地点 1 行（最后一行），名称先用剩余行算。
-  // 0.7.21（总监 m02704，用户「emoji+名称一行放得下就一行啊，我说的是放不下才换行」）：
+  // 0.7.21（，用户「emoji+名称一行放得下就一行啊，我说的是放不下才换行」）：
   // emoji 独占行不再是 L>=3 的无条件结构——名称在「块内容宽 − emoji 宽 − 间距」里
   // 至少放得下 1 个字（titleMin）且需要行数不超过可用行数时，就保持同行；只有连
   // 1 个字都放不下才拆行。宽块（四日、日）因此不再白占一行。
   // 牺牲序：名称放不下先丢地点、把最后一行还给名称；再让 emoji 回到名称行。
-  // ── 0.7.23（总监 m01687 / m01712，任务书「名称按高度换行」）：行数只由块实测高
+  // ── 0.7.23（/，任务书「名称按高度换行」）：行数只由块实测高
   //    给，宽度只决定一行放几个字；emoji 那一行按 CSS clamp 的实际占用计费
   //    （一个标题行 + 一个行距），不再用 `max(titleLh, emoji 实测 ≈18px)` 高估；
   //    名称与地点各用自己字体的量法（`measureName` / `measureLocText`）。 ──
@@ -746,7 +746,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   // 时间行按实测盒高收费（`timeLh` 是行高的兜底值，实际 `.tevent__time` 常矮于它）。
   const timeBoxH = timeShown && timeEl ? timeEl.getBoundingClientRect().height || timeLh : 0;
   const timeCost = timeShown ? Math.max(1, timeBoxH) + gap : 0;
-  // 0.7.23（总监 m01712）：标题盒里的行按 CSS clamp 的实际占用计费——每行一个
+  // 0.7.23：标题盒里的行按 CSS clamp 的实际占用计费——每行一个
   // `titleLh`，行与行之间没有额外间距（行距只发生在 时间/名称/地点 三个子节点之间）。
   // emoji 独占行就是标题盒里的第 1 行，同样只占一个 `titleLh`，不再按 emoji 实测
   // 18px 收费（那会让 65px 块白丢一行）。
@@ -761,7 +761,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
     return fit;
   };
   const rowsNoTime = L - (timeShown ? 1 : 0);
-  // ── 0.7.24（总监 m02597，用户 m00189「emoji 优先级在名称前面」）──
+  // ── 0.7.24（，用户 「emoji 优先级在名称前面」）──
   // 优先级改为 时间 > emoji > 名称 > 地址：
   //   - emoji 永不为名称让位（0.7.22/0.7.23 的「丢掉 emoji 保名称」整条删除）；
   //   - 第 2 行先试 `emoji + 名称` 同行（emoji 后 ≥ 1 个字宽）；
@@ -795,7 +795,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   const nameWEff = emojiMode === 'inline' && emojiChar ? nameW + emojiAdvance + spaceW : nameW;
   // 每行可用宽留 0.5px 余量：按字体算出的净宽常与浏览器排版差不到 1 个字宽，
   // 恰好等于内容宽时浏览器会折行（m75 四日 720：151 vs 151.4），留半像素避免少排一行。
-  // 0.7.23（总监 m02420②）：每行容量留 3px 亚像素余量。实测四日 360 m120 名称 156px
+  // 0.7.23（m02420②）：每行容量留 3px 亚像素余量。实测四日 360 m120 名称 156px
   // 在 61px 行宽上要 2.56 行，给 3 行后末行仍溢出 2.4px 被裁；留 3px 后算成 4 行、
   // 块里有空行就补上——正是「块里还有空行、名称仍被截」要消灭的那一类。
   const nameLineW = Math.max(1, avail - Math.max(2, titleMin * 0.4));
@@ -824,7 +824,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
       locLines = Math.min(leftover, Math.max(1, locNeed));
     }
   }
-  // 0.7.21 重打（总监 2026-11-12 裁决 ①，用户 m01833「时间换行，才是 emoji」）：
+  // 0.7.21 重打（2026-11-12 裁决 ①，用户 「时间换行，才是 emoji」）：
   // 时间行永远只有时间，禁止把 emoji 挪到时间行。
   let titleLines = emojiOwnLine ? nameLines + 1 : Math.max(1, nameLines);
   block.classList.toggle('tevent--emoji-own-line', emojiOwnLine);
@@ -836,7 +836,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
   if (locLines === 0 && locEl) {
     locEl.remove();
   }
-  // 0.7.23（总监 m01687 ① 的实测口径）：按字体算出的净宽与浏览器实际排版可能差 1–3px，
+  // 0.7.23（① 的实测口径）：按字体算出的净宽与浏览器实际排版可能差 1–3px，
   // 只靠算术会在边界上少排一行。这里在排完后把 clamp 临时放开，量出名称真正要几行
   // （`scrollHeight` 在 `-webkit-box` + clamp 下不可靠，会等于 clientHeight），
   // 再按块里还容得下的行数补齐；最多两轮（改一次 clamp 就要重排一次）。
@@ -875,7 +875,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
     block.dataset.teventEmojiLine = emojiOwnLine ? '1' : '0';
     block.dataset.teventNameLines = String(nameLines);
     block.dataset.teventTitleLines = String(titleLines);
-    // 0.7.24（总监 m02597）：结构判定与优先级读数，供探针页逐块核对。
+    // 0.7.24：结构判定与优先级读数，供探针页逐块核对。
     block.dataset.teventEmojiMode = emojiMode;
     block.dataset.teventNameHidden = nameHidden ? '1' : '0';
     block.dataset.teventNameNeed = String(nameNeed || 0);
@@ -891,7 +891,7 @@ function applyTimeTierLadder(block, timeEl, avail, ctx) {
       timeCost: Math.round(timeCost * 10) / 10, titleLh, gap, growth,
     });
   }
-  // 兜底断言（0.7.21 更正注释，总监 m02610；0.7.26 增加小时档）：这里只上报
+  // 兜底断言（0.7.21 更正注释，；0.7.26 增加小时档）：这里只上报
   // `time-clip`，降档（区间 → 开始时间 → 小时）已在前面阶梯完成，本处不再降档。
   // 已上报 `time-overflow` 的块（连小时都放不下）不重复计一次。
   if (timeShown && block.dataset && block.dataset.teventTimeOverflow !== '1' && timeOverflows(timeEl, avail)) {
@@ -916,7 +916,7 @@ export function applyTeventTimeFit(root, opts = {}) {
   const metrics = readTeventMetrics();
   // 测试可注入 measure（jsdom 没有字体度量，探针恒为 0）。
   const measure = typeof opts.measure === 'function' ? opts.measure : measureTimeText;
-  // 0.7.23（总监 m01687 ② / m01712 ②）：名称与地点各有自己的字体，允许注入；
+  // 0.7.23（② / ②）：名称与地点各有自己的字体，允许注入；
   // 不注入时由 `applyTimeTierLadder()` 按对应元素的 computed font 量（下方 ctx 传 null）。
   const measureTitle = typeof opts.measureTitle === 'function' ? opts.measureTitle : null;
   const measureLoc = typeof opts.measureLoc === 'function' ? opts.measureLoc : null;
@@ -924,7 +924,7 @@ export function applyTeventTimeFit(root, opts = {}) {
     const timeEl = block.querySelector('.tevent__time');
     if (!timeEl || !block.dataset) continue;
     const rangeText = block.dataset.teventRange || (block.dataset.teventRange = timeEl.textContent || '');
-    // 0.7.17（总监 m01561）：区间分隔符改半角 `-`、两侧无空格，按第一个 `-` 拆。
+    // 0.7.17：区间分隔符改半角 `-`、两侧无空格，按第一个 `-` 拆。
     const sep = rangeText.indexOf('-');
     const startText =
       block.dataset.teventStart || (block.dataset.teventStart = sep > 0 ? rangeText.slice(0, sep) : rangeText);
@@ -948,7 +948,7 @@ export function applyTeventTimeFit(root, opts = {}) {
 }
 
 /*
- * 0.7.20（总监 m02080）：列宽窄时地点由 pplyTimeTierLadder() 的行预算判定
+ * 0.7.20：列宽窄时地点由 pplyTimeTierLadder 的行预算判定
  * （TEVENT_LOC_MIN_CHARS = 2），不再有 CSS 容器查询；地点让出的行会还给名称。
  * 渲染时只按行预算生不生成地点，最终行数在挂载后统一重算。
  */
@@ -1299,7 +1299,7 @@ export function renderTimeGrid(days, ctx) {
     applyAllDayRailLabels(root);
     // 0.7.16（用户：完整时间优先）：宽度落定后量一次，一行放不下就按块高改两行。
     applyTeventTimeFit(root);
-    // 0.7.17（总监 m02263）：档位写进 `data-tevent-tier` 之后再判一次名称可见性——
+    // 0.7.17：档位写进 `data-tevent-tier` 之后再判一次名称可见性——
     // S1 / S2b 的档位已经保证名称放得下，不能被「只 emoji」二次藏掉（四日 390）。
     applyTagTitlePriority(root);
     // The date header and the all-day / tasks rails are siblings of the hour
@@ -1494,7 +1494,7 @@ function buildTimedEvent(event, colIndex, colCount, dayStart, dayEnd, ctx, grid)
       width: `calc(${(1 / colCount) * 100}% - 4px)`,
       '--ev-fill': hex,
       '--ev-fg': colorFg(source.color),
-      // 每块自己的行数上限（0.7.21 更正注释，总监 m02610）：CSS 的 clamp 读这四个变量。
+      // 每块自己的行数上限（0.7.21 更正注释）：CSS 的 clamp 读这四个变量。
       // emoji 独占行时名称单独用 `--tevent-lines-name`——标题整体 clamp 会把 emoji 行
       // 与名称算成同一行，名称就只能显示一行。
       '--tevent-lines-title': String(alloc.title),
@@ -1548,7 +1548,7 @@ function buildTimedEvent(event, colIndex, colCount, dayStart, dayEnd, ctx, grid)
         });
     node.append(el('span', { class: 'tevent__time', text: timeText }));
   }
-  // 0.7.20（总监 m02080）：窄列是否显示地点由行预算判定（TEVENT_LOC_MIN_CHARS = 2），
+  // 0.7.20：窄列是否显示地点由行预算判定（TEVENT_LOC_MIN_CHARS = 2），
   // 挂载后 pplyTeventTimeFit() 会按实测块高与内容宽重算行，地点不占行时移除节点。
   if (alloc.loc > 0 && location) {
     node.append(el('span', { class: 'tevent__loc', text: location }));

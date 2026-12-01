@@ -113,7 +113,7 @@ function compact(text) {
 }
 
 describe('0.4.10 · 提案卡片时间格式化（M19 §4）', () => {
-  // 0.7.17（总监 m01561）：区间分隔符统一为半角 `-`、两侧无空格，不再用 en dash。
+  // 0.7.17：区间分隔符统一为半角 `-`、两侧无空格，不再用 en dash。
   it('定时同日：MM-DD 周X HH:MM-HH:MM（半角连字符，无空格）', () => {
     const text = formatSnapshotTime({
       start: localIso(2026, 11, 9, 18, 30),
@@ -215,7 +215,7 @@ describe('0.4.10 · 地点与备注折叠（M19 §3）', () => {
     expect(proposalLocation({ action: 'create', after: { title: '无地点' } })).toBe('');
   });
 
-  // 0.5.2（用户 m01011/m01024）：正文行是**日程描述**，与审批页同一口径；描述为空才回落 AI 备注。
+  // 0.5.2（用户）：正文行是**日程描述**，与审批页同一口径；描述为空才回落 AI 备注。
   it('proposalBodyLine 取日程描述并折叠；描述为空回落 AI 备注；删除类取 before', () => {
     expect(proposalBodyLine({
       action: 'update',
@@ -397,7 +397,7 @@ describe('0.4.10 · 卡片 DOM 行序与缺失行（M19 §3/§5）', () => {
 
 describe('0.4.10 · 卡片排版 CSS（M19 §2/§3/§5）', () => {
   it('面板头部 sticky：吸顶、刷新右贴、有背景与下边框（不改滚动容器）', () => {
-    const head = compact(ruleBody('.proposals-panel .ai-section__head'));
+    const head = compact(ruleBody('.proposals-panel .settings__section-head'));
     expect(head).toContain('position: sticky');
     expect(head).toContain('top: 0');
     expect(head).toContain('z-index: 1');

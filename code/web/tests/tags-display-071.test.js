@@ -12,6 +12,7 @@ import path from 'node:path';
 import { applyTagDisplayTier, splitTagTitle, tagTitleMinWidth } from '../src/js/tag-display.js';
 import { createEventModal } from '../src/js/modal.js';
 import { DEFAULT_SETTINGS, setTagRegistry, tagEmojiPrefix, titleWithoutTagEmoji } from '../src/js/store.js';
+import { flushView } from './view-flush.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const readSrc = (rel) => readFileSync(path.join(HERE, '..', 'src', 'js', rel), 'utf8');
@@ -130,9 +131,10 @@ describe('0.7.1 详情卡：标签独立一行，色块对齐事件名首行', (
 
   const $ = (sel) => document.querySelector('.modal-scrim ' + sel);
 
-  it('带标签：.view__tag-row 在 .view__title-row 之前，且含标签名', () => {
+  it('带标签：.view__tag-row 在 .view__title-row 之前，且含标签名', async () => {
     setTagRegistry([TAG]);
-    modal.openView(event({ tagId: TAG.id }));
+    await modal.openView(event({ tagId: TAG.id }));
+    await flushView();
     const tagRow = $('.view__tag-row');
     const titleRow = $('.view__title-row');
     expect(tagRow).toBeTruthy();
@@ -144,9 +146,10 @@ describe('0.7.1 详情卡：标签独立一行，色块对齐事件名首行', (
     expect(titleRow.compareDocumentPosition(tagRow) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
-  it('色块与标题同容器；色块不是标签行的子节点；标题里没有标签节点', () => {
+  it('色块与标题同容器；色块不是标签行的子节点；标题里没有标签节点', async () => {
     setTagRegistry([TAG]);
-    modal.openView(event({ tagId: TAG.id }));
+    await modal.openView(event({ tagId: TAG.id }));
+    await flushView();
     const tagRow = $('.view__tag-row');
     const color = $('.view__color');
     const title = $('.view__title');
@@ -161,22 +164,24 @@ describe('0.7.1 详情卡：标签独立一行，色块对齐事件名首行', (
     expect(title.textContent).toBe('🚀 罗天大醮');
   });
 
-  it('无标签：没有 .view__tag-row', () => {
+  it('无标签：没有 .view__tag-row', async () => {
     setTagRegistry([]);
-    modal.openView(event());
+    await modal.openView(event());
+    await flushView();
     expect($('.view__tag-row')).toBeNull();
     expect($('.view__title-row')).toBeTruthy();
   });
 
-  it('假日 / 节气卡结构不变（无标签行）', () => {
+  it('假日 / 节气卡结构不变（无标签行）', async () => {
     setTagRegistry([TAG]);
-    modal.openView({
+    await modal.openView({
       ...event(),
       holiday: true,
       holidayName: '春节',
       title: '春节',
       allDay: true,
     });
+    await flushView();
     expect($('.view__tag-row')).toBeNull();
     expect($('.view__title-row')).toBeTruthy();
     expect($('.view__title').textContent).toContain('春节');
@@ -216,7 +221,7 @@ describe('0.7.1 K：标题拆成 emoji 节点 + 名称节点', () => {
     expect(splitTagTitle(tag, '台球 ⚽')).toEqual({ emoji: '⚽', label: '台球 ⚽' });
     // 0.7.16（用户报 chip 里出现 `🌂 🌂`）：前导连续 emoji 一并剥掉，保证 chip 内
     // 只有 1 个 emoji；旧断言是「只剥第一个，剩下的留在名称里」，与新的单一 emoji
-    // 规则冲突，按 m00477 改写。
+    // 规则冲突，按 改写。
     expect(splitTagTitle(tag, '⚽⚽ 台球')).toEqual({ emoji: '⚽', label: '台球' });
     // 0.7.16：标题首字素是别的 emoji 也剥掉，emoji 一律用标签当前值（标签优先）。
     expect(splitTagTitle(tag, '🚀 台球')).toEqual({ emoji: '⚽', label: '台球' });

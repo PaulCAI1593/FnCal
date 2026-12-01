@@ -24,7 +24,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_DEFAULTS_PORT || 5296);
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR = path.join(appRoot, '.var-defaults-test');
+const VAR = path.join(appRoot, '..', 'build-tmp', '.var-defaults-test');
 const USER = 'admin';
 const PASS = 'Defaults-123';
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
@@ -247,7 +247,7 @@ async function main() {
     ['default', 'tasks'].every((id) => (restOnly.json.calendars || []).some((c) => c.id === id)));
   check('REST 补齐后 meta 落盘', true, await metaExists('default'), await metaExists('default'));
 
-  /* 3b) 0.7.2（m01416 用户）：自定义日历 meta 丢失 → 目录自愈，名称用「日历 <前 6 位>」，
+  /* 3b) 0.7.2（用户）：自定义日历 meta 丢失 → 目录自愈，名称用「日历 <前 6 位>」，
      事件仍能列出（用户真机「刷新后仍是未知日历」的根因之一）。 */
   const putCustom = await fetch(`${BASE}/calendars/${USER}/${customId}/heal-1.ics`, {
     method: 'PUT',

@@ -6,7 +6,7 @@
 //   - `?year=2026` 同理是 128 条；两年互不串；
 //   - 卡片布局标题用响应里的 year（`buildAnnualCardLayout(model)`）。
 //
-// 运行：在 `projects/FnCal/code` 下 `node app/test/m63-annual-year.test.mjs`。
+// 运行：在 `仓库根` 下 `node app/test/m63-annual-year.test.mjs`。
 
 import fs from 'node:fs';
 import path from 'node:path';

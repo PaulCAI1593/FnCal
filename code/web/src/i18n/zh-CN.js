@@ -30,7 +30,7 @@ export const zhCN = {
   'login.passwordRequired': '请输入密码。',
   'login.error.invalid': '登录失败。账号或密码不正确。请核对账号后重试，或请管理员重置密码。',
   'login.error.rateLimited': '登录失败。尝试次数过多。请等待 {seconds} 秒后重试。',
-  'login.error.network': '登录失败。无法连接服务器。请确认服务已启动，然后重试。',
+  'login.error.network': '登录失败：无法连接服务器。请确认服务已启动后重试。',
   'login.error.unknown': '登录失败。原因未知。请稍后重试。',
   'login.signedOut': '已登出。',
   'login.sessionExpired': '登录已过期，重新登录后请再保存一次。',
@@ -52,7 +52,7 @@ export const zhCN = {
 
   /* ---- 工具栏 ---- */
   'toolbar.today': '今天',
-  // 0.7.18（总监：日程列表点「今天」定位）：日程列表里这个按钮不只是换日期，
+  // 0.7.18（：日程列表点「今天」定位）：日程列表里这个按钮不只是换日期，
   // 还会滚到今天那一段，aria-label 要把这件事说出来；其它视图仍是「今天」。
   'toolbar.todayJump': '今天（跳到日程列表里的今天）',
   'toolbar.previous': '上一页',
@@ -76,7 +76,7 @@ export const zhCN = {
   'view.beyond': '及以后',
   /* 0.2.12（C11-2/C11-3）：农历标注（详情/日程里跟在公历时间后面） */
   /* 0.8.39：{label} 本身已带「农历」前缀（lunarLabel），这几个键不再重复加，也不再插空格。
-     规则说明与搜索结果统一为「每年（农历）」/「每月（农历）」（总监 m01225 口径）。 */
+ 规则说明与搜索结果统一为「每年（农历）」/「每月（农历）」（口径）。 */
   'view.lunar': '{label}',
   'view.lunarYearly': '{label} · 每年（农历）',
   /* 0.8.35：按农历每月重复与自定义的间隔/结束日期 */
@@ -225,7 +225,6 @@ export const zhCN = {
   'empty.rangeHiddenCalendars': '当前范围内，{what}被日历筛选隐藏了。',
   'empty.rangeHiddenBoth': '当前范围内，{what}被分类与日历筛选隐藏了。',
   'empty.search': '搜索事件与任务。',
-  'empty.noResults': '没有匹配「{query}」的事件。',
   'empty.newEvent': '新建事件',
   'empty.showAll': '全部显示',
   'empty.showAllCalendars': '显示全部日历',
@@ -242,9 +241,8 @@ export const zhCN = {
   'error.locked': '资源被占用。另一个操作正在写入。请稍后重试。',
   'error.rateLimited': '操作过于频繁。服务端已限流。请稍后重试。',
   'error.server': '服务器内部错误。服务端处理失败。请稍后重试。',
-  'error.network': '无法连接服务器。网络不可用或服务未启动。请检查连接后重试。',
+  'error.network': '无法连接服务器。请检查网络后重试。',
   'error.unknown': '操作失败。原因未知。请重试。',
-  'error.actionFailed': '操作失败。请重试。',
   'error.retry': '重试',
   'error.validation': '请求格式错误。提交的数据不符合要求。请检查后重试。',
 
@@ -325,8 +323,6 @@ export const zhCN = {
   /* 0.2.19（D3）：日期字段 + 弹层日历（公历 / 农历切换）。 */
   'editor.dateTitle.solar': '{year}年{month}月',
   'editor.dateTitle.solarFull': '{year}年{month}月{day}日',
-  // 0.8.52（任务书 F.1）：共享日期字段的空值占位。
-  'dateField.placeholder': '年/月/日',
   // 0.2.20（E7）：两态同结构、都不加「农历」前缀——语种由弹层两段式表达。
   'editor.dateTitle.lunar': '{year}年{month}',
   'editor.dateTitle.lunarFull': '{year}年{month}{day}',
@@ -402,6 +398,164 @@ export const zhCN = {
   'editor.guestAdd': '添加参与者',
   'editor.color': '事件颜色',
   'editor.colorLabel': '颜色',
+
+  /* ---- 0.9.0 附件（用户 2026-11-19：附件总归对应一个日程）---- */
+  'editor.attachment': '附件',
+  'editor.attachmentAdd': '添加附件',
+  'editor.attachmentNas': '添加 NAS 文件',
+  'editor.attachmentDevice': '添加设备文件',
+  'editor.attachmentEmpty': '还没有附件。图片、视频、PDF 或文本，单个不超过 {size}。',
+  'editor.attachmentQuota': '已用 {used} / {total}',
+  // 0.9.30 R56：日程总量上限关掉时上限行与空态都不许再写数字（不许回落到 40 MB）。
+  'editor.attachmentQuotaUnlimited': '已用 {used}（不限）',
+  // 0.9.34 R63：取不到服务端限额值时不显示假数字，用「—」占位。
+  'editor.attachmentQuotaUnknown': '已用 {used} / —',
+  'editor.attachmentEmptyUnknown': '还没有附件。图片、视频、PDF 或文本。',
+  'editor.attachmentEmptyNoLimit': '还没有附件。图片、视频、PDF 或文本都可以。',
+  'editor.attachmentTooLarge': '单个附件不能超过 {size}',
+  'editor.attachmentType': '只支持 JPG、PNG、WebP、GIF、PDF 和 TXT',
+  'editor.attachmentSaveFirst': '先保存这条日程，再添加附件',
+  'editor.attachmentUp': '返回上级',
+  'editor.attachmentInApp': '应用内',
+  'editor.attachmentRoot': '根目录',
+  'editor.attachmentFolder': '文件夹',
+  'editor.attachmentDueFirst': '先设置到期日，再添加附件。',
+  'editor.attachmentUploading': '上传中…',
+  // 0.9.18 N2：从 NAS 选文件是服务端复制，走自己的忙碌文案（没有字节进度）。
+  'editor.attachmentCopying': '正在从 NAS 复制 {n} 个文件…',
+  'editor.attachmentProgress': '正在上传 {index}/{count} · {percent}%（{loaded} / {total}）',
+  'editor.attachmentCancel': '取消上传',
+  'editor.attachmentCancelled': '已取消上传',
+  'editor.attachmentSeries': '附件按某一次添加：请在详情卡打开那一次再上传。',
+  'editor.attachmentDelete': '删除附件',
+  /* ---- 0.9.15 任务 C（规格 1 §3–§5）：绑定文件夹递归、来源行、分组与网格 ---- */
+  'editor.attachmentFromFolder': '来自文件夹：{folder} · {count} 个文件',
+  'editor.attachmentFolderEmpty': '该文件夹下暂无文件',
+  'editor.attachmentTooMany': '文件夹内容过多，仅显示前 {n} 个文件',
+  'editor.attachmentShowAll': '显示全部 {n} 个',
+  /* ---- 0.9.16 B7（用户）：附件来源滑块、互斥提示、只读说明 ---- */
+  'editor.attachmentSegFiles': '添加附件',
+  'editor.attachmentSegFolder': '绑定文件夹',
+  'editor.attachmentSource': '附件来源',
+  'editor.attachSegBlockRemove': '先删除已有附件，再绑定文件夹',
+  'editor.attachSegBlockUnbind': '先解除文件夹绑定，再添加文件',
+  // 0.9.17 U2：选目录后新建事件尚未保存时的说明。
+  'editor.folderSaveFirst': '先保存这条日程，文件夹绑定在保存后生效',
+  /* ---- 0.9.1 NAS 文件夹（B 只读浏览 / D 绑定 / E 附件库存）---- */
+  'editor.folder': '文件夹',
+  'editor.folderPick': '选择文件夹',
+  'editor.folderChange': '更换文件夹',
+  'editor.folderClear': '解除绑定',
+  'editor.folderHint': '绑定一个 NAS 文件夹后，这个文件夹里的图片、视频与 PDF 会作为这条日程的附件显示；FnCal 只读预览，不新建、不改名、不删除文件。',
+  'editor.folderNone': '未绑定文件夹',
+  'editor.folderUnreadable': '读不到这个文件夹：请确认它在 fnOS 的「可访问的文件」里，且 FnCal 有读权限；改完授权请重启 FnCal。',
+  // 0.9.20 D1（用户 2026-11-25 02:41）：原来还有一条同屏重复的只读说明，已合并进本句。
+  'editor.folderReadOnly': '只读：附件跟随 NAS 目录增删；要上传或删除，请在 NAS 上做。',
+  'editor.folderUnavailable': '文件夹不可用，请重新选择',
+        'editor.folderAccessUnknown': '权限检测不可用：读不到 fnOS 的权限结果，请到 fnOS 的 FnCal 应用设置 →「可访问的文件」核对授权；改完授权请重启 FnCal。',
+    'editor.attachmentFolderManaged': '这条日程绑定了 NAS 文件夹，附件请到 NAS 上操作',
+  'editor.attachmentLibraryManaged': '应用内：附件存在 FnCal 应用文件夹，随备份',
+  'editor.attachmentNasManaged': '附件存放在 NAS 文件夹，清理请到 NAS 上做',
+  'editor.attachmentNasQuota': 'NAS 模式不限个数与总量，只受磁盘剩余空间限制，支持视频',
+  'folderBrowser.title': '选择文件夹',
+  'folderBrowser.browseTitle': '浏览文件夹',
+  'folderBrowser.roots': '允许的文件夹',
+  'folderBrowser.rootTag': '根目录',
+  'folderBrowser.empty': '这个文件夹是空的',
+  'folderBrowser.noRoots': '没有可用目录，请先在飞牛 OS 授予文件夹权限。添加后重启 FnCal 应用才会生效。',
+
+  // 0.9.16 B8（口径 §B8 目标 3）：根层空态分因，不再只用一句。
+  'folderBrowser.noRootsNoAuth': 'fnOS 里还没给 FnCal 授权文件夹：应用设置 →「可访问的文件」添加目录，改完重启 FnCal。',
+  'folderBrowser.noRootsNarrowed': 'FnCal 里「允许的文件夹」已收窄到 0 个，请到设置→附件检查。',
+  'folderBrowser.noGrants': '管理员还没有给你开放文件夹。',
+  'folderBrowser.pick': '选择此文件夹',
+  'folderBrowser.up': '上一层',
+  'folderBrowser.test': '测试可写',
+  'folderBrowser.testing': '正在测试…',
+  'folderBrowser.testOk': '可以写入，适合作为附件存放位置',
+  'folderBrowser.testFailed': '这个文件夹不能写入',
+  'folderBrowser.truncated': '只显示前 500 项（共 {total} 项）',
+  'folderBrowser.failed': '无法列出这个文件夹',
+  'folderBrowser.downloadOnly': '只能下载',
+  // 0.9.18 N2：从 NAS 文件夹选文件挂到日程附件（复制，不移动）。
+  'folderBrowser.filesTitle': '从 NAS 文件夹选择文件',
+  'folderBrowser.selected': '已选 {n} 个文件',
+  'folderBrowser.attach': '上传 {n} 个文件',
+  'folderBrowser.attachFailed': '上传失败',
+  'view.attachmentVideo': '视频',
+  'view.attachmentVideoHint': '视频直接在浏览器里播放；拖进度条会按范围取数据。',
+  'settings.attachmentStorage': '附件存放位置',
+  'settings.attachmentStorage.app': '应用文件夹',
+  'settings.attachmentStorage.nas': 'NAS 文件夹',
+  // 0.9.22 R8（口径 §2 R8）：说明区 6 条压到 3 条，.ics 导出并进本句。
+  'settings.attachmentStorage.hint': '附件随 FnCal 备份，不随 .ics 导出；直接拷进目录的未登记文件不算附件。',
+  'settings.attachmentStorage.pick': '选择 NAS 文件夹',
+  'settings.attachmentStorage.existing': '已有 {n} 个附件仍在原位置，切换不会搬动它们。',
+  'settings.attachmentStorage.none': '还没有选择 NAS 文件夹',
+  'settings.attachmentStorage.test': '测试写入',
+  'settings.attachmentStorage.testReadOnly': '可读（只读）——要写入请到 fnOS 的 FnCal 应用设置 →「可访问的文件」授权',
+  // 0.9.22 R8（口径 §2 R8 定稿）：读不到权限时只说「权限检测不可用」，不再用内部状态词「未确认」。
+  'settings.attachmentStorage.testUnknown': '权限检测不可用',
+  // 0.9.22 R9（口径 §2 R9 定稿）：测试可写两态，成功绿 / 失败红。
+  'settings.attachmentStorage.testWritable': '可写',
+  'settings.attachmentStorage.testUnusable': '不可用',
+  'settings.attachmentStorage.testBusy': '测试中…',
+  'settings.attachmentStorage.restartHint': '选一块 fnOS 已授权给 FnCal、可写入的文件夹；改过「可访问的文件」后需重启 FnCal。',
+  'settings.attachmentStorage.aiHint': 'AI 读写的附件也会复制进附件库。',
+  // 0.9.16 B8（口径 §B8 目标 2）：设置→附件里的授权自诊断。
+  'settings.attachmentStorage.authEnabled': 'fnOS 授权：已开启 · 授权根 {count} 个 · 当前生效 {effective} 个',
+  'settings.attachmentStorage.authDisabled': 'fnOS 授权：未开启（本机开发/测试）',
+  'settings.attachmentStorage.authNarrowed': '当前生效 0 个：FnCal 的「允许的文件夹」已收窄到 0 个，请检查下方设置。',
+  // 0.9.18 N6（口径 §2 N6）：把已有附件搬到当前存放位置。
+  'settings.attachmentMigrate': '迁移附件',
+  'settings.attachmentMigrate.hint': '把你在原位置的附件搬到当前存放位置。迁移期间不能上传附件；失败会回滚，不会少文件。',
+  'settings.attachmentMigrate.legacyHint': '旧版日期目录还有 {dirs} 个、{files} 个文件。0.9.19 起不再读取，请自行备份或清理。',
+  'settings.attachmentMigrate.confirmTitle': '迁移附件？',
+  'settings.attachmentMigrate.confirmText': '把你在原位置的全部附件搬到当前存放位置（{target}）。迁移期间不能上传附件；失败会自动回滚到原位置。',
+  'settings.attachmentMigrate.confirm': '开始迁移',
+  'settings.attachmentMigrate.running': '正在迁移附件，请稍候…',
+  'settings.attachmentMigrate.failed': '迁移失败，已回滚到原位置：{reason}',
+  'settings.attachmentMigrate.blocked': '正在迁移附件，暂时不能上传。',
+  // 0.9.20 A2：应用内附件限额（与 NAS 附件库共用同一份实例限额；关联文件夹只读，不受限）。
+  // 0.9.30 R56（用户 2026-11-26）：三行统一「小标题｜开关｜数字框｜单位切换」，
+  // 标题不再写死单位，单位由第四列切换（只改显示与录入换算，底层仍按 MB / GB 存）。
+  'settings.attachment.eventLimit': '每个日程的附件总大小上限',
+  'settings.attachment.eventLimitToggle': '启用每个日程的附件总大小上限',
+  'settings.attachment.unit.ariaLabel': '限额单位',
+  'settings.attachment.fileLimitEnabled': '启用单一文件大小上限',
+  'settings.attachment.fileLimit': '单一文件大小上限',
+  // 0.9.20 A2（文案审查 E1）：NAS 附件库与应用内共用实例限额，关联文件夹只读预览。
+  'settings.attachment.limitsHint': '应用内附件与 NAS 附件库共用同一套限额，都支持视频；关联文件夹只做只读预览。',
+  'settings.attachment.limitInvalid': '单个文件上限不能大于日程总量上限。',
+  'settings.attachment.limitClamped': '已按允许范围改为 {value}。',
+  // 0.9.6 §一·2：附件页签顶部的只读用量行与每用户软配额。
+  // B6（0.9.16）：用量行标题独立成键，不再借用「每用户附件配额」。
+  'settings.attachment.usage.title': '附件用量',
+  'settings.attachment.usage.summary': '本机已用 {total}（附件 {attachments} / 缩略图 {thumbnails}）',
+  'settings.attachment.usage.linkedHint': '关联文件夹里的文件不计入。',
+  'settings.attachment.usage.loadFailed': '读不到附件用量，稍后再试。',
+  'settings.attachment.userQuota': '每用户附件配额',
+  // 0.9.28 R36：单位从标签里挪进数字框右侧做后缀——标签列 112px 放不下「每用户附件配额（GB）」
+  // （实测约 132px），会折成两行、与数字框左缘错开。GB 只出现这一次。
+  'settings.attachment.userQuota.unit': 'GB',
+  'settings.attachment.userQuota.toggle': '启用每用户附件配额',
+  'settings.attachment.userQuota.hint': '默认关闭；关闭时只统计不拦截。管理员可改，普通用户只读。',
+  'settings.attachment.userQuota.usageHint': '配额 {quota}，已用 {percent}%。',
+  'view.attachments': '附件',
+  'view.attachmentMore': '+{n}',
+  // 0.9.16（B1 §7-1）：第 10 格「+X」是按钮，读屏要说明点开看到什么；{n} 与格内同源（总数 − 9）。
+  'view.attachmentMoreLabel': '查看其余 {n} 张图片',
+  'view.attachmentDownload': '下载',
+  'view.attachmentTruncated': '只显示前 200 KB，下载可看全文',
+  'view.attachmentClose': '关闭预览',
+  // 0.9.14（用户第 5 条）：预览层箭头按全部附件翻页，标签不再写「张」。
+  'view.attachmentPrev': '上一个',
+  'view.attachmentNext': '下一个',
+  'view.attachmentCounter': '第 {index} 个，共 {total} 个',
+  // 0.9.15 任务 C（规格 1 §6）：绑定文件夹条目在预览层标「只读」，应用内附件不显示。
+  'view.attachmentReadOnly': '只读',
+  'toast.attachmentAdded': '附件已添加',
+  'toast.attachmentRemoved': '附件已删除',
   'editor.saving': '保存中…',
   'editor.removingGuest': '移除 {email}',
   'editor.guestRemove': '移除参与者',
@@ -466,8 +620,6 @@ export const zhCN = {
   'recurrence.field.on': '重复于',
   'recurrence.field.monthlyMode': '每月重复方式',
   'recurrence.option.monthlyByDate': '每月 {day} 日',
-  'recurrence.option.monthlyByLastWeekday': '每月最后一个{weekday}',
-  'recurrence.option.monthlyByNth': '每月第{ord}个{weekday}',
   'recurrence.field.endDate': '结束日期',
   'recurrence.field.count': '重复次数',
   'recurrence.field.ends': '结束方式',
@@ -536,6 +688,7 @@ export const zhCN = {
   'search.filter.calendars': '日历',
   // 0.7.0（用户）：标签筛选在「日历」与「颜色」之间。
   'search.filter.tags': '标签',
+  'search.tagLoading': '正在加载标签…',
   'search.filter.colors': '颜色',
   'search.filter.range': '时间范围',
   'search.filter.from': '开始日期',
@@ -559,7 +712,7 @@ export const zhCN = {
   // 0.2.9（用户 13）：跨天事件在日程列表里标「第几天 / 共几天」——只对跨天事件显示。
   // 0.2.11（C8）：文案由「（天 3/3）」改为「（第 3/3 天）」。
   'agenda.event.dayPart': '（第 {n}/{m} 天）',
-  // 0.8.21（用户 m01014，总监 m02593）：手机时间列只有 44px，全角括号放不下——
+  // 0.8.21（用户）：手机时间列只有 44px，全角括号放不下——
   // 可见文案改紧凑版「第2/3天」（9px），读屏仍用上一行带括号的完整文案。
   'agenda.event.dayPartCompact': '第{n}/{m}天',
   // 0.2.9（用户 16）：日程视图的「加载更多」分页。
@@ -567,7 +720,7 @@ export const zhCN = {
   'agenda.loading': '加载中…',
   'agenda.noMore': '已无更多日程',
   'agenda.loadError': '加载失败，请重试',
-  // 0.7.18（总监）：点「今天」时今天没有条目——列表里没有这一段，不滚、不弹模态，只提示。
+  // 0.7.18：点「今天」时今天没有条目——列表里没有这一段，不滚、不弹模态，只提示。
   'agenda.noTodayHint': '今天没有日程',
   // 0.5.6（C）：列表顶部向过去翻页——「加载更早」按钮 + 下拉手势提示 + 到底静态文字。
   'agenda.loadEarlier': '加载更早',
@@ -712,17 +865,128 @@ export const zhCN = {
   'settings.about.repository': '项目介绍',
   'settings.about.repositoryAria': 'FnCal 项目介绍（在新标签页打开）',
   // 0.2.24（I3）：页脚版本号显示**前端内嵌版本**；与后端版本不一致时在后面补这四个字。
-  // 原 `settings.build`（前端指纹行）按用户 m00780「不要这行」撤掉，不留孤儿键。
+  // 原 `settings.build`（前端指纹行）按用户 「不要这行」撤掉，不留孤儿键。
   'settings.needReload': ' · 需刷新',
   'settings.tab.general': '一般',
+  // 0.9.1（F.4C，用户 2026-11-20）：附件设置搬进「高级」，位置在「一般」与「标签」之间。
+  'settings.tab.advanced': '高级',
+  'settings.advanced.title': '附件',
+  'settings.advanced.adminOnly': '仅管理员可修改',
+  // 0.9.30 R55（用户 2026-11-26）：三个顶层节各一行说明，写清作用范围与隔离口径。
+  'settings.advanced.attachHint': '管理员可设置，所有用户应用',
+  /* ---- 0.9.2 备份（按用户） ---- */
+  'settings.advanced.backup.title': '备份',
+  'settings.advanced.backup.desc': '备份只包含本用户数据，管理员也看不到别人的备份。',
+  'settings.advanced.backup.scope': '备份内容',
+  'settings.advanced.backup.scope.settings': '我的设置',
+  'settings.advanced.backup.scope.calendars': '我的日程',
+  'settings.advanced.backup.scope.attachments': '我的附件',
+  'settings.advanced.backup.scope.attachmentsHint': '关联文件夹永不备份，也不改那里面的文件。',
+  'settings.advanced.backup.scopeEmpty': '至少选择一项要备份的内容',
+  // 0.9.17 D4：存量设置三项全关时读取回落到默认范围，界面说明一句。
+  'settings.advanced.backup.scopeRepaired': '原备份内容三项全关，已回落到默认范围；确认后点「应用」保存。',
+  'settings.advanced.backup.destination': '备份位置',
+  'settings.advanced.backup.dest.local': '应用文件夹',
+  // 0.9.26 R30：窄屏（≤360px）分段控件只显示这两个短文案，完整文案挂在按钮 aria-label。
+  'settings.advanced.backup.dest.local.short': '应用',
+  'settings.advanced.backup.dest.nas': 'NAS 文件夹',
+  'settings.advanced.backup.dest.nas.short': 'NAS',
+  'settings.advanced.backup.dest.webdav': 'WebDAV',
+  'settings.advanced.backup.dest.s3': 'S3',
+  'settings.advanced.backup.dest.nasPath': 'NAS 文件夹路径',
+  'settings.advanced.backup.dest.nasHint': '路径必须在 fnOS 的 FnCal 应用设置 →「可访问的文件」里授权；改完授权请重启 FnCal。',
+  'settings.advanced.backup.dest.webdavUrl': 'WebDAV 地址',
+  'settings.advanced.backup.dest.webdavUser': '用户名',
+  'settings.advanced.backup.dest.webdavPassword': '密码（留空不修改）',
+  'settings.advanced.backup.dest.s3Endpoint': 'S3 端点',
+  'settings.advanced.backup.dest.s3Bucket': '桶',
+  'settings.advanced.backup.dest.s3AccessKey': 'Access Key',
+  'settings.advanced.backup.dest.s3Secret': 'Secret Key（留空不修改）',
+  'settings.advanced.backup.dest.s3Region': '区域',
+  'settings.advanced.backup.dest.s3Prefix': '前缀',
+  'settings.advanced.backup.test': '测试',
+  'settings.advanced.backup.testing': '测试中…',
+  'settings.advanced.backup.testOk': '备份位置可写入',
+  'settings.advanced.backup.testFailed': '备份位置不可写',
+  // 0.9.26 R26：三态「测试写入」按钮（与附件那行同一份共用件）。
+  'settings.advanced.backup.probe': '测试写入',
+  'settings.advanced.backup.probeBusy': '测试中…',
+  'settings.advanced.backup.probeOk': '可写',
+  'settings.advanced.backup.probeFail': '不可用',
+  'settings.advanced.backup.auto': '自动备份',
+  'settings.advanced.backup.schedule': '周期',
+  'settings.advanced.backup.schedule.daily': '每天',
+  'settings.advanced.backup.schedule.weekly': '每周',
+  'settings.advanced.backup.schedule.everyNDays': '每 N 天',
+  'settings.advanced.backup.schedule.monthly': '每月',
+  'settings.advanced.backup.schedule.time': '时间',
+  'settings.advanced.backup.schedule.dayLabel': '日期',
+  'settings.advanced.backup.schedule.weekday': '星期几',
+  'settings.advanced.backup.schedule.everyDays': '间隔天数',
+  'settings.advanced.backup.retention': '保留数量',
+  'settings.advanced.backup.encrypt': '加密',
+  'settings.advanced.backup.encrypt.toggle': '启用备份加密',
+  'settings.advanced.backup.encrypt.passLabel': '加密口令',
+  'settings.advanced.backup.encrypt.placeholder': '备份口令（至少 8 位）',
+  'settings.advanced.backup.encrypt.hint': '开启后每份备份先压缩再加密（AES-256-GCM）。口令只用于派生密钥，不保存明文、不写日志；恢复时必须输入同一口令。',
+  'settings.advanced.backup.encrypt.needPassphrase': '请先设置备份口令（至少 8 位）',
+  'settings.advanced.backup.encrypt.tooShort': '备份口令至少 8 位',
+  'settings.advanced.backup.encrypt.saved': '备份口令已设置',
+  // 0.9.12（P9）：加密开关与口令改为暂存，点「应用」才写盘。
+  'settings.advanced.backup.encrypt.staged': '已暂存，点「应用」后生效',
+  'settings.advanced.backup.encrypt.change': '修改口令',
+  // 0.9.16 B10：掩码态的读屏文案（不播 8 个圆点）。
+  'settings.advanced.backup.encrypt.setAria': '已设置备份口令，输入新口令可更换',
+  'settings.advanced.backup.encrypt.on': '备份加密已开启',
+  'settings.advanced.backup.encrypt.offHasKey': '备份加密已关闭（口令仍在，可随时开启）',
+  'settings.advanced.backup.encrypt.off': '备份未加密',
+  'settings.advanced.backup.encrypt.failed': '备份加密设置失败',
+  'settings.advanced.backup.run': '立即备份',
+  'settings.advanced.backup.runPending': '有未应用的修改，本次备份按已保存设置运行',
+  'settings.advanced.backup.started': '备份已开始',
+  'settings.advanced.backup.failed': '备份失败',
+  'settings.advanced.backup.status.running': '正在备份…',
+  'settings.advanced.backup.status.last': '上次 {time}：{result}',
+  'settings.advanced.backup.status.ok': '成功',
+  'settings.advanced.backup.status.failed': '失败',
+  'settings.advanced.backup.status.next': '下次 {time}',
+  'settings.advanced.backup.status.none': '还没有备份记录',
+  'settings.advanced.backup.status.encrypted': '最近一次：已加密',
+  'settings.advanced.backup.restore': '恢复',
+  // 0.9.13（用户 2026-11-23 第 7 条；口径 m02492）：恢复提升为高级页第三个顶层节。
+  'settings.advanced.recoveryTitle': '恢复',
+  // 0.9.30 R55：说明只对本用户生效，并保留「恢复前自动写安全备份」这句既有承诺。
+  'settings.advanced.recoveryHint': '恢复只包含本用户数据，不会写入其他用户的日历；恢复前会自动写一份安全备份。',
+  'settings.advanced.recovering': '正在恢复…',
+  'settings.advanced.backup.restore.pick': '选择备份文件',
+  'select.noOptions': '无可选项',
+  'settings.advanced.backup.restore.upload': '或上传备份包',
+  'settings.advanced.backup.restore.upload.choose': '选择备份包',
+  'settings.advanced.backup.restore.upload.empty': '未选择文件',
+  'settings.advanced.backup.restore.upload.clear': '清除',
+  'settings.advanced.backup.restore.none': '没有可用的备份',
+  // 0.9.34 R58：备份列表分页，还有下一页时显示的按钮。
+  'settings.advanced.backup.restore.more': '加载更多',
+  'settings.advanced.backup.restore.passphrase': '备份口令（加密包必填）',
+  'settings.advanced.backup.restore.passphrasePlaceholder': '加密备份的口令',
+  'settings.advanced.backup.restore.passphraseHint': '恢复加密包需要输入备份口令；明文包留空即可。',
+  // 0.9.16（B2）：恢复模式改成分段控件后的分组名（读屏用）。
+  'settings.advanced.backup.restore.mode': '恢复模式',
+  'settings.advanced.backup.restore.merge': '合并（默认）',
+  'settings.advanced.backup.restore.overwrite': '覆盖',
+  'settings.advanced.backup.restore.confirmHint': '输入「恢复」确认覆盖',
+  'settings.advanced.backup.restore.confirmLabel': '二次确认',
+  'settings.advanced.backup.restore.action': '开始恢复',
+  'toast.backupDone': '备份完成',
+  'toast.restoreDone': '恢复完成',
   // 0.7.0（用户）：第 2 页签「标签」，位置在「一般」之后、「CalDAV」之前。
   'settings.tab.tags': '标签',
-  // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV，`settings.tab.calendar` 键随之删除。
+  // 0.6.4（用户）：「日历」页签收进 CalDAV，`settings.tab.calendar` 键随之删除。
   // 0.3.0（P4）：页签 5 枚，第 3 枚文案由「CalDAV 账户」收短为「CalDAV」（规范 §1.1：
   // 窄屏就是它把页签撑爆的），第 4 枚新增「AI」。
   'settings.tab.account': 'CalDAV',
   'settings.tab.ai': 'AI',
-  // 0.7.2（m01416 用户）：设置 → 数据 → 检查数据。
+  // 0.7.2（用户）：设置 → 数据 → 检查数据。
   'settings.data.check': '检查数据',
   'settings.data.checkTitle': '检查数据',
   'settings.data.checkHint': '扫描事件与任务的所属日历，缺失的记录可以移到「我的日历」。',
@@ -843,20 +1107,25 @@ export const zhCN = {
   'settings.ai.copyMcpAria': '复制 MCP 连接地址',
   'settings.ai.serviceOff': 'AI 服务未开启，MCP 地址不可用',
   'settings.ai.serviceOffList': 'AI 服务未开启，凭据暂时不可用',
-  // 0.3.2（用户 m00746/m00752）：开关走「暂存 → 应用」；服务块补 JSON 配置片段。
+  // 0.3.2（用户）：开关走「暂存 → 应用」；服务块补 JSON 配置片段。
   'settings.ai.serviceStaged': '未应用：点底部「应用」后生效',
   'settings.ai.mcpJson': 'MCP 配置片段',
   'settings.ai.copyJsonAria': '复制 MCP 配置片段',
   'settings.ai.mcpJsonHint': '把 <你的地址>、<你的令牌> 换成实际值。配置只留在本机，不要提交仓库或发给别人。',
   // 0.3.3（用户）：「Bearer Token 输入框只需填写 Token，不要包含 Bearer 前缀」
   'settings.ai.mcpTokenHint': '客户端有单独的令牌输入框时，只填 fncal_ai_ 开头那串，不要带 Bearer 前缀；地址填到 URL 字段。',
+  // 0.8.43（用户 2026-11-19）：「MCP 配置片段的下面也给一下skill的配置prompt」
+  'settings.ai.skillPrompt': '技能配置 Prompt',
+  'settings.ai.copySkillAria': '复制技能配置 Prompt',
+  'settings.ai.skillPromptHint': '把这段发给支持技能的 AI 客户端：它会读技能说明、装技能包，再用上面的配置连上 MCP。',
+  'settings.ai.skillTokenHint': '地址与令牌同上面的 MCP 配置；令牌只填一次，不要发到公开渠道。',
   'settings.ai.loading': '加载中…',
   'settings.ai.loadFailed': '加载失败，请重试',
   'settings.ai.retry': '重试',
   'settings.ai.refresh': '刷新',
   'settings.ai.credentials': 'AI 凭据',
-  // 0.6.5（用户 m01273）：AI 凭据与 CalDAV 专用密码的权限互相独立。
-  'settings.ai.credentials.independentHint': 'AI 凭据的权限与 CalDAV 专用密码互相独立：这里改不影响 CalDAV 客户端；要给客户端权限，到「我的安全」单独设置。',
+  // 0.6.5（用户）：AI 凭据与 CalDAV 专用密码的权限互相独立。
+  'settings.ai.credentials.independentHint': '这里的权限只影响 AI；CalDAV 客户端到「我的安全 → CalDAV 专用密码」设置。',
   'settings.ai.new': '新建凭据',
   'settings.ai.empty': '还没有 AI 凭据。新建后把令牌配置到 AI 客户端。',
   'settings.ai.noVisibleWarn': '当前没有任何日历对 AI 可见，新建后 AI 也读不到任何数据。仍要新建？',
@@ -898,7 +1167,7 @@ export const zhCN = {
   'settings.ai.writeMode.group': '新建、修改',
   'settings.ai.writeMode.proposal': '提案',
   'settings.ai.writeMode.direct': '直接通过',
-  'settings.ai.writeMode.hintProposal': '提案模式下，AI 的写入先生成提案，批准后才生效。',
+  'settings.ai.writeMode.hintProposal': '提案模式的写入要你批准后才生效。',
   'settings.ai.writeMode.directWarn': '直接通过会立即写入日历，无需批准。',
   'settings.ai.writeMode.confirmTitle': '改用直接通过',
   'settings.ai.writeMode.confirmText': '打开后，使用该凭据的 AI 助手新建或修改日程时将立即写入日历，无需你确认。',
@@ -917,7 +1186,7 @@ export const zhCN = {
   'settings.ai.field.attendees': '参与者',
   'settings.ai.editor.fieldsHint': '关闭的字段不会出现在 AI 的返回里',
   'settings.ai.editor.save': '保存',
-  // 0.6.5（总监 m01026）：未改动时保存灰显，悬停说明原因。
+  // 0.6.5：未改动时保存灰显，悬停说明原因。
   'settings.ai.editor.noChanges': '没有改动，不需要保存',
   'settings.ai.editor.saving': '保存中…',
   'settings.ai.token.title': '令牌只显示这一次',
@@ -927,6 +1196,7 @@ export const zhCN = {
   'settings.ai.toast.tokenCopied': '已复制令牌',
   'settings.ai.toast.mcpCopied': '已复制 MCP 地址',
   'settings.ai.toast.jsonCopied': '已复制 MCP 配置片段',
+  'settings.ai.toast.skillCopied': '已复制技能配置 Prompt',
   'settings.ai.toast.saved': '凭据已保存',
   'settings.ai.toast.deleted': '凭据已删除',
   'settings.ai.proposals': '提案队列',
@@ -1005,6 +1275,7 @@ export const zhCN = {
   'settings.ai.trash.clearTitle': '清空回收站',
   'settings.ai.trash.clearText': '将永久删除 {n} 条已删日程，无法恢复。',
   'settings.ai.trash.clearConfirm': '清空',
+  // 0.8.43 第三项：面板「最近删除」里的清空按钮（可见文案复用 clearConfirm，未新增）。
   'settings.ai.trash.clearAria': '清空最近删除',
   'settings.ai.trash.toastCleared': '回收站已清空',
   'settings.ai.trash.toastRetention': '保留期已改为 {n} 天',
@@ -1041,13 +1312,16 @@ export const zhCN = {
   'settings.ai.credential.pin.clearConfirmLabel': '清除',
   'settings.ai.credential.pin.invalid': 'PIN 必须是 4 位数字。',
   'settings.ai.credential.pin.hint': '这 4 位只用于审批页，不要告诉 AI 助手；不设 PIN 时拿到链接的人都能批。',
+  // 0.9.1（任务书 §三·五 C.4，用户 2026-11-20「凭证下可以设置附件开关」）：凭据级附件开关，默认开。
+  'settings.ai.credential.attachments': '附件',
+  'settings.ai.credential.attachmentsHint': '关闭后 AI 不能查看、签发上传链接或读取附件。',
   // 0.4.23（M4 §S11/S12）：凭据编辑器按 8 个区块分组，每块一个标题 + 一行说明。
   'settings.ai.editor.block.name': '名称',
   'settings.ai.editor.block.nameHint': '给这个凭据起一个容易认的名字，例如「日程助手」。',
   'settings.ai.editor.block.matrix': '日历授权',
   'settings.ai.editor.block.matrixHint': '默认级别应用到所有日历；下面可以逐个日历改。',
   'settings.ai.editor.block.window': '可读时间窗',
-  'settings.ai.editor.block.windowHint': '限制 AI 能读到的时间范围；勾「不限制」表示该侧不限。',
+  'settings.ai.editor.block.windowHint': '只限 AI 能读到的范围；「不限制」为该侧不限。',
   'settings.ai.editor.block.fields': '字段开关',
   'settings.ai.editor.block.fieldsHint': '关闭的字段不会交给 AI 助手；标题与时间是必给内容。',
   'settings.ai.editor.block.operation': '操作方式',
@@ -1134,22 +1408,7 @@ export const zhCN = {
   'settings.error.nameFailed': '保存显示名失败。请稍后重试。',
   'settings.caldavAddress': 'CalDAV 地址',
   'settings.caldavHint': '在支持 CalDAV 的客户端中添加此地址，登录用户名与密码与本站相同。',
-  // 0.8.48（用户）：任务合并同步。
-  'settings.caldav.merge.title': '任务合并同步',
-  'settings.caldav.merge.toggle': '把事件与任务合并到一个日历同步',
-  'settings.caldav.merge.taskCalendar': '任务日历',
-  'settings.caldav.merge.calendar': '合并到的日历',
-  'settings.caldav.merge.hint': '部分客户端把事件与待办放在同一个日历里。开启后该日历同时接受事件与任务；写入的任务自动存进任务日历。',
-  'settings.caldav.merge.sameCalendar': '不能把任务日历合并到它自己。',
-  'settings.caldav.merge.invalid': '请选择要合并到的日历。',
-  'settings.caldav.merge.closedByMissingTaskCalendar': '任务日历不存在，合并已自动关闭。',
   'settings.action.copy': '复制',
-  /* 0.8.43（第二项）：AI 设置页「技能配置 Prompt」块。 */
-  'settings.ai.skillPrompt': '技能配置 Prompt',
-  'settings.ai.copySkillAria': '复制技能配置 Prompt',
-  'settings.ai.skillPromptHint': '把这段发给支持技能的 AI 客户端：它会读技能说明、装技能包，再用上面的配置连上 MCP。',
-  'settings.ai.skillTokenHint': '地址与令牌同上面的 MCP 配置；令牌只填一次，不要发到公开渠道。',
-  'settings.ai.toast.skillCopied': '已复制技能配置 Prompt',
   'settings.toast.copied': '已复制 CalDAV 地址',
   'settings.copyFailed': '复制失败，请手动选择地址复制。',
   'settings.saved': '已保存',
@@ -1175,7 +1434,6 @@ export const zhCN = {
   'settings.holidays': '中国法定节日',
   'settings.col.name': '名称',
   'settings.col.visible': '显示',
-  // 0.8.47（任务书 §九）：CalDAV 表格第三列由「显示」改为「类型」。
   'settings.col.type': '类型',
   'settings.col.davAccess': 'CalDAV 权限',
   'settings.action.edit': '编辑',
@@ -1199,85 +1457,41 @@ export const zhCN = {
   'settings.davAccess.hidden': '不可见',
   /* 0.2.10（批 1）：系统日历的 CalDAV 权限边界 + 自检行修复入口。 */
   'settings.davAccess.systemHint': '系统日历不可设为「不可见」；「只读」时客户端只能读取，不能写入或修改。',
-  // 0.8.47（任务书 §八）：系统日历历史数据若被写成 hidden，给警示与一键修复。
-  'settings.davAccess.systemHiddenWarn': '「{name}」在 CalDAV 侧被隐藏，客户端看不到它；App 内不受影响。',
-  'settings.davAccess.systemHiddenFix': '改成可读写',
-  'settings.davAccess.systemHiddenFixed': '已改成可读写',
-  'settings.davAccess.systemHiddenFixFailed': '修改失败，请稍后重试',
-  // 0.8.48（任务书 5.1）：合并开启时任务日历的权限行改为禁用「已合并」。
-  'settings.davAccess.merged': '已合并',
-  'settings.merge.rowHint': '已合并到「{calendar}」，CalDAV 客户端只看到合并后的日历',
-
-  // 0.8.47（任务书 §九）：CalDAV 表格类型胶囊。
-  'calendar.kind.event': '事件',
-  'calendar.kind.task': '任务',
-  'calendar.kind.subscription': '订阅',
-  // 0.6.5（用户 m01273）：CalDAV 权限只作用于客户端，与 AI 凭据无关。
+  // 0.6.5（用户）：CalDAV 权限只作用于客户端，与 AI 凭据无关。
   'settings.davAccess.independentHint': '这里的权限只对 CalDAV 客户端生效，与 AI 凭据无关。',
   'settings.davAccess.fix': '修复为可读写',
   'settings.davAccess.fixHint': '检测到系统日历的 CalDAV 权限不是「可读写」：{names}。客户端会因此看不到或写不进这些日历。',
   'settings.davAccess.fixed': '已将系统日历修复为可读写',
   'settings.davAccess.fixFailed': '修复失败，请稍后重试。',
+  // 0.8.47（§八）：系统日历在 CalDAV 侧被隐藏时给出警示与修复入口，不静默改数据。
+  'settings.davAccess.systemHiddenWarn': '「{name}」在 CalDAV 侧被隐藏，客户端看不到它；App 内不受影响。',
+  'settings.davAccess.systemHiddenFix': '改成可读写',
+  'settings.davAccess.systemHiddenFixed': '已改成可读写',
+  'settings.davAccess.systemHiddenFixFailed': '修改失败，请稍后重试',
+  // 0.8.48（任务书 5.1）：合并开启时任务日历的权限显示为禁用「已合并」。
+  'settings.davAccess.merged': '已合并',
+  'settings.merge.rowHint': '已合并到「{calendar}」，CalDAV 客户端只看到合并后的日历',
+  /* 0.8.48（用户）：任务合并同步。 */
+  'settings.caldav.merge.title': '任务合并同步',
+  'settings.caldav.merge.toggle': '把事件与任务合并到一个日历同步',
+  'settings.caldav.merge.taskCalendar': '任务日历',
+  'settings.caldav.merge.calendar': '合并到的日历',
+  'settings.caldav.merge.hint': '部分客户端把事件与待办放在同一个日历里。开启后，这个日历对客户端同时接受事件与任务；原来的「任务」清单会从客户端列表里消失，任务不会丢，关掉合并后重新出现。',
+  'settings.caldav.merge.sameCalendar': '不能把任务日历合并到它自己。',
+  'settings.caldav.merge.invalid': '请选择要合并到的日历。',
+  'settings.caldav.merge.closedByMissingTaskCalendar': '任务日历不存在，合并已自动关闭。',
+  'calendar.kind.event': '事件',
+  'calendar.kind.task': '任务',
+  'calendar.kind.subscription': '订阅',
   'calendar.changeColor': '更改颜色',
   'calendar.import': '导入',
   'calendar.untitled': '未命名日历',
-  /* ---- 0.8.46：在线 ICS 订阅 ---- */
-  'calendar.subscription.title': '订阅同步',
-  'calendar.subscription.never': '尚未同步',
-  'calendar.subscription.at': '最后同步：{time}',
-  'calendar.subscription.failed': '同步失败：{time}（{error}）',
-  'calendar.subscription.urlEdit': '订阅地址',
-  'calendar.subscription.saveUrl': '保存地址',
-  'calendar.subscription.urlInvalid': '订阅地址必须是 http(s) 链接。',
-  'calendar.subscription.urlSaved': '地址已保存，正在重新同步。',
-  'calendar.subscription.urlDirty': '未保存',
-  // 0.8.52（任务书 F.7）：同步完成后用后端计数回执；重载失败不吞同步结果。
-  'calendar.subscription.syncDone': '同步完成：新增 {added} 个，移除 {removed} 个',
-  'calendar.subscription.syncDonePlain': '同步完成',
-  'calendar.subscription.reloadFailed': '同步完成，列表刷新失败，请手动刷新',
-  'calendar.subscription.urlSaveFailed': '保存地址失败，请稍后重试。',
-  'calendar.subscription.interval': '同步间隔',
-  'calendar.subscription.interval.0': '手动',
-  'calendar.subscription.interval.15': '15 分钟',
-  'calendar.subscription.interval.60': '1 小时',
-  'calendar.subscription.interval.360': '6 小时',
-  'calendar.subscription.interval.1440': '24 小时',
-  'calendar.subscription.syncNow': '立即同步',
-  'calendar.subscription.syncing': '同步中…',
-  'calendar.subscription.syncFailed': '同步失败，请稍后重试。',
-  'calendar.subscription.syncFailedReason': '同步失败：{error}',
-  'calendar.subscription.syncReasonUnknown': '未知原因，请稍后重试。',
-  'calendar.subscription.syncUnavailable': '同步功能不可用，请刷新后重试',
 
   /* ---- 导入 / 导出（0.2.1：两个独立弹窗） ---- */
   'io.import.title': '导入',
   'io.target.label': '导入到',
   'io.target.new': '新建日历',
   'io.target.existing': '现有日历',
-  /* 0.8.46：在线 ICS 订阅入口（固定新建日历）。 */
-  'io.action.subscribe': '订阅链接…',
-  'io.subscribe.title': '订阅日历',
-  'io.subscribe.url': '订阅地址',
-  'io.subscribe.name': '日历名称',
-  'io.subscribe.namePlaceholder': '例如：节假日',
-  'io.subscribe.defaultName': '订阅日历',
-  'io.subscribe.interval': '同步间隔',
-  'io.subscribe.interval.0': '手动',
-  'io.subscribe.interval.15': '15 分钟',
-  'io.subscribe.interval.60': '1 小时',
-  'io.subscribe.interval.360': '6 小时',
-  'io.subscribe.interval.1440': '24 小时',
-  'io.subscribe.hint': '订阅日历只读；保存后立即同步一次，之后按间隔自动同步。',
-  'io.subscribe.submit': '创建并同步',
-  'io.subscribe.creating': '创建中…',
-  'io.subscribe.urlInvalid': '订阅地址必须是 http(s) 链接。',
-  'io.subscribe.created': '已创建订阅日历「{name}」。',
-  'io.subscribe.failed': '创建订阅日历失败，请检查地址后重试。',
-  'io.subscribe.test': '测试地址',
-  'io.subscribe.testing': '测试中…',
-  'io.subscribe.testOk': '地址可访问（HTTP {status}，{ms} ms，{bytes} 字节）。',
-  'io.subscribe.testFail': '地址不可用：{error}',
-  'io.subscribe.testFailedShort': '测试失败',
   'io.export.title': '导出「{name}」',
   'io.export.format': '格式',
   'io.export.formatIcs': 'iCalendar（.ics）',
@@ -1441,17 +1655,36 @@ export const zhCN = {
   'security.section.policy': '会话、登录保护与访问控制',
   'security.section.totp': '两步验证（TOTP）',
   'security.section.audit': '安全审计',
-  // 0.6.4（用户 m00854）：诊断包 = 系统诊断日志，放在管理员 ④ 审计页审计列表下方。
+  // 0.6.4（用户）：诊断包 = 系统诊断日志，放在管理员 ④ 审计页审计列表下方。
   'security.section.diag': '系统诊断',
   'security.diag.hint': '诊断包是系统诊断日志，只含版本、配置结构与计数，不含日程内容与密钥；排查问题时导出后发给开发者。',
   'security.section.dav': 'CalDAV 专用密码',
-  // 0.3.10（M13 §2.1/§6）：管理员「安全设置」分 4 页；② 的账号区只放其他账号。
+  // 0.3.10（M13 §2.1/§6）：管理员「安全设置」分页。
+  // 0.9.28（R37，用户）：新增 ② 其他用户，其他账号的两步验证从「登录访问」整块挪到这一页。
   'security.tabs.self': '我的安全',
+  'security.tabs.other': '其他用户',
   'security.tabs.login': '登录访问',
   'security.tabs.cert': '加密证书',
   'security.tabs.audit': '审计',
+  // 0.9.28（R37）：5 个页签在 ≤360px 每签只剩 51.8px，4 字全称溢出按钮框 10.2px
+  // （320 实测，见 design/0.9.26-安全设置其他用户页签-impeccable.md）；窄屏只换短文案，
+  // 字号与内边距不动，完整文案由按钮 aria-label 给读屏。见 src/styles/calendar.css。
+  'security.tabs.self.short': '我的',
+  'security.tabs.other.short': '其他',
+  'security.tabs.login.short': '登录',
+  'security.tabs.cert.short': '证书',
   'security.tabs.label': '安全设置分页',
   'security.section.otherTotp': '其他账号的两步验证',
+  // 0.9.28（R38，用户）：其他用户的文件夹访问权限——授予集就是限制来源。
+  'security.section.folderGrants': '文件夹访问权限',
+  'security.folderGrants.hint': '勾选后，该用户只能在勾选的目录里选择文件、绑定文件夹；一个都不勾就没有可用目录。管理员不受此限制。',
+  'security.folderGrants.noRoots': '还没有「允许的文件夹」可分配。请先在「附件 → 附件存放位置」里添加 NAS 文件夹。',
+  'security.folderGrants.noUsers': '除管理员外还没有其他账号。',
+  'security.folderGrants.empty': '未授予任何目录：该用户在「选择 NAS 文件夹」和「绑定文件夹」里都看不到内容。',
+  'security.folderGrants.grantAria': '{name}：可访问 {path}',
+  'security.folderGrants.saved': '已保存：{name} 的文件夹访问权限',
+  'security.folderGrants.loadFailed': '文件夹访问权限读取失败',
+  'security.folderGrants.saveFailed': '文件夹访问权限保存失败',
   'security.accounts.othersEmpty': '没有其他账号。',
   'security.status.https': 'HTTPS',
   'security.status.httpsPort': 'HTTPS 端口',
@@ -1557,7 +1790,7 @@ export const zhCN = {
   'security.whitelist.enabled': '启用来源 IP 白名单',
   'security.whitelist.enabledHint': '默认关闭。开启后不在白名单内的来源会被拒绝（403）。',
   'security.whitelist.entries': '白名单条目（CIDR 或单个 IP，每行一条）',
-  'security.whitelist.placeholder': '例如：192.168.1.0/24\n10.0.0.8',
+  'security.whitelist.placeholder': '例如：192.0.2.0/24\n10.0.0.8',
   'security.totp.enable': '为该账号开启两步验证',
   'security.totp.enableHint': '需用身份验证器扫码并输入 6 位验证码确认。',
   'security.totp.scanHint': '用身份验证器 App 扫描二维码，或手动输入下面的密钥。',
@@ -1591,11 +1824,12 @@ export const zhCN = {
   'security.dav.revoke': '撤销',
   'security.dav.empty': '还没有专用密码。',
   'security.dav.selfHint': '开启两步验证后，CalDAV 客户端必须用专用密码登录（主密码会返回 401）。',
-  // 0.6.5（用户 m01273）：CalDAV 专用密码只管客户端，AI 凭据是另一套权限。
+  // 0.6.5（用户）：CalDAV 专用密码只管客户端，AI 凭据是另一套权限。
   'security.dav.independentHint': 'CalDAV 专用密码只管 CalDAV 客户端。AI 凭据的权限是另一套，两边要分别设置，改一边不影响另一边。',
   // 0.6.1（M5 §S3）／0.6.2：登录设备与接入。两组分开，设备行两行明细
   // （设备 / 系统 + 客户端 / IP / 最近使用）；0.6.2 起卡片不再单独发凭据，接入只剩 MCP。
-  'security.section.devices': '登录设备与接入',
+  // 0.9.26（用户）：标题点名 MCP——「登录设备和 MCP 接入」。
+  'security.section.devices': '登录设备和 MCP 接入',
   'security.devices.group': '登录设备',
   'security.devices.hint': '这里列出正在使用你账号的浏览器与手机。撤销后，那台设备要重新登录。',
   'security.devices.current': '本机',
@@ -1609,10 +1843,11 @@ export const zhCN = {
   'security.devices.revokeConfirm': '撤销「{name}」这台设备？它需要重新登录才能继续使用。',
   'security.devices.revoked': '已撤销',
   'security.devices.revokedSelf': '当前设备已退出，请重新登录',
-  'security.connections.group': '接入',
+  // 0.9.26（用户）：组标题写全「MCP 接入」，与上面的分区标题一致。
+  'security.connections.group': 'MCP 接入',
   'security.connections.hint': 'MCP 凭据；撤销后它立即失效。',
-  // 0.6.5（用户 m01273）：接入凭据与 CalDAV 专用密码各自独立。
-  'security.connections.independentHint': '接入凭据和 CalDAV 专用密码互相独立，权限各自设置。',
+  // 0.6.5（用户）：接入凭据与 CalDAV 专用密码各自独立。
+  'security.connections.independentHint': '接入凭据与 CalDAV 专用密码各自独立，权限分别设置。',
   'security.connections.empty': '还没有 MCP 接入。',
   'security.connections.loadFailed': '接入列表暂时读取失败，稍后重试。',
   'security.connections.mcp': 'MCP 接入 · {name}',
@@ -1645,7 +1880,7 @@ export const zhCN = {
   'security.self.title': '我的安全',
   'security.self.totpOn': '你的账号已开启两步验证：Web 登录需要验证码，CalDAV 客户端必须使用专用密码。',
   'security.self.totpOff': '你的账号尚未开启两步验证。',
-  'security.self.davHint': '如果客户端连不上，请检查是否还在用主密码——开启两步验证后主密码走 DAV 会返回 401。',
+  'security.self.davHint': '连不上时先确认客户端用的是专用密码，不是主密码。',
   'security.confirm.title': '请确认',
   'security.confirm.ok': '确定',
   'security.toast.certGenerated': '已生成自签证书',
@@ -1670,6 +1905,10 @@ export const zhCN = {
   'update.checking': '检查中…',
   'update.upToDate': '已是最新版本',
   'update.available': '发现新版本 {version}',
+  // 0.9.26（用户 2026-11-26）：结果态并进「最新版本」这一行，用短括号语——
+  // 「0.9.25（已是最新）」「0.9.26（可以更新）」。上面两条长句留给别处复用。
+  'update.upToDateInline': '已是最新',
+  'update.availableInline': '可以更新',
   'update.failed': '无法连接到更新服务，请检查网络后重试',
   'update.rateLimited': '请求过于频繁，请稍后再试',
   'update.sources.label': '下载入口',
@@ -1678,6 +1917,56 @@ export const zhCN = {
   'update.recheck': '重新检查',
   'update.hint.sources': 'Gitee 镜像在国内更快；GitHub 是官方发布页，两边内容相同。',
   'update.hint.sha': '安装前请核对 SHA-256。',
+  /* 0.8.46–0.8.57 迁入：在线订阅、共享日期字段、通用错误文案。 */
+  'error.actionFailed': '操作失败。请重试。',
+  'dateField.placeholder': '年/月/日',
+  'calendar.subscription.title': '订阅同步',
+  'calendar.subscription.never': '尚未同步',
+  'calendar.subscription.at': '最后同步：{time}',
+  'calendar.subscription.failed': '同步失败：{time}（{error}）',
+  'calendar.subscription.urlEdit': '订阅地址',
+  'calendar.subscription.saveUrl': '保存地址',
+  'calendar.subscription.urlInvalid': '订阅地址必须是 http(s) 链接。',
+  'calendar.subscription.urlSaved': '地址已保存，正在重新同步。',
+  'calendar.subscription.urlDirty': '未保存',
+  'calendar.subscription.syncDone': '同步完成：新增 {added} 个，移除 {removed} 个',
+  'calendar.subscription.syncDonePlain': '同步完成',
+  'calendar.subscription.reloadFailed': '同步完成，列表刷新失败，请手动刷新',
+  'calendar.subscription.urlSaveFailed': '保存地址失败，请稍后重试。',
+  'calendar.subscription.interval': '同步间隔',
+  'calendar.subscription.interval.0': '手动',
+  'calendar.subscription.interval.15': '15 分钟',
+  'calendar.subscription.interval.60': '1 小时',
+  'calendar.subscription.interval.360': '6 小时',
+  'calendar.subscription.interval.1440': '24 小时',
+  'calendar.subscription.syncNow': '立即同步',
+  'calendar.subscription.syncing': '同步中…',
+  'calendar.subscription.syncFailed': '同步失败，请稍后重试。',
+  'calendar.subscription.syncFailedReason': '同步失败：{error}',
+  'calendar.subscription.syncReasonUnknown': '未知原因，请稍后重试。',
+  'calendar.subscription.syncUnavailable': '同步功能不可用，请刷新后重试',
+  'io.action.subscribe': '订阅链接…',
+  'io.subscribe.title': '订阅日历',
+  'io.subscribe.url': '订阅地址',
+  'io.subscribe.name': '日历名称',
+  'io.subscribe.namePlaceholder': '例如：节假日',
+  'io.subscribe.defaultName': '订阅日历',
+  'io.subscribe.interval': '同步间隔',
+  'io.subscribe.interval.0': '手动',
+  'io.subscribe.interval.15': '15 分钟',
+  'io.subscribe.interval.60': '1 小时',
+  'io.subscribe.interval.360': '6 小时',
+  'io.subscribe.interval.1440': '24 小时',
+  'io.subscribe.hint': '订阅日历只读；保存后立即同步一次，之后按间隔自动同步。',
+  'io.subscribe.submit': '创建并同步',
+  'io.subscribe.creating': '创建中…',
+  'io.subscribe.created': '已创建订阅日历「{name}」。',
+  'io.subscribe.failed': '创建订阅日历失败，请检查地址后重试。',
+  'io.subscribe.test': '测试地址',
+  'io.subscribe.testing': '测试中…',
+  'io.subscribe.testOk': '地址可访问（HTTP {status}，{ms} ms，{bytes} 字节）。',
+  'io.subscribe.testFail': '地址不可用：{error}',
+  'io.subscribe.testFailedShort': '测试失败',
 };
 
 export default zhCN;

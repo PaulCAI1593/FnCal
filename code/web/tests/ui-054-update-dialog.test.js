@@ -97,6 +97,7 @@ function makeStore() {
 
 const dialog = () => document.querySelector('.modal--update');
 const statusText = () => dialog().querySelector('.update__status-text').textContent;
+const latestValue = () => dialog().querySelector('.update__latest').textContent;
 const sourceRow = () => dialog().querySelector('.update__sources').closest('.settings__row');
 const links = () => [...dialog().querySelectorAll('.update__sources .update__open')];
 const recheckBtn = () => dialog().querySelector('.update__recheck');
@@ -181,7 +182,7 @@ describe('0.4.14 检查更新弹窗：结构与状态', () => {
     expect(sourceRow().hasAttribute('hidden')).toBe(true);
     resolveCheck(OK_LATEST);
     await settle();
-    expect(statusText()).toBe(t('update.upToDate'));
+    expect(latestValue()).toBe(`${OK_LATEST.latest}（${t('update.upToDateInline')}）`);
     expect(recheckBtn().disabled).toBe(false);
   });
 
@@ -189,7 +190,7 @@ describe('0.4.14 检查更新弹窗：结构与状态', () => {
     mocks.checkForUpdate.mockResolvedValue(OK_LATEST);
     openUpdateDialog();
     await settle();
-    expect(statusText()).toBe(t('update.upToDate'));
+    expect(latestValue()).toBe(`${OK_LATEST.latest}（${t('update.upToDateInline')}）`);
     expect(sourceRow().hasAttribute('hidden')).toBe(false);
     expect(links().map((a) => a.textContent)).toEqual([
       t('update.open.gitee'),
@@ -212,7 +213,7 @@ describe('0.4.14 检查更新弹窗：结构与状态', () => {
     });
     openUpdateDialog();
     await settle();
-    expect(statusText()).toBe(t('update.available', { version: '0.6.9' }));
+    expect(latestValue()).toBe(`0.6.9（${t('update.availableInline')}）`);
     expect(links()).toHaveLength(1);
     expect(links()[0].className).toContain('update__open--gitee');
     expect(links()[0].getAttribute('href')).toBe(GITEE_FPK);
@@ -364,7 +365,7 @@ describe('0.6.8 两源：入口只按真实来源生成', () => {
     mocks.checkForUpdate.mockResolvedValue({ ...OK_LATEST, sources: [] });
     openUpdateDialog();
     await settle();
-    expect(statusText()).toBe(t('update.upToDate'));
+    expect(latestValue()).toBe(`${OK_LATEST.latest}（${t('update.upToDateInline')}）`);
     expect(links()).toHaveLength(0);
     expect(sourceRow().hasAttribute('hidden')).toBe(true);
   });

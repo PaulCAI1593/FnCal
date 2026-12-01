@@ -10,6 +10,7 @@
  * or task back through `onPick`.
  */
 import { el, clear } from './dom.js';
+import { createDateFieldButton } from './date-field.js';
 // 0.8.33：与 app.js 共用「这次点击算不算搜索区内部」的判定（标签下拉挂在 body 上）。
 import { isInsideSearchPopover } from './search-surface.js';
 import { closeOnBackdrop } from './scrim.js';
@@ -19,7 +20,7 @@ import { EVENT_COLORS, colorHex, colorFg, colorKeyOfHex, isValidColor } from './
 import { DEFAULT_TAG_GROUP_ID, tagForRecord, tagDisplayName } from './store.js';
 // 0.7.5（用户「下拉菜单的分组也可以折叠」）：与编辑器标签下拉共用折叠状态。
 import { expandAllGroups, isGroupCollapsed, toggleGroupCollapsed } from './tag-dropdown-collapse.js';
-// 0.7.22（总监 m00…，用户「筛选面板里的标签下拉被裁剪」）：下拉改成浮层，避开
+// 0.7.22（m00…，用户「筛选面板里的标签下拉被裁剪」）：下拉改成浮层，避开
 // `.search__filters`（max-height: 45vh; overflow-y: auto）的裁剪。
 import { createFloatingLayer } from './floating-layer.js';
 // 0.7.5（用户「搜索里的任务没带emoji」）：结果标题与详情卡共用同一套拆分。
@@ -38,7 +39,7 @@ import {
 import { t } from '../i18n/index.js';
 // 0.2.36（M1）：时间范围的日期字段改用弹层日历（与编辑器 0.2.19 D3 同一套），
 // 这样空态文案是我们自己的「年/月/日」，不再由浏览器按 locale 画原生占位符。
-import { isInsideDatePopover, openDatePopover } from './date-popover.js';
+import { isInsideDatePopover } from './date-popover.js';
 // 0.2.15（D6）：结果面板宽度与「展开态槽宽」同源（lib/segment.js），不再量搜索条自身宽度。
 import { searchPanelWidth } from './lib/segment.js';
 
@@ -91,7 +92,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
   let panelEl = null;
   let filterPanel = null;
   let filterBtn = null;
-  // 0.7.22（总监 m00…）：标签下拉浮层的收尾函数——面板重建 / 关闭时统一关掉，
+  // 0.7.22（m00…）：标签下拉浮层的收尾函数——面板重建 / 关闭时统一关掉，
   // 避免 body 上留下一个孤儿菜单。
   let closeTagMenu = null;
   let filters = null;
@@ -495,7 +496,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
       if (e.target === dockedInput) return;
       if (filterBtn && (e.target === filterBtn || filterBtn.contains(e.target))) return;
       // 0.2.39（M1）：日期弹层挂在 body 下、不在 dockedPanel 里。点日历格子或翻月
-      // 若被当成「点外面」，搜索条会连筛选一起收起——用户 m00633「筛选-选择日期
+      // 若被当成「点外面」，搜索条会连筛选一起收起——用户 「筛选-选择日期
       // 点击直接缩回去了」。弹层自己有单例与 outside 监听，这里放行即可。
       if (isInsideDatePopover(e.target)) return;
       // 0.8.32（用户「点标签之后搜索页缩回了，独留标签选择悬空」）：标签下拉同样
@@ -592,49 +593,29 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
    * 「年/月/日」；`type=date` 的 input 仍留在 DOM 里，筛选、清除筛选与既有测试都不受影响。
    */
   function buildDateField(kind, labelKey) {
-    const native = el('input', {
-      class: 'search__date-native',
-      type: 'date',
-      'aria-label': t(labelKey),
-      tabindex: '-1',
+    // 0.9.25（R24）：改用全站唯一日期入口；类名与图标沿用搜索框那套。
+    const field = createDateFieldButton({
       value: filters[kind] || '',
-      on: {
-        change: (e) => {
-          filters[kind] = e.target.value;
-          renderFilterPanel();
-          runQuery(input.value);
-        },
+      ariaLabel: t(labelKey),
+      placeholder: t('search.filter.datePlaceholder'),
+      withIcon: true,
+      emptyClass: 'is-empty',
+      variant: 'raw',
+      weekStartsOn: () => (store.getSettings() || {}).weekStartsOn,
+      classNames: {
+        node: 'search__date-field',
+        btn: 'search__date-btn',
+        main: 'search__date-text',
+        sub: 'search__date-sub',
+        native: 'search__date-native',
+      },
+      onChange: (next) => {
+        filters[kind] = next;
+        renderFilterPanel();
+        runQuery(input.value);
       },
     });
-    const text = el('span', { class: 'search__date-text' });
-    const trigger = el('button', {
-      class: 'search__date-btn',
-      type: 'button',
-      'aria-haspopup': 'dialog',
-      'aria-label': t(labelKey),
-      on: {
-        click: () =>
-          openDatePopover({
-            anchor: trigger,
-            value: native.value,
-            lunar: false,
-            // 时间范围没有农历概念：不给「公历 | 农历」两段式。
-            showModeToggle: false,
-            weekStartsOn: (store.getSettings() || {}).weekStartsOn,
-            onPick: (next) => {
-              if (next === native.value) return;
-              native.value = next;
-              native.dispatchEvent(new Event('change', { bubbles: true }));
-            },
-          }),
-      },
-    }, [
-      text,
-      el('span', { class: 'search__date-icon', html: icon('calendar', { size: 'sm' }), 'aria-hidden': 'true' }),
-    ]);
-    text.textContent = native.value || t('search.filter.datePlaceholder');
-    text.classList.toggle('is-empty', !native.value);
-    return el('span', { class: 'search__date-field' }, [trigger, native]);
+    return field.node;
   }
 
   function build() {
@@ -697,7 +678,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
   /** 渲染筛选区：日历 chip 多选、颜色 swatch 多选、时间范围、含任务开关。 */
   function renderFilterPanel() {
     if (!filterPanel) return;
-    // 0.7.22（总监 m00…）：重建前先收掉上一轮的浮层菜单——它排在 body 上，
+    // 0.7.22（m00…）：重建前先收掉上一轮的浮层菜单——它排在 body 上，
     // `clear(filterPanel)` 清不到，留着会变成孤儿节点。
     if (closeTagMenu) closeTagMenu();
     document.querySelectorAll('body > .search__tag-menu').forEach((node) => node.remove());
@@ -730,7 +711,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
               },
             },
           }, [
-            el('span', { class: 'chip__dot', style: { background: colorHex(cal.color) } }),
+            el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } }),
             el('span', { text: cal.displayName }),
           ]);
           chip.dataset.calendarId = cal.id;
@@ -883,12 +864,6 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
     }
 
     function buildTagFilterRow() {
-      const tags = store && typeof store.getTagsForDisplay === 'function'
-        ? store.getTagsForDisplay().flatMap((section) => section.tags)
-        : (typeof store.getTags === 'function' ? store.getTags() : []);
-      const groups = tagGroupsForFilter();
-      const known = new Set(groups.map((group) => group.id));
-
       // 0.7.5：所有条目（含「无标签」）的选中态与触发器文案由这里统一刷新，
       // 避免两套代码各自改 aria-selected。
       const syncOptions = () => {
@@ -933,7 +908,32 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
         return option;
       };
 
-      const menuChildren = [];
+      const clearBtn = el('button', {
+        class: 'btn btn--ghost search__tag-clear',
+        type: 'button',
+        text: t('tags.clear'),
+        on: {
+          click: () => {
+            filters.tags.clear();
+            // 0.7.5：清除同时清掉「无标签」。
+            filters.noTag = false;
+            renderFilterPanel();
+            runQuery(input.value);
+          },
+        },
+      });
+
+      /**
+       * 0.9.10（G3）：菜单内容按当前标签注册表生成。首次打开时标签可能还没取到，
+       * 先渲染占位行，数据到位后由 loadTagsForMenu() 重绘一次（不用定时器兜底）。
+       */
+      function buildMenuChildren() {
+        const tags = store && typeof store.getTagsForDisplay === 'function'
+          ? store.getTagsForDisplay().flatMap((section) => section.tags)
+          : (typeof store?.getTags === 'function' ? store.getTags() : []);
+        const groups = tagGroupsForFilter();
+        const known = new Set(groups.map((group) => group.id));
+        const menuChildren = [];
       // 0.7.5（用户「筛选标签下拉多一个选择无标签」）：最上面一项，位于所有
       // 分组标题之前，与分组之间一条分隔线；点它清空已选标签，反之亦然。
       const noTagOn = Boolean(filters.noTag);
@@ -1003,13 +1003,17 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
         menuChildren.push(el('p', { class: 'search__tag-empty', text: t('settings.tags.empty') }));
       }
 
+        if (tags.length) menuChildren.push(el('div', { class: 'search__tag-menu-foot' }, [clearBtn]));
+        return menuChildren;
+      }
+
       const menu = el('div', {
         class: 'search__tag-menu',
         role: 'listbox',
         'aria-multiselectable': 'true',
         'aria-label': t('search.filter.tags'),
         hidden: true,
-      }, menuChildren);
+      }, buildMenuChildren());
 
       const labelEl = el('span', { class: 'search__tag-trigger-text' });
       const measure = el('span', {
@@ -1038,10 +1042,38 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
         tagTriggerObserver.observe(trigger);
       }
 
-      // 0.7.22（总监 m00…，用户「标签下拉被裁剪」）：菜单打开时挂到 body、fixed 定位，
+      // 0.7.22（m00…，用户「标签下拉被裁剪」）：菜单打开时挂到 body、fixed 定位，
       // 不再被 `.search__filters` 的 overflow 裁掉，也不再用 z-index: 6 被结果区压住。
       // 键盘与 aria 逻辑完全不动（仍由下面的 keydown / aria-expanded 管）。
       const menuFloat = createFloatingLayer(menu, trigger, { minUsable: 160 });
+
+      /* 0.9.10（G3）：首开时标签可能还没取到，菜单会只剩标题、看着像空白框。
+         有数据就同步重建一次；没数据就先给占位行，等 loadTags() 回来再重绘一次。
+         重绘走 Promise 回调，不引入定时器兜底。 */
+      let tagsLoading = false;
+      function loadTagsForMenu() {
+        if (tagsLoading) return;
+        const ready = store && typeof store.getTagsForDisplay === 'function'
+          ? store.getTagsForDisplay().length > 0
+          : true;
+        if (ready || !store || typeof store.loadTags !== 'function') {
+          menu.replaceChildren(...buildMenuChildren());
+          return;
+        }
+        tagsLoading = true;
+        menu.replaceChildren(el('p', { class: 'search__tag-empty', text: t('search.tagLoading') }));
+        if (!menu.hidden) menuFloat.reposition();
+        Promise.resolve()
+          .then(() => store.loadTags())
+          .catch(() => {})
+          .then(() => {
+            tagsLoading = false;
+            if (!menu.isConnected) return;
+            menu.replaceChildren(...buildMenuChildren());
+            if (!menu.hidden) menuFloat.reposition();
+            applyTagTriggerFit(trigger, measure, labelEl);
+          });
+      }
 
       /* 0.7.6（用户「下拉菜单默认都是全展开，不用记忆折叠与否」）：每次打开都重置为全展开，
          本次打开期间仍可折叠；关闭即丢弃（不写 localStorage、不同步服务端）。
@@ -1075,6 +1107,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
       trigger.addEventListener('click', () => {
         if (menu.hidden) {
           resetGroupCollapse();
+          loadTagsForMenu();
           menuFloat.open();
           closeTagMenu = closeMenu;
           trigger.setAttribute('aria-expanded', 'true');
@@ -1114,22 +1147,6 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
           document.activeElement.click();
         }
       });
-
-      const clearBtn = el('button', {
-        class: 'btn btn--ghost search__tag-clear',
-        type: 'button',
-        text: t('tags.clear'),
-        on: {
-          click: () => {
-            filters.tags.clear();
-            // 0.7.5：清除同时清掉「无标签」。
-            filters.noTag = false;
-            renderFilterPanel();
-            runQuery(input.value);
-          },
-        },
-      });
-      if (tags.length) menu.append(el('div', { class: 'search__tag-menu-foot' }, [clearBtn]));
 
       return el('div', { class: 'search__filter-row', role: 'group', 'aria-label': t('search.filter.tags') }, [
         el('span', { class: 'search__filter-label', text: t('search.filter.tags') }),

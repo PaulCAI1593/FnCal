@@ -1,5 +1,5 @@
 /**
- * 0.7.22（总监 m00…，用户报「筛选面板里的标签下拉被裁剪」）：把下拉菜单从
+ * 0.7.22（m00…，用户报「筛选面板里的标签下拉被裁剪」）：把下拉菜单从
  * `overflow` 滚动容器里移出来。
  *
  * 做法与项目现有 `.popover` 同一套：打开时把菜单挂到 `document.body`、
@@ -60,10 +60,23 @@ export function createFloatingLayer(menu, trigger, options = {}) {
     const height = Math.min(natural, space);
     const top = openUp ? rect.top - offset - height : rect.bottom + offset;
 
+    menu.style.position = 'fixed';
+    menu.style.zIndex = '2000';
     menu.style.width = `${Math.round(Math.min(width, maxWidth))}px`;
     menu.style.left = `${Math.round(left)}px`;
-    menu.style.top = `${Math.round(top)}px`;
+    if (openUp) {
+      // 向上翻：用 bottom 表达，底边贴在触发器上方 offset 处。
+      menu.style.top = 'auto';
+      menu.style.bottom = `${Math.round(vp.height - rect.top + offset)}px`;
+    } else {
+      menu.style.bottom = 'auto';
+      menu.style.top = `${Math.round(top)}px`;
+    }
+    // 0.7.27：高度只用 scrollHeight 算，不先把 max-height 改成 none 再量。
+    // 放得下时 max-height = 自然高（等价于不限），限高时才允许滚动。
+    const clipped = height < natural;
     menu.style.maxHeight = `${Math.round(height)}px`;
+    menu.style.overflowY = clipped ? 'auto' : '';
   }
 
   function schedule() {

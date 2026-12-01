@@ -1,10 +1,10 @@
 /**
- * 0.8.24（用户 m01043，总监 m02982 / m02983）：日程行顶部对齐。
+ * 0.8.24（用户）：日程行顶部对齐。
  *   时间列两行都取 20px 行盒，首行文字顶与标题文字顶差 ≤1px；
  *   圆点在首行里居中（10px + 5px 上边距，360 档 4px）；
  *   ≤520 行内上下内距各收 2px 把净行高压到 +8 以内；行高不低于 44；
  *   0.8.23 的竖线水平居中不被改坏。
- * 0.8.26（用户 m01209，总监 m03145）：结束行不再留 6px、地址与结束行同 20px 行盒，
+ * 0.8.26（用户）：结束行不再留 6px、地址与结束行同 20px 行盒，
  *   竖线改从首行行盒底边上移 1px 起画（`calc(100% - 1px)`），上下空隙相等。
  */
 import { describe, it, expect } from 'vitest';
@@ -73,10 +73,10 @@ describe('0.8.24 日程行顶部对齐', () => {
       viewsCss.indexOf('}', viewsCss.indexOf('.agenda__event-time-colon::after')),
     );
     expect(line).toMatch(/left:\s*50%;/);
-    // 0.8.26（总监 m03145）：结束行不再留 6px，竖线从行盒底边上移 1px 起画。
+    // 0.8.26：结束行不再留 6px，竖线从行盒底边上移 1px 起画。
     expect(line).toMatch(/top:\s*calc\(100% - 1px\);/);
     expect(line).toMatch(/translateX\(-50%\);/);
-    // 0.8.25（用户 m01163，总监 m03093）：线高 6 → 4，行距 8 → 6（1 + 4 + 1）。
+    // 0.8.25（用户）：线高 6 → 4，行距 8 → 6（1 + 4 + 1）。
     expect(line).toMatch(/height:\s*4px;/);
     // 0.8.26：结束行 6px → 0，与右侧地址同一行盒节奏。
     expect(rule('.agenda__event-time--stack > .agenda__event-time-end {')).toMatch(/margin-top:\s*0;/);

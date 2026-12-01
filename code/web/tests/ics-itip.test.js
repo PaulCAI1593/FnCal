@@ -178,8 +178,8 @@ describe('toICS accepts a UID override', () => {
   const ev = { id: 'local-id', title: 'Reply test', start, end: start + H, allDay: false };
 
   it('a uid override replaces the synthesized UID', () => {
-    const ics = toICS([ev], { method: 'REPLY', uid: 'organizer-assigned-uid@google.com' });
-    expect(ics).toContain('UID:organizer-assigned-uid@google.com');
+    const ics = toICS([ev], { method: 'REPLY', uid: 'organizer-assigned-uid@example.com' });
+    expect(ics).toContain('UID:organizer-assigned-uid@example.com');
     expect(ics).not.toContain('local-id@caldav.local');
   });
 

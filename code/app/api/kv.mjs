@@ -1,6 +1,6 @@
 // REST + KV facade for the web client (M3.5; 0.2.0 multi-calendar).
 //
-// The frontend talks to a `puter.kv`-shaped backend:
+// The frontend talks to a key-value facade:
 //   kv.get(key) -> value | null
 //   kv.set(key, value) | kv.set([{key,value},…])
 //   kv.del(key)
@@ -30,6 +30,9 @@ import { createHash } from 'node:crypto';
 import { eventFromIcs, eventToIcs, taskFromIcs, taskToIcs } from '../lib/ical.mjs';
 import { applyTagToSummary, categoryTagName, firstGrapheme, tagCategoryLabel } from '../lib/tags.mjs';
 import { normalizeSettings } from '../lib/settings.mjs';
+import { folderRootsOf, isAuthorisedFolder, normalizeRoots, resolveInsideRoots, resolveRoot } from '../lib/folders.mjs';
+// 0.9.26 R38：非管理员绑定的文件夹必须落在管理员授予的目录内。
+import { rootsForRequest } from '../lib/folder-grants.mjs';
 import { clearMergeRoutes, validateTasksMerge } from '../lib/merge-sync.mjs';
 import { currentContext } from '../lib/request-context.mjs';
 import { sendJsonEtag } from '../lib/etag.mjs';
@@ -91,7 +94,7 @@ function readBody(req, limit = 1024 * 1024) {
 
 const typeOfMeta = (meta) => (meta && meta.type === 'vtodo' ? 'vtodo' : 'vevent');
 
-export function createKvApi({ store, tags = null }) {
+export function createKvApi({ store, tags = null, attachments = null, folderGrants = null }) {
   /**
    * Resolve any accepted key shape to `{calendarId, kind, id, legacy}`.
    * kind: 'evt' | 'task'. Returns null for keys this module does not own.
@@ -206,6 +209,16 @@ export function createKvApi({ store, tags = null }) {
     // 0.7.0 标签：老客户端保存时不知道 `tagId`，不能因此把标签丢掉。
     // 显式传 `tagId: ''`（清空标签）时不继承，写出端就不再写 `X-FNCAL-TAG`。
     if (value.tagId === undefined && previous.tagId) out.tagId = previous.tagId;
+    // 0.9.35 R66：手动色。老客户端保存时不知道 `colorOverride`，不能因此把
+    // 手动色丢掉（否则刷新后回退成日历色）；口径同 `tagId`。
+    // 显式 `colorOverride: false` = 恢复跟随日历色，不继承。
+    if (value.colorOverride === undefined && previous.colorOverride === true && previous.color) {
+      out.colorOverride = true;
+      out.color = previous.color;
+    }
+    // 0.9.16 B7（P0）：文件夹绑定。字段缺席 = 不变（继承旧值）；`''`/`null` = 显式解绑；
+    // 非空字符串 = 绑定或改绑。见 product/0.9.16-批次口径.md「B7 后端裁定」第 2 条。
+    if (value.folder === undefined && previous.folder) out.folder = previous.folder;
     // 0.2.0 预留（0.2.1 共享日历显示创建者）：创建者一旦写入就不再被编辑覆盖。
     if (value.createdBy === undefined && previous.createdBy) {
       out.createdBy = previous.createdBy;
@@ -218,6 +231,29 @@ export function createKvApi({ store, tags = null }) {
       }
     }
     return out;
+  }
+
+  /**
+   * 0.9.35 R66：任务的继承（与 `inheritedExtras` 同一口径，但用 `taskFromIcs` 读旧值）。
+   *
+   * 为什么单独一份：事件 PUT 走 `inheritedExtras`，任务 PUT 原来只走
+   * `applyTagFields`，于是 MCP / AI / 外部客户端「只传标题」保存任务时会把
+   * 手动色丢掉。任务没有时区/农历这些字段，这里只补手动色一项。
+   */
+  async function inheritedTaskExtras(calendarId, id, value) {
+    if (value.colorOverride !== undefined) return {};
+    const current = await store.getEvent(calendarId, `${id}.ics`);
+    if (!current) return {};
+    let previous;
+    try {
+      previous = await taskFromIcs(current.content);
+    } catch {
+      return {};
+    }
+    if (previous.colorOverride === true && previous.color) {
+      return { colorOverride: true, color: previous.color };
+    }
+    return {};
   }
 
   /**
@@ -329,12 +365,46 @@ export function createKvApi({ store, tags = null }) {
     }
     if (key === SETTINGS_KEY) {
       const previous = await store.readUserData('settings').catch(() => null);
+      const before = folderRootsOf(previous).join('\n');
+      // 0.9.1（B 项）：允许的文件夹改动时校验——路径长度、绝对路径由
+      // normalizeRoots 把关；不存在/不可读在这里给明确错误码，不静默存坏值。
+      let nextRoots;
+      try {
+        nextRoots = normalizeRoots(value.folderRoots);
+      } catch (err) {
+        const bad = new Error(err.message);
+        bad.status = err.status || 400;
+        bad.code = err.code || 'folder_root_invalid';
+        throw bad;
+      }
+      if (nextRoots.join('\n') !== before) {
+        for (const root of nextRoots) {
+          // 任务书 §3.2.1：只允许 fnOS 已授权的目录（TRIM_DATA_ACCESSIBLE_PATHS /
+          // TRIM_DATA_SHARE_PATHS 的启动快照），越界直接 400，不静默存坏值。
+          if (!isAuthorisedFolder(root)) {
+            const bad = new Error(
+              '该目录不在 fnOS 授权范围内：请在 fnOS 的 FnCal 应用设置 →「可访问的文件」里添加，改完授权请重启 FnCal',
+            );
+            bad.status = 400;
+            bad.code = 'folder_root_forbidden';
+            throw bad;
+          }
+          const check = await resolveRoot(root).catch((err) => ({ error: err }));
+          if (check.error) {
+            const bad = new Error(`文件夹不可用：${root}`);
+            bad.status = check.error.status || 400;
+            bad.code = check.error.code || 'folder_root_unreadable';
+            throw bad;
+          }
+        }
+      }
+      // 0.8.48（用户）：任务合并只允许并到「我的日历」；越界给明确错误码，不静默存坏值。
       const mergeCheck = await validateTasksMerge(store, value.tasksMerge);
       if (mergeCheck.error) {
-        const err = new Error(mergeCheck.error.message);
-        err.status = 400;
-        err.code = mergeCheck.error.code;
-        throw err;
+        const bad = new Error(mergeCheck.error.message);
+        bad.status = 400;
+        bad.code = mergeCheck.error.code;
+        throw bad;
       }
       const normalized = normalizeSettings({ ...value, tasksMerge: mergeCheck.value });
       await store.writeUserData('settings', normalized);
@@ -367,6 +437,49 @@ export function createKvApi({ store, tags = null }) {
         throw err;
       }
       const extras = await inheritedExtras(target.calendarId, target.id, value);
+      // 0.9.16 B7：并存硬拒绝。显式带非空 `folder` 且该事件已有应用内附件 → 422。
+      // 上传路径的 403（attachments.mjs）是另一向拦截，两边都不动语义。
+      if (typeof value.folder === 'string' && value.folder.trim()) {
+        const conflictCtx = currentContext();
+        if (attachments && conflictCtx && conflictCtx.userId) {
+          const attachKeys = await attachments.keysUnderUid(conflictCtx.userId, target.calendarId, target.id);
+          let attached = 0;
+          for (const attachKey of attachKeys) {
+            const listed = await attachments.listAttachments({
+              userId: conflictCtx.userId,
+              calendarId: target.calendarId,
+              key: attachKey,
+            });
+            attached += Array.isArray(listed.items) ? listed.items.length : 0;
+          }
+          if (attached > 0) {
+            const conflict = new Error('已有应用内附件，不能同时绑定文件夹');
+            conflict.status = 422;
+            conflict.code = 'folder_attachment_conflict';
+            throw conflict;
+          }
+        }
+        // 0.9.26 R38：其他用户只能绑定管理员开放给他的目录；管理员不受该限制。
+        const actor = currentContext();
+        const restrictedActor = Boolean(actor && actor.role !== undefined && actor.role !== 'admin');
+        if (restrictedActor && folderGrants) {
+          const granted = await rootsForRequest({ store, folderGrants });
+          if (!granted.roots.length) {
+            const denied = new Error('管理员还没有给你开放文件夹');
+            denied.status = 403;
+            denied.code = 'folder_not_granted';
+            throw denied;
+          }
+          try {
+            await resolveInsideRoots(value.folder.trim(), granted.roots);
+          } catch {
+            const denied = new Error('该文件夹没有对你开放，请让管理员在「其他用户 → 文件夹访问权限」里添加');
+            denied.status = 403;
+            denied.code = 'folder_not_granted';
+            throw denied;
+          }
+        }
+      }
       const ctx = currentContext();
       // 0.2.0 预留：新建时写入创建者快照（uid + 用户名 + 显示名）；编辑时沿用原值。
       const createdBy = extras.createdBy
@@ -396,8 +509,10 @@ export function createKvApi({ store, tags = null }) {
         ? { uid: ctx.userId, username: ctx.username || '', displayName: ctx.displayName || ctx.username || '' }
         : null);
     // 0.7.1 K：任务同事件——分类只写标签名，标题补/换/删 emoji 前缀。
+    // 0.9.35 R66：手动色与事件同一继承口径（只传标题的外部保存不能丢颜色）。
+    const taskExtras = await inheritedTaskExtras(target.calendarId, target.id, value);
     const prevTag = await previousTagOf(target.calendarId, target.id, true);
-    const tagged = await applyTagFields(value, prevTag);
+    const tagged = await applyTagFields({ ...taskExtras, ...value }, prevTag);
     const nextTag = tagged.tagId ? await tags.resolve(tagged.tagId) : null;
     if (typeof tagged.title === 'string') {
       tagged.title = applyTagToSummary(tagged.title, nextTag, prevTag);
@@ -541,7 +656,7 @@ export function createKvApi({ store, tags = null }) {
         try {
           results.push({ key: item.key, ...(await writeOne(item.key, item.value)) });
         } catch (err) {
-          return json(res, err.status || 400, { ok: false, code: 'invalid_value', key: item.key, message: err.message });
+          return json(res, err.status || 400, { ok: false, code: err.code || 'invalid_value', key: item.key, message: err.message });
         }
       }
       return json(res, 200, { ok: true, items: results });

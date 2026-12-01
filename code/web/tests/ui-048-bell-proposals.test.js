@@ -333,16 +333,16 @@ describe('0.4.8 · 提案队列入顶栏铃铛', () => {
     const page = createAiSettingsPage({ user: { username: 'x', role: 'admin' }, store: makeStore() });
     // 0.4.9（用户）：「设置里这行字不要」——整块删除（含标题），不是只删说明。
     expect(page.page.textContent).not.toContain('提案队列');
-    expect(page.page.querySelector('.ai-section--proposals')).toBeNull();
+    expect(page.page.querySelector('.settings__section--proposals')).toBeNull();
     // 服务块自己的提示小字仍可有，但不能有指向铃铛的那句。
     expect(page.page.textContent).not.toContain('顶栏铃铛');
     // 0.4.13（M4 §3 / M21 §3）：新增「回收站」小节——服务块、回收站、凭据三块，故由 2 改为 3。
     // 0.4.14（M4 §2 硬规则 4）：回收站移入凭据编辑器，AI 页底部只剩服务 / 凭据两块。
-    expect(page.page.querySelectorAll('.ai-section')).toHaveLength(2);
-    expect(page.page.querySelector('.ai-section--trash')).toBeNull();
+    expect(page.page.querySelectorAll('.settings__section')).toHaveLength(2);
+    expect(page.page.querySelector('.settings__section--trash')).toBeNull();
     // 源码里也不应再有该块的骨架与指向文案键。
     const src = readSrc('src/js/ai-settings.js');
-    expect(src).not.toContain('ai-section--proposals');
+    expect(src).not.toContain('settings__section--proposals');
     expect(src).not.toContain('settings.ai.proposals.moved');
     const dict = readSrc('src/i18n/zh-CN.js');
     expect(dict).not.toContain("'settings.ai.proposals.moved'");

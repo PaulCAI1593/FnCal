@@ -48,7 +48,7 @@ const ics = [
 ].join('\r\n');
 
 const source = http.createServer((req, res) => {
-  if (new URL(req.url, 'http://x').pathname === '/feed.ics') {
+  if (new URL(req.url, 'http://example.com').pathname === '/feed.ics') {
     res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', ETag: '"v1"' });
     res.end(ics);
     return;

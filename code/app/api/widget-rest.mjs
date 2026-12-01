@@ -13,7 +13,7 @@
 //   - `privacy=busy`（可选，默认 full）：summary 固定「忙」、location 为 null；
 //   - 隐藏日历（`visible === false` 或 `davAccess === 'hidden'`）连条目都不返回；
 //   - 只返回 id/summary/start/end/allDay/calendarId/color/location 这几个字段；
-//     0.8.29（M5 §F，总监 m01916 契约）再追加四个只读标签字段，供卡片画分类：
+// 0.8.29（M5 §F，契约）再追加四个只读标签字段，供卡片画分类：
 //     tagEmoji / tagGroupId / tagGroupName / tagGroupIndex（分组序号从 0 起）。
 //     分组色不传——客户端按 tagGroupIndex 从分组十色板取色，与年度总结同板同序。
 //     `privacy=busy` 时四个字段一律 null（emoji 会泄漏内容）。
@@ -34,7 +34,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const PRIVACY_MODES = Object.freeze(['full', 'busy']);
 
-// 0.8.29（总监 m01916 契约）：单条事件的白名单字段，顺序即响应里的键序。
+// 0.8.29（契约）：单条事件的白名单字段，顺序即响应里的键序。
 // 前八项是 0.6.x 就有的；后四项是 0.8.29 追加的只读标签字段。
 const EVENT_FIELDS = Object.freeze([
   'id', 'summary', 'start', 'end', 'allDay', 'calendarId', 'color', 'location',

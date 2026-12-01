@@ -33,6 +33,16 @@ import { createAdminApi } from './api/admin.mjs';
 import { createDataApi } from './api/data.mjs';
 import { createCalendarsApi } from './api/calendars.mjs';
 import { createSubscriptionScheduler, syncSubscription, testSubscriptionUrl } from './lib/subscriptions.mjs';
+import { createAttachmentsApi } from './api/attachments.mjs';
+import { createInstanceApi } from './api/instance.mjs';
+import { createBackupApi } from './api/backup.mjs';
+import { createBackupService } from './lib/backup-service.mjs';
+import { createRestoreLock } from './lib/restore-lock.mjs';
+import { createAttachmentSettingsStore } from './lib/attachment-settings-store.mjs';
+import { createFolderGrantsStore } from './lib/folder-grants.mjs';
+import { createFoldersApi } from './api/folders.mjs';
+import { createAttachmentStore } from './lib/attachments.mjs';
+import { createNasAttachmentStore } from './lib/nas-attachments.mjs';
 import { createTagsApi } from './api/tags.mjs';
 import { createAnnualApi } from './api/annual.mjs';
 import { createTagStore } from './lib/tags.mjs';
@@ -43,6 +53,13 @@ import { createMcp } from './api/mcp.mjs';
 import { createApprovalPage, APPROVAL_PAGE_PREFIX } from './api/approval-page.mjs';
 // 0.8.30（任务书 §二）：年度总结图片链接——页面与原始字节都给收不到图片的客户端。
 import { createAnnualImagePage, ANNUAL_IMAGE_PREFIX } from './api/annual-image-page.mjs';
+// 0.9.1（任务书 §三·五 C）：MCP 附件分享页 `/i/a/<token>`——必须比年度总结的 `/i/` 先注册。
+import { createAttachmentSharePage, ATTACHMENT_SHARE_PREFIX } from './api/attachment-share-page.mjs';
+// 0.9.1（任务书 §三·五 C.3）：附件上传链接——页面只凭令牌 + PIN，接口只看链接令牌。
+import { createUploadLinkPage, UPLOAD_LINK_PREFIX } from './api/upload-link-page.mjs';
+import { createUploadLinksApi, UPLOAD_LINKS_API_PREFIX } from './api/upload-links.mjs';
+import { createAttachmentLinks } from './lib/attachment-links.mjs';
+import { createUploadLinks } from './lib/upload-links.mjs';
 import { DEFAULT_ACCENT } from './lib/accent.mjs';
 import { createApprovalLinks } from './lib/approval-link.mjs';
 import { createAnnualImages } from './lib/annual-image-link.mjs';
@@ -93,7 +110,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 0.7.9：月格「今天」胶囊贴右、全天任务 emoji 被前导挤掉、平板周视图名称只显示
 // 0.8.28 的 MCP 年度总结；0.8.29 只给桌面卡片摘要接口加四个只读标签字段（tagEmoji / tagGroupId / tagGroupName / tagGroupIndex），
 // 不新增正文，busy 时一律 null。
-export const VERSION = '0.8.53';
+export const VERSION = '0.9.38';
 
 const ADMIN_INITIAL_PASSWORD_FILE = 'admin-initial-password.txt';
 const DEFAULT_UID_DOMAIN = 'caldav.local';
@@ -338,6 +355,27 @@ export async function createApp(
   const store = createStore({ root: config.calendarsDir, logger });
   await store.ensureRoot();
 
+  // 0.9.0：附件与日历对象同盘（`<calendarDir>/attachments/<seriesUid>/`），
+  // 备份数据目录即带附件。启动时清一次孤儿文件：上传只写临时名再 rename，
+  // 进程被杀可能留下没有 meta 记录的字节，这里连带空的附件目录一起收掉。
+  // 0.9.1（F.4B/E.1）：附件存放位置与限额是实例级设置（`<varDir>/attachment-settings.json`，
+  // 仅管理员可改；全机器统一一个位置）。
+  const attachmentSettings = createAttachmentSettingsStore({ varDir: config.varDir, logger });
+  // 0.9.28 R38：其他用户的文件夹访问权限（`<varDir>/folder-grants.json`，仅管理员可改）。
+  const folderGrants = createFolderGrantsStore({ varDir: config.varDir, logger });
+  const attachmentStore = createAttachmentStore({ store, logger, limits: attachmentSettings });
+  // 0.9.1（E）：附件库可能在 NAS 文件夹（`settings.attachmentStorage === 'nas'`），
+  // 与 appdata 附件库共用同一个路由层，按当前设置分派。
+  const nasAttachmentStore = createNasAttachmentStore({ store, logger });
+  try {
+    const pruned = await attachmentStore.pruneOrphans();
+    if (pruned.files || pruned.entries || pruned.dirs) {
+      logger.event('attachments-pruned', pruned);
+    }
+  } catch (err) {
+    logger.event('attachments-prune-failed', { message: err && err.message });
+  }
+
   // 0.2.37（S4）：先把会话密钥读出来，再建账号库 —— 账号库用它经 HKDF 派生的
   // 落盘密文艺（TOTP 种子），旧明文在首次读取时自动改写为 `enc:v1:` 密文。
   const secret = await loadOrCreateSecret(config.secretFile);
@@ -375,6 +413,115 @@ export async function createApp(
     }
     await store.purgeTrash();
   }
+
+  // 0.9.6 §一·1：附件内容寻址迁移（旧附件 → `<userDir>/.data/blobs`）。
+  // 后台跑，不阻塞监听：状态落 `<userDir>/.data/blobs-migrate.json`，
+  // `done` 不再扫；`failed` 下次启动重跑（可重入、先写 blob 再换链接、失败不删旧文件）。
+  // `readOnly`（--diagnose / --repair）不写盘。
+  const blobMigration = readOnly
+    ? Promise.resolve([])
+    : (async () => {
+      const results = [];
+      let list = [];
+      try {
+        list = await accounts.all();
+      } catch (err) {
+        logger.event('attachment-blob-migrate-failed', { message: err && err.message });
+        return results;
+      }
+      for (const account of list) {
+        try {
+          results.push(await attachmentStore.migrateBlobs({ userId: account.id }));
+        } catch (err) {
+          logger.event('attachment-blob-migrate-failed', {
+            userId: account.id, message: err && err.message,
+          });
+        }
+      }
+      // 附件库放在 NAS 时同一套规则（任务书 §一·1 要求 app 与 library 都去重）。
+      try {
+        const settings = attachmentSettings.read();
+        if (settings && settings.attachmentStorage === 'library' && settings.attachmentRoot) {
+          results.push(await nasAttachmentStore.migrateBlobs({ root: settings.attachmentRoot }));
+        }
+      } catch (err) {
+        logger.event('attachment-blob-migrate-failed', { storage: 'library', message: err && err.message });
+      }
+      return results;
+    })();
+
+  // 0.9.6 §一·3：孤儿正本与空目录清理（宽限期 24h，与 blob 回收站 TTL 一致）。
+  // 触发时机：启动一次 + 每日定时；**不在请求路径上**做全盘扫描。
+  // 判定保守：无任何 meta 引用且超过宽限期才动；`.trash` 未到期不碰；空目录才删。
+  const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
+  const ORPHAN_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+  async function runAttachmentOrphanSweep(reason = 'startup') {
+    const users = [];
+    const library = [];
+    let list = [];
+    try {
+      list = await accounts.all();
+    } catch (err) {
+      logger.event('attachment-orphan-sweep-failed', { reason, message: err && err.message });
+    }
+    for (const account of list) {
+      try {
+        const result = await attachmentStore.cleanupOrphans({ userId: account.id, graceMs: ORPHAN_GRACE_MS });
+        if (result.blobsTrashed || result.prefixesRemoved || result.emptyDirs
+          || result.thumbsRemoved || result.trashPurged || result.failures) {
+          users.push(result);
+        }
+      } catch (err) {
+        logger.event('attachment-orphan-sweep-failed', {
+          reason, userId: account.id, message: err && err.message,
+        });
+      }
+    }
+    try {
+      const settings = attachmentSettings.read();
+      if (settings && settings.attachmentStorage === 'library' && settings.attachmentRoot) {
+        const result = await nasAttachmentStore.cleanupOrphans({
+          root: settings.attachmentRoot, graceMs: ORPHAN_GRACE_MS,
+        });
+        if (result.blobsTrashed || result.prefixesRemoved || result.thumbsRemoved
+          || result.trashPurged || result.failures) {
+          library.push(result);
+        }
+      }
+    } catch (err) {
+      logger.event('attachment-orphan-sweep-failed', {
+        reason, storage: 'library', message: err && err.message,
+      });
+    }
+    const totals = [...users, ...library].reduce((acc, item) => ({
+      blobsTrashed: acc.blobsTrashed + (item.blobsTrashed || 0),
+      bytesTrashed: acc.bytesTrashed + (item.bytesTrashed || 0),
+      emptyDirs: acc.emptyDirs + (item.emptyDirs || 0),
+      thumbsRemoved: acc.thumbsRemoved + (item.thumbsRemoved || 0),
+      trashPurged: acc.trashPurged + (item.trashPurged || 0),
+      failures: acc.failures + (item.failures || 0),
+    }), {
+      blobsTrashed: 0, bytesTrashed: 0, emptyDirs: 0, thumbsRemoved: 0, trashPurged: 0, failures: 0,
+    });
+    const summary = { reason, at: new Date().toISOString(), users, library, totals };
+    logger.event('attachment-orphans-swept', { reason, users: users.length, library: library.length, ...totals });
+    return summary;
+  }
+
+  // 启动：等附件去重迁移结束再扫（迁移会把旧文件变成 blob，扫描要看到最终状态）。
+  const orphanSweepStartup = readOnly
+    ? Promise.resolve(null)
+    : blobMigration
+      .then(() => runAttachmentOrphanSweep('startup'))
+      .catch((err) => {
+        logger.event('attachment-orphan-sweep-failed', { reason: 'startup', message: err && err.message });
+        return null;
+      });
+  const orphanSweepTimer = readOnly
+    ? null
+    : setInterval(() => { void runAttachmentOrphanSweep('daily'); }, ORPHAN_SWEEP_INTERVAL_MS);
+  if (orphanSweepTimer && typeof orphanSweepTimer.unref === 'function') orphanSweepTimer.unref();
 
   // 0.2.9（发布阻断）：启动自愈对账——与迁移标记解耦，每次启动都按用户/日历把
   // 老 KV 里缺失的对象补写成 .ics（幂等、不覆盖已有），并补建缺失的自定义日历。
@@ -444,16 +591,19 @@ export async function createApp(
   const auth = createAuthService({ config, accounts, session, limiter, audit, logger, security, proxy, sessionStore, stores: authStores });
   const securityApi = createSecurityApi({ accounts, auth, security, audit, logger, proxy });
 
-  const davHandler = createDavHandler({ store, config, logger, auth });
+  // 0.9.6 S2-c：恢复期写锁。一份实例同时交给 DAV、REST 与备份服务，
+  // 恢复进行中同一用户的写入回 503，读操作照旧。
+  const restoreLock = createRestoreLock({ logger });
+  const davHandler = createDavHandler({ store, config, logger, auth, restoreLock });
   // 0.7.0：标签注册表（通用 KV 键 cal:default:tags）；REST、MCP 共用同一实现。
   const tagStore = createTagStore({ store, logger });
   // 0.7.1（K）：KV 保存事件/任务时把标签名写进 CATEGORIES、emoji 写进标题，需要注册表。
-  const kvApi = createKvApi({ store, tags: tagStore });
+  const kvApi = createKvApi({ store, tags: tagStore, attachments: attachmentStore, folderGrants });
   const tagsApi = createTagsApi({ tags: tagStore });
   // 0.8.0：年度总结聚合（只读）。网页版与 MCP 共用 lib/annual-review.mjs 一份统计。
   const annualApi = createAnnualApi({ store, tags: tagStore, auth });
   // 0.8.46：在线 ICS 订阅。60s 定时器按日历的 syncIntervalMin 到点同步；
-  // 停服时 clearInterval（不阻塞退出）。
+  // 停服时 clearInterval（不阻塞退出）。0.9.5 从热修线合入。
   const subscriptionScheduler = createSubscriptionScheduler({
     store,
     accounts,
@@ -466,21 +616,75 @@ export async function createApp(
     version: config.version,
     subscriptions: { sync: syncSubscription, test: testSubscriptionUrl },
     // aiStore 定义在下方：回调只在请求时调用，不会碰到 TDZ。
+    // 0.8.46：新建订阅后，既有 AI 凭据对该日历默认只读（第⑤批接上）。
     onSubscriptionCreated: (userId, calendarId) => aiStore.grantSubscriptionRead(userId, calendarId),
   });
+  // 0.9.0：附件四接口（会话专用；AI 凭据 403）。限额与类型判定在 lib/attachments.mjs。
+  // 0.9.30 R51：库模式限额必须读实例设置（与 mcp 的 attachmentLimits 同一对象），
+  // 否则 `limits` 为 null，库上传会退回 20 MB / 40 MB 默认值。
+  const attachmentsApi = createAttachmentsApi({ store, logger, attachmentStore, limits: attachmentSettings, attachmentSettings, folderGrants, accounts });
+  const instanceApi = createInstanceApi({ settings: attachmentSettings, auth, logger });
+  // 0.9.1（B 项）：NAS 文件夹只读浏览（列目录、只读测试、流式预览，支持 Range）。
+  // 0.9.30 A：必须传 attachmentSettings，否则 libraryRoot() 恒为空，
+  // 库根会重新出现在「选择 NAS 文件夹 / 绑定文件夹 / 添加 NAS 文件」里（m930 4a-6b 全崩即此因）。
+  const foldersApi = createFoldersApi({ store, logger, folderGrants, accounts, attachmentSettings });
   const adminApi = createAdminApi({ accounts, store, auth, audit, logger });
   const dataApi = createDataApi({ store, logger });
   // 0.3.0 P1：AI 数据层 + 用户侧 REST。凭据单独一张表（ai-credentials），
   // 与 CalDAV 专用密码表完全分离；令牌只在创建时返回明文。
   // 0.7.11（M6 §2.3）：标签提案受理需要标签注册表；未装配时标签提案报 tag_unavailable。
   const aiStore = createAiStore({ store, accounts, varDir: config.varDir, logger, tags: tagStore });
-  const aiTrash = createAiTrash({ store, logger });
+  const aiTrash = createAiTrash({
+    store, logger, attachments: attachmentStore, nasAttachments: nasAttachmentStore,
+    nasSettings: attachmentSettings,
+  });
   // 0.5.8（M5 §2）：审批回执三层共用一张进程内表——审批页与 App 内决策写（L1 推送源）、
   // MCP 侧推送/等待/搭车读。只在内存，保留 24 小时，不落盘、不含令牌。
   // 0.8.43（任务书 §八）：提前到 aiApi 之前创建，App 内单条 / 批量决策也能发回执；
   // 只建一次，审批页与 MCP 侧共用同一个实例。
-  const approvalReceipts = createApprovalReceipts({ logger });
+  // 0.8.43（用户定·可靠送达）：再镜像到 `var/approval-receipts.json`——重启后未交付的回执
+  // 还在，靠任何一次成功返回 JSON 的工具回包带出，不依赖客户端一定开 SSE。
+  const approvalReceipts = createApprovalReceipts({
+    logger,
+    file: path.join(config.varDir, 'approval-receipts.json'),
+  });
   const aiApi = createAiApi({ aiStore, auth, logger, audit, trash: aiTrash, approvalReceipts });
+  // 0.9.2：按用户的备份与恢复（设置、日程、附件；管理员也没有备份别人的入口）。
+  const backupService = createBackupService({
+    store,
+    attachmentSettings,
+    accounts,
+    logger,
+    version: config.version,
+    restoreLock,
+  });
+
+  // 0.9.30 A 方案一：NAS 库旧布局 `<根>/<日历id>/<事件目录>/` 在启动时整体搬到首个管理员名下，
+  // 目录名用不可改的 userId、显示名只写 meta；失败只记日志、不阻塞启动（下次启动再试）。
+  // 迁移目标与 m930 的断言一致：库内 `/attachments/migrate` 也走同一条路径。
+  const migrateLegacyNasLayout = async () => {
+    try {
+      const cfg = attachmentSettings.read();
+      if (!cfg || cfg.attachmentStorage !== 'library' || !cfg.attachmentRoot) return;
+      const admins = (await accounts.all())
+        .filter((account) => account && account.role === 'admin' && !account.disabled)
+        .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      if (!admins.length) return;
+      const first = admins[0];
+      const moved = await nasAttachmentStore.migrateLegacyLayout({
+        root: cfg.attachmentRoot,
+        userId: first.id,
+        userName: first.displayName || first.username || '',
+      });
+      if (moved.moved) {
+        logger.event('attachment-legacy-layout-migrated', { ...moved, userId: first.id });
+      }
+    } catch (err) {
+      logger.event('attachment-legacy-layout-migrate-failed', { message: err && err.message });
+    }
+  };
+  await migrateLegacyNasLayout();
+  const backupApi = createBackupApi({ auth, store, service: backupService, logger });
   // 0.3.0 P2：AI 侧 Bearer REST（/api/ai/v1/*）。`health()` 同步返回迁移状态，
   // 供它判断「AI 集合 failed → 整个前缀 404」。
   const healthState = () => {
@@ -515,7 +719,7 @@ export async function createApp(
       const settings = await runWithContext({ userId }, () => store.readUserData('settings'));
       const accentColor = settings && typeof settings.accentColor === 'string' ? settings.accentColor : DEFAULT_ACCENT;
       const theme = settings && (settings.theme === 'dark' || settings.theme === 'light') ? settings.theme : 'system';
-      // 0.8.28（总监 m01069 ①）：年度总结还要「一周从哪天开始」与「侧栏关掉了哪些日历」——
+      // 0.8.28（①）：年度总结还要「一周从哪天开始」与「侧栏关掉了哪些日历」——
       // 与网页 `api/annual.mjs:readSettings` 读**同一份 settings**。不补这两个字段时
       // `ai-service.annualReview` 读到的 `weekStartsOn` 恒 undefined → 卡片恒按周日开头。
       const weekStartsOn = settings && settings.weekStartsOn === 1 ? 1 : 0;
@@ -554,6 +758,7 @@ export async function createApp(
   const approvalLinks = createApprovalLinks({
     file: path.join(config.varDir, '.data', 'ai-approval-links.json'),
   });
+  // 审批回执实例已在 aiApi 之前创建（0.8.43，任务书 §八），审批页与 MCP 侧共用同一个。
   const approvalPage = createApprovalPage({
     aiStore,
     aiService,
@@ -574,6 +779,30 @@ export async function createApp(
     // 页面与字节同桶 60 次/分/IP，与凭据限流分开。
     rateLimiter: createAiRateLimiter(),
   });
+  // 0.9.1（任务书 §三·五 C）：MCP 附件分享链接——同样只存内存、30 分钟、同一令牌最多取 50 次。
+  const attachmentLinks = createAttachmentLinks();
+  const attachmentSharePage = createAttachmentSharePage({
+    links: attachmentLinks,
+    logger,
+    rateLimiter: createAiRateLimiter(),
+  });
+  // 0.9.1（任务书 §三·五 C.3）：上传链接令牌表（只存哈希、只放内存）+ 页面 + 落盘接口。
+  const uploadLinks = createUploadLinks();
+  const uploadLinkPage = createUploadLinkPage({
+    uploadLinks,
+    aiStore,
+    store,
+    attachmentStore,
+    logger,
+  });
+  const uploadLinksApi = createUploadLinksApi({
+    uploadLinks,
+    aiStore,
+    attachmentStore,
+    store,
+    logger,
+    attachmentSettings,
+  });
   const mcpApi = createMcp({
     tags: tagStore,
     aiStore,
@@ -586,14 +815,29 @@ export async function createApp(
     approvalLinks,
     approvalReceipts,
     annualImages,
+    attachments: attachmentStore,
+    attachmentLinks,
+    uploadLinks,
+    store,
+    attachmentLimits: attachmentSettings,
+    restoreLock,
+    // 0.9.29 R40：「MCP 与所属账号同权限」——MCP 靠这两张表还原角色与文件夹授予集。
+    accounts,
+    folderGrants,
   });
   const apiHandler = createApiHandler({
     version: config.version,
     auth,
+    restoreLock,
     kv: kvApi,
     admin: adminApi,
     data: dataApi,
     calendars: calendarsApi,
+    attachments: attachmentsApi,
+    instance: instanceApi,
+    backup: backupApi,
+    uploadLinks: uploadLinksApi,
+    folders: foldersApi,
     tags: tagsApi,
     annual: annualApi,
     ai: aiApi,
@@ -884,6 +1128,50 @@ export async function createApp(
       );
     }
 
+    // 0.9.1（任务书 §三·五 C.3）：附件上传链接页 `/u/a/<token>`（只凭令牌 + PIN，不登录）。
+    if (pathname.startsWith(UPLOAD_LINK_PREFIX)) {
+      const start = Date.now();
+      res.on('finish', () => {
+        logger.access({
+          method: req.method,
+          path: '/u/a/[token]',
+          status: res.statusCode,
+          ms: Date.now() - start,
+          ua: req.headers['user-agent'] ?? null,
+          remoteAddress: source.ip || null,
+          gateway: gateway || undefined,
+        });
+      });
+      return guarded(
+        () => runWithContext({ userId: null }, () => uploadLinkPage.handle(req, res, { pathname })),
+        'upload-link-page',
+      );
+    }
+
+    // 0.9.1（任务书 §三·五 C）：MCP 附件分享 `/i/a/<token>`、`/raw`、`.png`。
+    // 必须早于下面的年度总结 `/i/`，否则令牌会被 `/i/` 抢走。
+    if (pathname.startsWith(ATTACHMENT_SHARE_PREFIX)) {
+      const start = Date.now();
+      res.on('finish', () => {
+        logger.access({
+          method: req.method,
+          path: '/i/a/[token]',
+          status: res.statusCode,
+          ms: Date.now() - start,
+          ua: req.headers['user-agent'] ?? null,
+          remoteAddress: source.ip || null,
+          gateway: gateway || undefined,
+        });
+      });
+      return guarded(
+        () => runWithContext({ userId: null }, () => attachmentSharePage.handle(req, res, {
+          pathname,
+          remoteAddress: source.ip || null,
+        })),
+        'attachment-share-page',
+      );
+    }
+
     // 0.8.30（任务书 §二）：年度总结图片链接 `/i/<token>`（展示页）与 `.png` / `.svg`（原始字节）。
     // 与审批页同级，必须早于 `/api/` 与 DAV 的 403 判定：页面不登录、不带 API。
     if (pathname.startsWith(ANNUAL_IMAGE_PREFIX)) {
@@ -1028,9 +1316,25 @@ export async function createApp(
     admin,
     migration,
     reconciler,
-    // 0.8.47：0.8.46 漏了这一个导出——main() 在 listen 回调里调 start()/stop()，
-    // 没解构到就抛 ReferenceError，进程启动即崩（真机日志 server.mjs:1415）。
+    // 0.9.5（S1 基线红）：`main()` 的 listen 回调要调 `backupService.startScheduler()`，
+    // 0.9.2 加备份服务时漏了这一步导出，启动即在 listen 回调抛 ReferenceError。
+    backupService,
+    // 0.9.5（合并 0.8.57）：订阅调度器与 backupService 同型——必须由 createApp 导出，
+    // main() 才能在 listen / shutdown 上挂 start / stop。
     subscriptionScheduler,
+    // 0.9.6 §一：附件内容寻址去重（blob 正本 + 每个附件一条链接）。
+    // 测试与后续批次（配额 m82 / 孤儿 m83）要直接调 migrateBlobs / blobUsage。
+    attachmentStore,
+    nasAttachmentStore,
+    blobMigration,
+    // 0.9.6 §一·3：孤儿清理（启动一次 + 每日定时）。测试与 --diagnose 可手动 run。
+    attachmentOrphans: {
+      run: runAttachmentOrphanSweep,
+      startup: orphanSweepStartup,
+      timer: orphanSweepTimer,
+    },
+    // 0.9.6 S2-c：恢复期写锁（只读状态供测试与诊断）。
+    restoreLock,
   };
 }
 
@@ -1199,7 +1503,7 @@ function attachSocketGuards(server, logger, label) {
 
 /**
  * 0.2.32（L3）：进程级兜底。**崩溃必须留下原因**，不允许像 0.2.31 那样静默消失
- * （用户 m01405「为什么有时候就突然关闭了」，诊断包里 7 次 startup 却没有任何退出记录）。
+ * （用户 「为什么有时候就突然关闭了」，诊断包里 7 次 startup 却没有任何退出记录）。
  *
  * - `uncaughtException` / `unhandledRejection` → 写 `<var>/logs/crash.log`（一行 JSON，
  *   含堆栈、pid、运行秒数）+ app.log 的 `crash` 事件 + stderr，然后退出码 1；
@@ -1273,7 +1577,7 @@ async function main() {
   // 0.2.9：不依赖升级脚本的强制修复/诊断入口。
   const cliDiagnose = process.argv.includes('--diagnose');
   const cliRepair = process.argv.includes('--repair');
-  const { server, gatewayServers, admin, migration, reconciler, security, handleRequest, subscriptionScheduler } = await createApp(config, {
+  const { server, gatewayServers, admin, migration, reconciler, security, handleRequest, backupService, subscriptionScheduler } = await createApp(config, {
     logger,
     readOnly: cliDiagnose,
     skipAutoReconcile: cliDiagnose || cliRepair,
@@ -1418,6 +1722,7 @@ async function main() {
 
   server.listen(config.port, config.host, () => {
     subscriptionScheduler.start();
+    backupService.startScheduler();
     logger.event('listening', {
       version: VERSION,
       host: config.host,
@@ -1479,6 +1784,7 @@ async function main() {
     closing = true;
     logger.event('shutdown', { reason });
     subscriptionScheduler.stop();
+    if (backupService && typeof backupService.stopScheduler === 'function') backupService.stopScheduler();
     const finish = async () => {
       await closeGatewayServers();
       await releasePid(config);

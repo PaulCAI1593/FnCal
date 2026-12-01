@@ -63,7 +63,7 @@ async function startServer(port, extraEnv = {}) {
       ...process.env,
       CALDAV_PORT: String(port),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, VAR_DIR, String(port)),
+      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR, String(port)),
       CALDAV_USER: ADMIN.username,
       CALDAV_ADMIN_PASSWORD: ADMIN.password,
       CALDAV_AUTH: 'on',
@@ -106,7 +106,7 @@ async function login(base, username, password) {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true });
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
 
   /* ---------- resolution order (no server needed) ---------- */
   {
@@ -305,7 +305,7 @@ async function main() {
 
     /* ---------- smoke: login -> KV write -> .ics on disk ---------- */
     const session = await login(BASE, ADMIN.username, ADMIN.password);
-    const calendarsRoot = path.join(appRoot, VAR_DIR, String(PORT), 'calendars');
+    const calendarsRoot = path.join(appRoot, '..', 'build-tmp', VAR_DIR, String(PORT), 'calendars');
     const userIds = await fs.readdir(calendarsRoot).catch(() => []);
     const userId = userIds[0];
     const start = Date.UTC(2026, 10, 2, 9, 0, 0);
@@ -318,7 +318,7 @@ async function main() {
       },
       body: JSON.stringify({ title: 'Static smoke', start, end: start + 3600_000 }),
     });
-    const objectPath = path.join(appRoot, VAR_DIR, String(PORT), 'calendars', userId, 'default', 'objects', 'web-smoke-1.ics');
+    const objectPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR, String(PORT), 'calendars', userId, 'default', 'objects', 'web-smoke-1.ics');
     const onDisk = await fs.readFile(objectPath, 'utf8').catch(() => '');
     record('烟雾：登录 -> KV 写入 -> .ics 落盘', '200/201 + UID@caldav.local + DTSTART',
       `${kvWrite.status} ${/UID:web-smoke-1@caldav\.local/.test(onDisk) ? 'on-disk' : 'missing'}`,

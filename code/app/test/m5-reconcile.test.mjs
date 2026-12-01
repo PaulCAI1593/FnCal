@@ -24,7 +24,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_RECONCILE_PORT || 5295);
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR = path.join(appRoot, '.var-reconcile-test');
+const VAR = path.join(appRoot, '..', 'build-tmp', '.var-reconcile-test');
 const USER = 'admin';
 const PASS = 'Reconcile-123';
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
@@ -79,7 +79,7 @@ async function stopServer() {
 import { openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 
 function runMigrateCli() {
-  const logFile = path.join(appRoot, '.migrate-cli-test.log');
+  const logFile = path.join(appRoot, '..', 'build-tmp', 'migrate-cli-test.log');
   writeFileSync(logFile, '');
   const fd = openSync(logFile, 'w');
   let status = null;

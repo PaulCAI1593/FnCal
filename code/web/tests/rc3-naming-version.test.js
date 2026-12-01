@@ -79,10 +79,13 @@ describe('0.2.3 命名与署名', () => {
 
 describe('B2 设置页签不被裁', () => {
   const css = read('src/styles/calendar.css');
-  it('页签容器不用 overflow-x:auto 横滚（会连带裁纵向），改为可换行', () => {
+  it('页签容器不用 overflow-x:auto 横滚（会连带裁纵向），改为满宽不换行等分', () => {
+    // 0.9.23（R11）：0.9.1 的窄屏横滚已撤，页签条满宽、不换行、每格等分。
     const rule = css.slice(css.indexOf('.settings__tabs {'), css.indexOf('.settings__tabs {') + 420);
-    expect(rule).toContain('display: inline-flex');
-    expect(rule).toContain('flex-wrap: wrap');
+    expect(rule).toContain('display: flex');
+    expect(rule).toContain('flex-wrap: nowrap');
+    expect(rule).toContain('width: 100%');
+    expect(rule).toContain('align-self: stretch');
     expect(rule).toContain('overflow: visible');
     expect(rule).not.toContain('overflow-x: auto');
   });

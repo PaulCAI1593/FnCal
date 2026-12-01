@@ -45,7 +45,8 @@ describe('0.8.48 · 下拉定位（贴底 / 双向不足 / 视口 clamp）', () 
     trigger().click();
     expect(menu().hidden).toBe(false);
     expect(menu().style.top).toBe('136px');
-    expect(menu().style.maxHeight).toBe('');
+    // 0.9.25（R24）：统一浮层始终给 max-height（放得下时等于自然高），不再写空串。
+    expect(menu().style.maxHeight).toBe('100px');
   });
 
   it('屏幕底部空间不足时向上翻（底边贴 rect.top-4，用 bottom 表达）', () => {

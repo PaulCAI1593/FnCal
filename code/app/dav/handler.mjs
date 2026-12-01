@@ -148,7 +148,7 @@ export function resolveDavTarget(pathname, prefix = '') {
 /**
  * @param {{ store: object, config: object, logger: object, auth: object }} deps
  */
-export function createDavHandler({ store, config, logger, auth }) {
+export function createDavHandler({ store, config, logger, auth, restoreLock = null }) {
   const prefix = config.davPrefix || '';
   const principalRoot = `${prefix}/principals/`;
   const calendarsRoot = `${prefix}/calendars/`;
@@ -217,7 +217,7 @@ export function createDavHandler({ store, config, logger, auth }) {
       'resourcetype', 'displayname', 'getctag', 'getetag', 'getcontenttype',
       'sync-token', 'supported-calendar-component-set', 'supported-report-set',
       'current-user-privilege-set', 'owner', 'calendar-color', 'calendar-description',
-      'current-user-principal', 'calendar-home-set', 'displayorder',
+      'current-user-principal', 'calendar-home-set', 'displayorder', 'calendar-order',
     ],
     event: ['resourcetype', 'getetag', 'getcontenttype', 'getcontentlength', 'getlastmodified', 'displayname'],
   };
@@ -350,6 +350,13 @@ export function createDavHandler({ store, config, logger, auth }) {
         const order = Number(meta && meta.order);
         return `<D:displayorder>${escapeXml(String(Number.isFinite(order) ? order : 0))}</D:displayorder>`;
       }
+      case 'calendar-order': {
+        // 0.9.21：IC:calendar-order 与 displayorder 同源（meta.order），供 Apple
+        // 客户端排序；displayorder 保留不动，两个属性各自返回同一数值。
+        if (target.kind !== 'calendar') return null;
+        const order = Number(meta && meta.order);
+        return `<IC:calendar-order>${escapeXml(String(Number.isFinite(order) ? order : 0))}</IC:calendar-order>`;
+      }
       case 'sync-token': {
         if (target.kind !== 'calendar') return null;
         const token = await store.syncToken(target.calendar);
@@ -407,8 +414,18 @@ export function createDavHandler({ store, config, logger, auth }) {
     for (const child of children) {
       const live = await hydrate(child);
       if (live.kind === 'unknown') continue;
-      const childMeta = live.kind === 'calendar' ? await store.readCalendarMeta(live.calendar) : null;
-      const childCtag = live.kind === 'calendar' ? await store.ctag(live.calendar) : null;
+      // 0.9.20：home Depth-1 的子响应也要按合并口径落——合并集合的 childMeta 带
+      // merge:true（supported-calendar-component-set 才含 VTODO），childCtag 用
+      // mergedCtagOf（与它自身 Depth 0 的 getctag 一致）。可见性仍由 childrenOf 决定。
+      const childMerge = target.merge && live.kind === 'calendar' && live.calendar === target.merge.calendarId
+        ? target.merge
+        : null;
+      const childMeta = live.kind === 'calendar'
+        ? { ...(await store.readCalendarMeta(live.calendar) || {}), ...(childMerge ? { merge: true } : {}) }
+        : null;
+      const childCtag = live.kind === 'calendar'
+        ? (childMerge ? await mergedCtagOf(childMerge) : await store.ctag(live.calendar))
+        : null;
       const childEvent = live.kind === 'event' ? await store.getEvent(live.calendar, live.file) : null;
       const childCalendarMeta = live.kind === 'calendar'
         ? childMeta
@@ -790,14 +807,48 @@ export function createDavHandler({ store, config, logger, auth }) {
     }
     let displayName = target.calendar;
     let description = '';
+    let type = 'vevent';
+    let color;
+    let order;
     if (bodyText && bodyText.trim()) {
       const doc = parseXml(bodyText);
       const nameNode = find(doc, 'displayname');
       if (nameNode && nameNode.text.trim()) displayName = nameNode.text.trim();
       const descriptionNode = find(doc, 'calendar-description');
       if (descriptionNode) description = descriptionNode.text.trim();
+      // 0.8.55：客户端在 MKCALENDAR 里用 supported-calendar-component-set 声明
+      // 「这是任务列表」。旧实现一律建成事件日历（type=vevent），任务类客户端
+      // 建完再读回只看到 VEVENT，就认为创建失败并反复重建——用户机器上出现过
+      // 一串同名的 DEFAULT_TASK_CALENDAR 空日历。这里按请求的组件集落库：
+      // 只要 VTODO 单独出现就建成任务日历；同时含 VEVENT 的仍按事件日历存。
+      // 0.9.21：混合集合（VEVENT+VTODO）不返 403 也不建混合类型——合法客户端
+      // （iOS/macOS）建日历时会把两类组件一起声明，硬拒会误伤建库本身；
+      // 本版数据形状只有 vevent/vtodo 两种，按事件日历存，写入仍按集合校验。
+      const comps = new Set(
+        findAll(doc, 'comp')
+          .map((node) => String((node.attrs && node.attrs.name) || '').toUpperCase())
+          .filter(Boolean),
+      );
+      if (comps.has('VTODO') && !comps.has('VEVENT')) type = 'vtodo';
+      // 0.9.21（外部 issue）：属性透传。IC:calendar-color / IC:calendar-order
+      // 原样落库，避免客户端建完再 PROPPATCH 一次；非法值忽略，仍返回 201
+      // （不因属性格式让整个建库失败）。
+      const colorNode = find(doc, 'calendar-color');
+      if (colorNode) {
+        const value = colorNode.text.trim();
+        if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value)) color = value;
+      }
+      const orderNode = find(doc, 'calendar-order');
+      if (orderNode) {
+        const raw = orderNode.text.trim();
+        const value = Number(raw);
+        if (raw !== '' && Number.isInteger(value)) order = value;
+      }
     }
-    await store.createCalendar(target.calendar, { displayName, description, type: 'vevent' });
+    const createOptions = { displayName, description, type };
+    if (color) createOptions.color = color;
+    if (order !== undefined) createOptions.order = order;
+    await store.createCalendar(target.calendar, createOptions);
     send(res, 201, { 'Content-Type': 'text/plain; charset=utf-8', Location: target.href }, 'created\n');
   }
 
@@ -831,6 +882,19 @@ export function createDavHandler({ store, config, logger, auth }) {
     if (colorNode) patch.color = isRemove ? '#3272d9' : colorNode.text.trim();
     const descriptionNode = find(doc, 'calendar-description');
     if (descriptionNode) patch.description = isRemove ? '' : descriptionNode.text.trim();
+    // 0.9.21：IC:calendar-order 与 calendar-color 同构——合法整数落库，
+    // 非法值只拒这一条 propstat（同包其它属性照常 200），remove 回默认 0。
+    const orderNode = find(doc, 'calendar-order');
+    if (orderNode) {
+      if (isRemove) {
+        patch.order = 0;
+      } else {
+        const raw = orderNode.text.trim();
+        const value = Number(raw);
+        if (raw !== '' && Number.isInteger(value)) patch.order = value;
+        else rejected.push('calendar-order');
+      }
+    }
     const accepted = Object.keys(patch);
     if (colorNode && patch.color && !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(patch.color)) {
       accepted.splice(accepted.indexOf('color'), 1);
@@ -842,11 +906,13 @@ export function createDavHandler({ store, config, logger, auth }) {
     const okXml = accepted.map((name) => {
       if (name === 'displayName') return '<D:displayname/>';
       if (name === 'description') return '<C:calendar-description/>';
+      if (name === 'order') return '<IC:calendar-order/>';
       return '<IC:calendar-color/>';
     }).join('');
     const badXml = rejected.map((name) => (name === 'calendar-color'
       ? '<IC:calendar-color/>'
-      : name === 'displayName' ? '<D:displayname/>' : `<D:${name}/>`)).join('');
+      : name === 'calendar-order' ? '<IC:calendar-order/>'
+        : name === 'displayName' ? '<D:displayname/>' : `<D:${name}/>`)).join('');
     let response = '<D:response>'
       + `<D:href>${escapeXml(target.href)}</D:href>`;
     if (okXml) response += `<D:propstat><D:prop>${okXml}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>`;
@@ -1147,6 +1213,17 @@ export function createDavHandler({ store, config, logger, auth }) {
       if (target.kind === 'unknown') {
         status = 404;
         return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'not found\n');
+      }
+
+      // 0.9.6 S2-c：恢复期只锁本人的写入。读（GET/HEAD/PROPFIND/REPORT/OPTIONS）照旧，
+      // 否则客户端在恢复的几分钟里会像掉线；DELETE 也拦，恢复期间删了会被回滚包覆盖。
+      if (restoreLock && account && ['PUT', 'DELETE', 'MKCALENDAR', 'PROPPATCH'].includes(req.method)
+        && restoreLock.blocked(account.id)) {
+        status = 503;
+        return send(res, 503, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Retry-After': '5',
+        }, '正在恢复备份，请稍后再试\n');
       }
 
       const bodyText = ['PROPFIND', 'REPORT', 'MKCALENDAR', 'PUT', 'PROPPATCH'].includes(req.method)

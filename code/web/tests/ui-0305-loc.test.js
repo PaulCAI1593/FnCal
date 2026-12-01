@@ -187,7 +187,7 @@ describe('0.3.5 M10 · 时间网格地点行', () => {
     expect(rule).not.toMatch(/--text-3/);
   });
 
-  // 0.7.19（总监 m01475 ③）：108px 容器查询已删——地点只按「宽度够不够 2 个字的宽度」让位
+  // 0.7.19（③）：108px 容器查询已删——地点只按「宽度够不够 2 个字的宽度」让位
   // （`TEVENT_LOC_MIN_CHARS = 2`，由 timegrid.js 的行预算决定），不再由 CSS 宽度阈值直接隐藏。
   it('CSS：不再有 108px 容器查询隐藏地点行（0.7.19 改为按 2 个字宽让位）', () => {
     expect(views).not.toContain('@container (max-width: 108px)');

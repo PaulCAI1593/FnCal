@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { renderAgenda } from '../src/js/views/agenda.js';
 import { startOfDay, endOfDay } from '../src/js/date-utils.js';
 
-// 0.2.38（用户 m01831「日程视图，名称下面加一行小字地址」）：
+// 0.2.38（用户 「日程视图，名称下面加一行小字地址」）：
 // 日程视图每个事件行在标题下面多一行小字地址（event.location），
 // 没有地址的事件不多出任何节点、行高不变。
 
@@ -90,10 +90,10 @@ describe('0.2.38 日程视图：标题下的地址小字', () => {
     const { node } = renderAgenda(makeCtx([trip]));
     const row = node.querySelector('.agenda__event');
     const kids = [...row.querySelector('.agenda__event-main').children].map((c) => c.className.split(' ')[0]);
-    // 0.7.21（总监 m02610）：宽屏标注回名称行右侧（第二份，`--name`），标题与地址仍在。
+    // 0.7.21：宽屏标注回名称行右侧（第二份，`--name`），标题与地址仍在。
     expect(kids).toEqual(['agenda__event-title', 'agenda__event-daypart', 'agenda__event-location']);
     expect(row.querySelector('.agenda__event-main .agenda__event-daypart--name').textContent).toBe('（第 1/3 天）');
-    // 0.8.21（总监 m02593）：时间列那份是紧凑文案「第1/3天」。
+    // 0.8.21：时间列那份是紧凑文案「第1/3天」。
     expect(row.querySelector('.agenda__event-time .agenda__event-daypart--time').textContent).toBe('第1/3天');
     expect(row.querySelector('.agenda__event-location').textContent).toBe('上海当代艺术博物馆');
   });

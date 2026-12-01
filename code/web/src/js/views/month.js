@@ -479,6 +479,8 @@ export function renderMonth(ctx) {
     const compact = isCompactScreen();
     // S1 细则（0.5.10）：先按实测宽度把农历/节日名缩到能放进日号行，再算事件区几何。
     if (compact) fitCompactDayheads(root);
+    // 0.9.12（P8-3）：桌面档按实测把放不下的节日/节气名降级成「只留图标」。
+    else fitDesktopHolidayLabels(root);
     // 0.6.6：桌面第二行是农历。空间不够时按「节日/节气 > 农历」让农历先让位——
     // 节日/节气已在日号行，不会因为这一行被挤掉；留着半行农历反而会压掉一条事件。
     // 阈值 12px = 事件区至少还得剩一行的时间可读余量。
@@ -529,7 +531,7 @@ export function renderMonth(ctx) {
       const rowCells = cellData.slice(rowStart, rowStart + 7);
       const rowRect = rowCells[0].cell.getBoundingClientRect();
       const origin = rowRect.left;
-      // 0.2.41（用户 12 · m01444）：下面把「第 2 格左边界 − 第 1 格左边界」当成**七列统一
+      // 0.2.41（用户 12 ·）：下面把「第 2 格左边界 − 第 1 格左边界」当成**七列统一
       // 列宽**，前提是各列宽度严格相等——这由 views.css 的
       // `.month__grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }` 与
       // `.month__cell { min-width: 0; }` 保证。`1fr` 的最小值是 auto（min-content），
@@ -1473,7 +1475,7 @@ function buildOverlayChip(item, ctx) {
 
 /**
  * 0.5.10（S1，用户）：「节日不需要再有图标和『节』字，节省空间」。
- * 0.5.10（总监裁决 4）：只有去掉尾部「节」后仍是完整词（至少两个字）才去——
+ * 0.5.10（裁决 4）：只有去掉尾部「节」后仍是完整词（至少两个字）才去——
  * 国庆节→国庆、清明节→清明、劳动节→劳动、端午节→端午、中秋节→中秋；春节、
  * 元旦这类去掉会剩单字的保留全名，否则会显示成「春」、「元」，反而不像节日名。
  * title 与 aria-label 仍用全名（见 buildHolidayLabel）。
@@ -1570,6 +1572,40 @@ function reportDayheadOverflow(reason, entry, extra = {}) {
   if (dayheadReports.length > 20) dayheadReports.shift();
   if (typeof console !== 'undefined' && typeof console.warn === 'function') {
     console.warn('[FnCal] 日号行放不下（0.7.14 J-3）', report);
+  }
+}
+
+/**
+ * 0.9.12（P8-3，0.9.8 显示审计 768-01-month）：桌面档的节日/节气名此前允许收缩
+ * （`.month__holiday{flex:0 1 auto}` + 名称省略号），768 宽（侧栏展开、格宽约 64）
+ * 时被压到 6px，只剩一个笔画（立冬 cw 6 / sw 20）。这里按实测判断：图标 + 间隔 +
+ * 名称放不进本格可用宽时只留图标（名称 `display:none`），完整名仍由 `aria-label`
+ * 与 `title` 给出——不出现半截字，也不用写死宽度。
+ * 只有在需要时才降级：格子够宽（≥1024 的常规档）时名称照常显示。
+ */
+export function fitDesktopHolidayLabels(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  for (const chip of root.querySelectorAll('.month__holiday')) {
+    // ≤520 的紧凑档由 fitCompactDayheads 负责（图标已隐藏、只留名字），不在此列。
+    if (chip.classList.contains('month__holiday--inline')) continue;
+    chip.classList.remove('is-icon-only');
+    const head = chip.parentElement;
+    const name = chip.querySelector('.month__holiday-name');
+    if (!head || !name) continue;
+    if (typeof getComputedStyle !== 'function') continue;
+    const style = getComputedStyle(head);
+    if (!style) continue;
+    // 与 .month__dayhead 的 gap 对齐；取不到计算值时按 CSS 的 4px。
+    const rawGap = parseFloat(style.columnGap);
+    const headGap = Number.isFinite(rawGap) ? rawGap : 4;
+    const icon = chip.querySelector('.month__holiday-icon');
+    const iconW = icon ? icon.offsetWidth : 0;
+    // .month__holiday 自身的 gap: 4px；没有图标（紧凑档）就不占这段间隔。
+    const chipGap = iconW > 0 ? 4 : 0;
+    const daynum = head.querySelector('.month__daynum');
+    const avail = head.clientWidth - (daynum ? daynum.offsetWidth : 0) - headGap;
+    if (avail <= 0) continue;
+    if (iconW + chipGap + name.scrollWidth > avail) chip.classList.add('is-icon-only');
   }
 }
 
@@ -1786,6 +1822,8 @@ function buildHolidayLabel(item, ctx, otherMonth, compact = false) {
     e.preventDefault();
     ctx.actions.openEvent(item);
   };
+  // 0.9.12（P8-3）：放不下时只留图标，完整名靠 title + aria-label 读出。
+  if (!compact) label.title = name;
   label.addEventListener('click', open);
   label.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') open(e);

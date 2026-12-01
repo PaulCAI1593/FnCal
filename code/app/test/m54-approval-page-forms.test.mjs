@@ -373,10 +373,10 @@ try {
   const originProposal = await makeUpdateProposal(plainToken, admin, { uid: 's3-origin-upd', summary: 'S3 来源' });
   const askHttps = await callTool(plainToken, 'approve_proposal', { id: originProposal }, {
     'x-forwarded-proto': 'https',
-    'x-forwarded-host': 'caldav.paulcai.top',
+    'x-forwarded-host': 'dav.example.com',
   });
   const httpsData = sc(askHttps.result);
-  ok('S3 X-Forwarded-Proto/Host → https 链接', String(httpsData.approvalUrl || '').startsWith('https://caldav.paulcai.top/a/'),
+  ok('S3 X-Forwarded-Proto/Host → https 链接', String(httpsData.approvalUrl || '').startsWith('https://dav.example.com/a/'),
     String(httpsData.approvalUrl || ''));
   const askForwardedOnlyProto = await callTool(plainToken, 'approve_proposal', { id: originProposal }, {
     'x-forwarded-proto': 'https',

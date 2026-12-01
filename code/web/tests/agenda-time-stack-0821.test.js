@@ -1,5 +1,5 @@
 /**
- * 0.8.21（用户 m00745 / m01007，总监 m02540）：手机日程时间列竖向、跨夜在日界截到 00:00。
+ * 0.8.21（用户 /）：手机日程时间列竖向、跨夜在日界截到 00:00。
  *   单日 08:30 / │ / 10:00；跨夜第一天 22:00 / 00:00；后续天 00:00 / 04:00；
  *   整天都在事件内的中间日与全天事件写「全天」单行、不加竖线；
  *   时间列任何一行都不出现「月」「日」；aria-label 仍含真实结束时间。
@@ -62,7 +62,7 @@ describe('0.8.21 手机日程时间列竖向与日界截断', () => {
     expect(time.classList.contains('agenda__event-time--stack')).toBe(true);
     const start = time.querySelector('.agenda__event-time-start');
     expect(start.textContent).toBe('08:30');
-    // 0.8.24（用户 m01077）：开始时间拆「时 / : / 分」，竖线挂在冒号上。
+    // 0.8.24（用户）：开始时间拆「时 /: / 分」，竖线挂在冒号上。
     expect(start.querySelector('.agenda__event-time-h').textContent).toBe('08');
     expect(start.querySelector('.agenda__event-time-colon').textContent).toBe(':');
     expect(start.querySelector('.agenda__event-time-min').textContent).toBe('30');
@@ -92,7 +92,7 @@ describe('0.8.21 手机日程时间列竖向与日界截断', () => {
     const events = [ev({ title: '出差', start: at(D1, 9), end: at(new Date(2026, 6, 4), 18) })];
     const row = rowFor(events, D2, '出差');
     const time = timeOf(row);
-    // 0.8.22（总监 m02747）：中间日与其它天一致地挂标注，列结构同 --stack。
+    // 0.8.22：中间日与其它天一致地挂标注，列结构同 --stack。
     expect(time.classList.contains('agenda__event-time--stack')).toBe(true);
     expect(time.querySelector('.agenda__event-time-start').textContent).toBe('全天');
     expect(time.querySelector('.agenda__event-daypart--time').textContent).toBe('第2/4天');
@@ -148,13 +148,13 @@ describe('0.8.21 手机日程时间列竖向与日界截断', () => {
   it('竖线挂在开始时间冒号上：冒号中心对齐、竖线 4px（0.8.26 起结束行无额外间距、线画在 100%-1）', () => {
     const stackAt = viewsCss.indexOf('.agenda__event-time--stack {');
     const stack = viewsCss.slice(stackAt, viewsCss.indexOf('}', stackAt));
-    // 0.8.24（用户 m01077）：竖线不再在整列居中，冒号才是锚点。
+    // 0.8.24（用户）：竖线不再在整列居中，冒号才是锚点。
     expect(stack).toMatch(/align-items:\s*flex-start;/);
     const endAt = viewsCss.indexOf('.agenda__event-time--stack > .agenda__event-time-end {');
     const endRule = viewsCss.slice(endAt, viewsCss.indexOf('}', endAt));
     expect(endRule).toMatch(/display:\s*block;/);
     expect(endRule).toMatch(/line-height:\s*20px;/);
-    // 0.8.26（总监 m03145 / 用户 m01209）：结束行 6px → 0，与右侧地址同一行盒节奏。
+    // 0.8.26（/ 用户）：结束行 6px → 0，与右侧地址同一行盒节奏。
     expect(endRule).toMatch(/margin-top:\s*0;/);
     expect(endRule).not.toMatch(/width:\s*100%;/);
     const colonAt = viewsCss.indexOf('.agenda__event-time-colon {');
@@ -185,7 +185,7 @@ describe('0.8.21 手机日程时间列竖向与日界截断', () => {
     expect(connector).toMatch(/height:\s*4px;/);
     expect(connector).toMatch(/opacity:\s*0\.45;/);
     expect(viewsCss).not.toContain('.agenda__event-time--wide');
-    // 0.8.24（用户 m01077）：竖线跟着开始时间的冒号，不再是整列居中。
+    // 0.8.24（用户）：竖线跟着开始时间的冒号，不再是整列居中。
     expect(stack).toMatch(/align-items:\s*flex-start;/);
     const narrow = viewsCss.slice(viewsCss.lastIndexOf('@media (max-width: 360px)'));
     expect(narrow).toMatch(/\.agenda__event-time--stack {\s*width:\s*36px;/);

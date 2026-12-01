@@ -104,7 +104,7 @@ export function closeDatePopover({ restoreFocus = false } = {}) {
  *
  * 弹层挂在 `document.body` 下，不在宿主浮层的 DOM 子树里。宿主的「点外面就关」
  * 监听（常驻搜索条的 outsideHandler 等）若不做这个判定，就会把「点日历格子 /
- * 翻月」当成点外面，连宿主一起收起——用户 m00633 报的「筛选里选日期，点一下
+ * 翻月」当成点外面，连宿主一起收起——用户 报的「筛选里选日期，点一下
  * 就缩回去了」正是这一条。
  */
 export function isInsideDatePopover(target) {

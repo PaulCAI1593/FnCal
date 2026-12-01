@@ -155,7 +155,7 @@ async function mountSettings({ settings = {}, credentials = [], trash = null } =
   return { page, root: page.page, current, trashState };
 }
 
-const serviceSection = (root) => root.querySelector('.ai-section--service');
+const serviceSection = (root) => root.querySelector('.settings__section--service');
 const segButtons = (root) => [...serviceSection(root).querySelectorAll('.ai-seg [role="radio"]')];
 
 function trashItem(id, overrides = {}) {
@@ -385,7 +385,7 @@ describe('0.4.14 · 回收站子块（M21 第 3 版 §2.4）', () => {
 
   it('默认「提案」：AI 页底部无独立回收站小节，编辑器里也没有子块', async () => {
     const { root } = await mountSettings({ credentials: [credential()] });
-    expect(root.querySelector('.ai-section--trash')).toBeNull();
+    expect(root.querySelector('.settings__section--trash')).toBeNull();
     await openEditor(root);
     expect(editorBlock(root)).toBeNull();
   });

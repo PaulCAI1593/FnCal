@@ -149,8 +149,14 @@ try {
   eq('失败码 session_revoked', 'session_revoked', revokedMe.body && revokedMe.body.code);
 
   /* ---------------------------------------------------- ④ CSRF / 404 / Basic */
+  // 0.8.31 起 CSRF 是双提交：cookie 或 header 任一匹配即过。
+  // 测「没有 CSRF」时两处都要摘——只摘 header 等于仍带了 cookie token。
+  const cookieWithoutCsrf = chrome.cookie
+    .split('; ')
+    .filter((item) => !item.startsWith('caldav_csrf='))
+    .join('; ');
   const noCsrf = await raw(`/api/v1/auth/sessions/${encodeURIComponent(target.id)}`, {
-    method: 'DELETE', cookie: chrome.cookie,
+    method: 'DELETE', cookie: cookieWithoutCsrf,
   });
   eq('撤销缺 CSRF → 403', 403, noCsrf.status);
   eq('CSRF 失败 code', 'csrf', noCsrf.body.code);

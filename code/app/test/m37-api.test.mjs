@@ -67,7 +67,7 @@ function cookiesOf(res) {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true });
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
   await fs.rm(OUT_DIR, { recursive: true, force: true });
   await fs.mkdir(OUT_DIR, { recursive: true });
 
@@ -77,7 +77,7 @@ async function main() {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, VAR_DIR),
+      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
       CALDAV_USER: ADMIN.username,
       CALDAV_ADMIN_PASSWORD: ADMIN.password,
       CALDAV_AUTH: 'on',
@@ -274,7 +274,7 @@ async function main() {
     record('导入的 S1 事件可读（DAV GET -> 200 text/calendar）', '200 + UID',
       `${readBack.status} ${readBack.headers.get('content-type')}`,
       readBack.status === 200 && /^text\/calendar/.test(readBack.headers.get('content-type') || '')
-        && /UID:s1-timezone-asia-shanghai@caldav-m3\.9\.dsh\.local/.test(readBackText));
+        && /UID:s1-timezone-asia-shanghai@caldav\.local/.test(readBackText));
 
     console.log('\n--- compare_roundtrip.mjs（导出目录，退出码 0 = pass=8 fail=0）---');
     const compared = spawnSync(process.execPath, [path.join(DATA, 'compare_roundtrip.mjs'), OUT_DIR], { stdio: 'inherit' });

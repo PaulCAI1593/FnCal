@@ -144,32 +144,38 @@ describe('安全设置：入口与权限', () => {
     if (handle && handle.close) handle.close();
   });
 
-  // 0.6.1：① 页新增「登录设备与接入」，4 个面板共 10 张卡。不是放宽断言，
+  // 0.6.1：① 页新增「登录设备与接入」，面板共 10 张卡。不是放宽断言，
   // 是分区按功能增了一块（用户要求「我的安全」里能逐台管理登录设备与接入）。
-  it('管理员打开后渲染状态摘要、4 页签与十个分区', async () => {
+  // 0.9.26（R37）：页签由 4 枚变 5 枚，②「其他用户」单独承接其他账号的两步验证。
+  it('管理员打开后渲染状态摘要、5 页签与十一个分区', async () => {
     openAdmin();
     await flush();
     expect(mocks.getSecuritySettings).toHaveBeenCalledTimes(1);
     const modal = document.querySelector('.security-modal');
     expect(modal).not.toBeNull();
+    expect(modal.querySelectorAll('[role="tab"]')).toHaveLength(5);
     const status = modal.querySelector('.security-status');
     expect(status.textContent).toContain(t('security.status.https'));
     expect(status.textContent).toContain('2'); // 最近 24h 失败数
     const titles = [...modal.querySelectorAll('.security-section__title')].map((n) => n.textContent);
-    // 0.3.10（M13 §2.1）：① 自己的两步验证 + 专用密码；0.6.1 起中间插入登录设备与接入。
-    // ② 登录活动/会话策略/反代/其他账号，③ HTTPS + 证书，④ 审计。
+    // 0.3.10（M13 §2.1）：① 自己的两步验证 + 专用密码；0.6.1 起加入登录设备与接入。
+    // 0.9.26（用户 2026-11-26）：专用密码紧跟两步验证，登录设备与 MCP 接入排在其后。
+    // 0.9.26（R37）：② 其他用户 = 其他账号的两步验证；③ 登录活动/会话策略/反代，
+    // ④ HTTPS + 证书，⑤ 审计。
+    // 0.9.26（R38）：② 里再追加「文件夹访问权限」。
     expect(titles).toEqual([
       t('security.section.totp'),
-      t('security.section.devices'),
       t('security.section.dav'),
+      t('security.section.devices'),
+      t('security.section.otherTotp'),
+      t('security.section.folderGrants'),
       t('security.section.activity'),
       t('security.section.policy'),
       t('security.section.proxy'),
-      t('security.section.otherTotp'),
       t('security.section.https'),
       t('security.section.cert'),
       t('security.section.audit'),
-      // 0.6.4（用户 m00854）：④ 审计页的审计列表下方多一组「系统诊断」。
+      // 0.6.4（用户）：⑤ 审计页的审计列表下方多一组「系统诊断」。
       t('security.section.diag'),
     ]);
   });
@@ -216,10 +222,10 @@ describe('安全设置：HTTPS 与证书', () => {
     const modal = document.querySelector('.security-modal');
     const cert = sectionByTitle(modal, t('security.section.cert'));
     const sansInput = cert.querySelector('input[type="text"]');
-    sansInput.value = 'fncal.test, 10.0.0.5';
+    sansInput.value = 'fncal.test, 192.0.2.5';
     buttonByText(cert, t('security.cert.generate')).click();
     await flush();
-    expect(mocks.generateSelfSignedCertificate).toHaveBeenCalledWith({ sans: ['fncal.test', '10.0.0.5'] });
+    expect(mocks.generateSelfSignedCertificate).toHaveBeenCalledWith({ sans: ['fncal.test', '192.0.2.5'] });
     expect(mocks.toast).toHaveBeenCalledWith(t('security.toast.certGenerated'), { variant: 'success' });
   });
 
@@ -320,7 +326,7 @@ describe('安全设置：锁定解锁与审计', () => {
 
   it('审计按账号筛选并渲染条目', async () => {
     mocks.getSecurityAudit.mockResolvedValue([
-      { ts: Date.now(), type: 'login-failure', username: 'bob', remoteAddress: '10.0.0.9' },
+      { ts: Date.now(), type: 'login-failure', username: 'bob', remoteAddress: '192.0.2.9' },
       { ts: Date.now(), type: 'security-setting-changed', key: 'https.enabled', value: true },
     ]);
     openAdmin();

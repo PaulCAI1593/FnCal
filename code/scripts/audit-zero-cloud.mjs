@@ -29,11 +29,12 @@ const DEFAULT_TARGETS = [
 ];
 
 /** 禁词（大小写不敏感的子串匹配）。 */
+const BRAND = 'puter';
 const BANNED = [
-  'js.puter.com',
-  'puter.com',
-  'puter.work',
-  'calendar.puter.com',
+  `js.${BRAND}.com`,
+  `${BRAND}.com`,
+  `${BRAND}.work`,
+  `calendar.${BRAND}.com`,
   'plausible',
   'googleapis.com',
   'gstatic.com',

@@ -31,6 +31,7 @@ import {
   ApiError,
 } from './api-client.js';
 import { DEFAULT_RESET_PASSWORD } from './password-policy.js';
+import { friendlyError } from './error-text.js';
 import { t } from '../i18n/index.js';
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -40,8 +41,8 @@ function roleLabel(role) {
 }
 
 function errorMessage(err, fallbackKey) {
-  if (err instanceof ApiError && err.message) return err.message;
-  return t(fallbackKey);
+  // 0.9.4（S6 · E1）：英文后端/网络错误不外露；中文后端原文仍透传（friendlyError 内判定）。
+  return friendlyError(err, fallbackKey);
 }
 
 /**
@@ -188,7 +189,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
         el('button', { class: 'btn', type: 'button', text: t('common.cancel'), on: { click: () => closeCreate() } }),
         submit,
       ]),
-      el('p', { class: 'admin-hint', text: t('admin.hint.temp') }),
+      el('p', { class: 'settings__hint', text: t('admin.hint.temp') }),
     ]);
 
     form.addEventListener('submit', async (ev) => {
@@ -253,7 +254,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
     const deleteError = el('p', { class: 'account-form__status', role: 'alert' });
     deleteError.style.display = 'none';
     const confirmBtn = el('button', {
-      class: 'btn btn--danger', type: 'submit', text: t('admin.delete.confirm'),
+      class: 'btn btn--danger-solid', type: 'submit', text: t('admin.delete.confirm'),
     });
 
     function setError(message) {
@@ -262,7 +263,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
     }
 
     const form = el('form', { class: 'admin-reset', novalidate: true }, [
-      el('p', { class: 'admin-hint', text: t('admin.delete.warning', { name: user.username }) }),
+      el('p', { class: 'settings__hint', text: t('admin.delete.warning', { name: user.username }) }),
       deleteError,
       el('div', { class: 'admin-reset__actions' }, [
         el('div', { class: 'spacer' }),
@@ -306,7 +307,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
         }),
       ]),
       el('div', { class: 'modal__body' }, [
-        el('p', { class: 'admin-hint', text: `@${user.username}` }),
+        el('p', { class: 'settings__hint', text: `@${user.username}` }),
         form,
       ]),
     ]);
@@ -364,7 +365,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
     const form = el('form', { class: 'admin-reset', novalidate: true }, [
       el('div', { class: 'field' }, [el('label', { class: 'field__label', text: t('admin.edit.displayName') }), nameInput]),
       ...passwordFields,
-      el('p', { class: 'admin-hint', text: self ? t('admin.edit.selfPasswordHint') : t('admin.edit.passwordHint') }),
+      el('p', { class: 'settings__hint', text: self ? t('admin.edit.selfPasswordHint') : t('admin.edit.passwordHint') }),
       modifyError,
       el('div', { class: 'admin-reset__actions' }, [
         // 0.2.9（用户 3）：左下角「删除」——仅删别人；自己这行不提供（与停用/重置一致）。
@@ -509,7 +510,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
         }),
       ]),
       el('div', { class: 'modal__body' }, [
-        el('p', { class: 'admin-hint', text: `@${user.username}` }),
+        el('p', { class: 'settings__hint', text: `@${user.username}` }),
         form,
       ]),
     ]);
@@ -537,7 +538,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
     }
 
     const form = el('form', { class: 'admin-reset', novalidate: true }, [
-      el('p', { class: 'admin-hint' }, [
+      el('p', { class: 'settings__hint' }, [
         el('span', { text: t('admin.reset.defaultNotePrefix') }),
         defaultCode,
         el('span', { text: t('admin.reset.defaultNoteSuffix') }),
@@ -580,7 +581,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
         }),
       ]),
       el('div', { class: 'modal__body' }, [
-        el('p', { class: 'admin-hint', text: t('admin.reset.hint', { name: user.username }) }),
+        el('p', { class: 'settings__hint', text: t('admin.reset.hint', { name: user.username }) }),
         form,
       ]),
     ]);
@@ -626,7 +627,7 @@ export function openAdminUsersDialog({ currentUser, onSelfUpdated } = {}) {
     el('div', { class: 'modal__body' }, [
       statusEl,
       el('div', { class: 'admin-toolbar' }, [
-        el('h3', { class: 'admin-section__title', text: t('admin.list.title') }),
+        el('h3', { class: 'settings__section-title', text: t('admin.list.title') }),
         createBtn,
       ]),
       el('div', { class: 'admin-table-wrap' }, [table]),

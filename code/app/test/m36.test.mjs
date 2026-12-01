@@ -93,7 +93,9 @@ async function rest(session, method, pathname, { body, csrf = true, headers = {}
     method,
     headers: {
       'Content-Type': 'application/json',
-      Cookie: `caldav_session=${session.session}; caldav_csrf=${session.csrf}`,
+      // 0.8.31 起 CSRF 是双提交：cookie 或 header 任一匹配即过。
+      // 缺 header 的用例必须同时摘掉 `caldav_csrf` cookie，否则测的是「带了 token」。
+      Cookie: `caldav_session=${session.session}${csrf && session.csrf ? `; caldav_csrf=${session.csrf}` : ''}`,
       ...(csrf && session.csrf ? { 'X-CSRF-Token': session.csrf } : {}),
       ...headers,
     },
@@ -127,7 +129,7 @@ function eventIcs(uid, summary = 'event') {
 }
 
 async function seedAccounts() {
-  const varPath = path.join(appRoot, VAR_DIR);
+  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
   await fs.writeFile(
@@ -164,7 +166,7 @@ async function main() {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, VAR_DIR),
+      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
       CALDAV_USER: 'admin',
       CALDAV_ADMIN_PASSWORD: ADMIN.password,
       CALDAV_AUTH: 'on',
@@ -352,7 +354,7 @@ async function main() {
     record('carol old password -> 401', '401', String(carolOldLogin.status), carolOldLogin.status === 401);
 
     /* ---------------- audit trail -------------------------------------- */
-    const auditText = await fs.readFile(path.join(appRoot, VAR_DIR, 'logs', 'audit.log'), 'utf8').catch(() => '');
+    const auditText = await fs.readFile(path.join(appRoot, '..', 'build-tmp', VAR_DIR, 'logs', 'audit.log'), 'utf8').catch(() => '');
     const hasCreated = /"event":"account-created"/.test(auditText) && /"event":"account-disabled"/.test(auditText);
     const hasReset = /"event":"account-password-reset"/.test(auditText);
     const noSecrets = !auditText.includes(CAROL.password) && !auditText.includes(newPassword)

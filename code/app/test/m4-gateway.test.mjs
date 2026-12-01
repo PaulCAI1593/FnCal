@@ -82,7 +82,7 @@ function socketRequest(socketPath, method, requestPath, { headers = {}, body = n
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true });
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
   if (!IS_WINDOWS) {
     await fs.rm(SOCK_A, { force: true }).catch(() => {});
     await fs.rm(SOCK_B, { force: true }).catch(() => {});
@@ -94,7 +94,7 @@ async function main() {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, VAR_DIR),
+      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
       CALDAV_USER: 'caldav',
       CALDAV_AUTH: 'on',
       CALDAV_WEB_DIR: WEB_DIR,
@@ -135,7 +135,7 @@ async function main() {
       setTimeout(resolve, 8000);
     });
     child = null;
-    await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true }).catch(() => {});
+    await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true }).catch(() => {});
     console.log('');
     console.log(`SUMMARY: pass=${results.length - failures} fail=${failures} skipped=unix-socket(win32)`);
     process.exit(failures ? 1 : 0);
@@ -216,7 +216,7 @@ async function main() {
   }
 
   if (SOCK_DIR) await fs.rm(SOCK_DIR, { recursive: true, force: true }).catch(() => {});
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true }).catch(() => {});
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true }).catch(() => {});
 
   console.log('');
   console.log(`SUMMARY: pass=${results.length - failures} fail=${failures}`);

@@ -3,7 +3,7 @@
  * 提案面板头部的「全部批准 / 全部拒绝」。
  *
  * 本文件锁这些事实：
- *   1. 结构：头部顺序 标题 → 计数 → `.ai-section__actions`（刷新 / 全部批准 / 全部拒绝）；
+ *   1. 结构：头部顺序 标题 → 计数 → `.settings__section-actions`（刷新 / 全部批准 / 全部拒绝）；
  *   2. 禁用态：待确认 0 条时两个批量按钮 `disabled` + `aria-disabled`，刷新不禁用；
  *   3. 确认：两个批量按钮都先弹确认框，取消不发起请求（批准 danger=false、拒绝 danger=true）；
  *   4. 执行中：三按钮禁用、被点按钮文案「处理中…」、点击项与刷新 `aria-busy`；
@@ -108,13 +108,13 @@ describe('0.4.12 提案面板批量操作（M20）', () => {
 
   it('头部顺序：标题 → 计数 → 按钮组，按钮组内 刷新 → 全部批准 → 全部拒绝', async () => {
     const panel = await mount();
-    const head = panel.node.querySelector('.ai-section__head');
+    const head = panel.node.querySelector('.settings__section-head');
     expect([...head.children].map((node) => node.className)).toEqual([
-      'ai-section__title',
+      'settings__section-title',
       'ai-count',
-      'ai-section__actions',
+      'settings__section-actions',
     ]);
-    const actions = panel.node.querySelector('.ai-section__actions');
+    const actions = panel.node.querySelector('.settings__section-actions');
     expect([...actions.children].map((node) => node.className)).toEqual([
       'btn btn--ghost ai-proposals-refresh',
       'btn btn--primary ai-proposals-approve',
@@ -327,15 +327,15 @@ describe('0.4.12 提案面板批量操作（M20）', () => {
   });
 
   it('CSS：按钮组右对齐、标题可省略、拒绝描边、≤420 图标 32、≤340 gap 4 + 标题 80', () => {
-    expect(CSS).toMatch(/\.ai-section__actions \{[\s\S]{0,200}?margin-left: auto/);
-    expect(CSS).toMatch(/\.proposals-panel \.ai-section__title \{[\s\S]{0,200}?text-overflow: ellipsis/);
-    expect(CSS).toMatch(/\.ai-section__actions \.ai-proposals-reject \{[\s\S]{0,120}?border-color: var\(--border-strong\)/);
+    expect(CSS).toMatch(/\.settings__section-actions \{[\s\S]{0,200}?margin-left: auto/);
+    expect(CSS).toMatch(/\.proposals-panel \.settings__section-title \{[\s\S]{0,200}?text-overflow: ellipsis/);
+    expect(CSS).toMatch(/\.settings__section-actions \.ai-proposals-reject \{[\s\S]{0,120}?border-color: var\(--border-strong\)/);
     const iconBlock = CSS.match(/@media \(max-width: 420px\) \{[\s\S]*?\n\}/)?.[0] || '';
-    expect(iconBlock).toMatch(/\.ai-section__actions \.btn \{[\s\S]{0,120}?width: 32px/);
-    expect(iconBlock).toMatch(/\.ai-section__actions \.btn__icon \{[\s\S]{0,80}?display: inline-flex/);
-    expect(iconBlock).toMatch(/\.ai-section__actions \.btn__label \{[\s\S]{0,80}?display: none/);
+    expect(iconBlock).toMatch(/\.settings__section-actions \.btn \{[\s\S]{0,120}?width: 32px/);
+    expect(iconBlock).toMatch(/\.settings__section-actions \.btn__icon \{[\s\S]{0,80}?display: inline-flex/);
+    expect(iconBlock).toMatch(/\.settings__section-actions \.btn__label \{[\s\S]{0,80}?display: none/);
     const tinyBlock = CSS.match(/@media \(max-width: 340px\) \{[\s\S]*?\n\}/)?.[0] || '';
-    expect(tinyBlock).toMatch(/\.ai-section__actions \{[\s\S]{0,80}?gap: 4px/);
+    expect(tinyBlock).toMatch(/\.settings__section-actions \{[\s\S]{0,80}?gap: 4px/);
     expect(tinyBlock).toMatch(/min-width: 80px/);
   });
 });

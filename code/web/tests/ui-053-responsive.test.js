@@ -87,7 +87,7 @@ describe('0.5.3 屏幕适配', () => {
     // 标题常驻（省略号收缩）、logo 作侧栏开关，因此这两条断言按新口径改写。
     expect(narrow).not.toMatch(/\.header__brand\s*\{\s*display:\s*none/);
     expect(narrow).not.toMatch(/\.header__title\s*\{[^}]*display:\s*none/);
-    // 0.6.3（用户 m01078）：手机顶栏放得下设置图标，本档不再隐藏齿轮；
+    // 0.6.3（用户）：手机顶栏放得下设置图标，本档不再隐藏齿轮；
     // 旧断言 `display: none` 按新口径反转，并把 40×40 触控区写进断言。
     expect(narrow).not.toMatch(/\.header__settings\s*\{\s*display:\s*none/);
     const gearBlock = narrow.slice(narrow.indexOf('.header__settings'));

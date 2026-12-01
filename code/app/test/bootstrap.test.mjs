@@ -49,14 +49,14 @@ async function waitFor(base) {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true });
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: appRoot,
     env: {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, VAR_DIR, String(PORT)),
+      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR, String(PORT)),
       CALDAV_USER: 'admin',
       CALDAV_ADMIN_PASSWORD: 'Bootstrap-Pass-1',
       CALDAV_AUTH: 'on',
@@ -134,7 +134,7 @@ async function main() {
     `got=${compressed.headers.get('content-encoding')}`,
   );
 
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true });
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
   child.kill();
 
   const pass = results.filter((r) => r.pass).length;

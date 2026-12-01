@@ -47,11 +47,13 @@ const { openMySecurityDialog } = await import('../src/js/security-settings.js');
 const { DEFAULT_SETTINGS } = await import('../src/js/store.js');
 
 // 逐字文案（与 i18n 与 DOM 三方对齐；改一个字这里就红）
+// 0.9.20 D2（m02002 口径）：ai / connections 两句按「主位保留、其余改短指针」改写，
+// 断言仍是逐字相等，不放宽。
 const HINT = {
   davAccess: '这里的权限只对 CalDAV 客户端生效，与 AI 凭据无关。',
-  ai: 'AI 凭据的权限与 CalDAV 专用密码互相独立：这里改不影响 CalDAV 客户端；要给客户端权限，到「我的安全」单独设置。',
+  ai: '这里的权限只影响 AI；CalDAV 客户端到「我的安全 → CalDAV 专用密码」设置。',
   dav: 'CalDAV 专用密码只管 CalDAV 客户端。AI 凭据的权限是另一套，两边要分别设置，改一边不影响另一边。',
-  connections: '接入凭据和 CalDAV 专用密码互相独立，权限各自设置。',
+  connections: '接入凭据与 CalDAV 专用密码各自独立，权限分别设置。',
 };
 
 const tick = async (n = 6) => {
@@ -165,8 +167,9 @@ describe('0.6.5 · 权限独立提示与凭据编辑器', () => {
     const dialog = document.querySelector('.security-modal');
     expect(dialog).not.toBe(null);
     const hints = [...dialog.querySelectorAll('.permission-hint')].map((n) => n.textContent.trim());
-    expect(hints).toEqual([HINT.connections, HINT.dav]);
-    // 两处都紧贴各自区块：接入在「MCP 凭据」组里，CalDAV 在专用密码区
+    // 0.9.26 R28：专用密码紧跟两步验证，登录设备与 MCP 接入排其后，所以 DAV 提示在前。
+    expect(hints).toEqual([HINT.dav, HINT.connections]);
+    // 两处都紧贴各自区块：CalDAV 在专用密码区，接入在「MCP 凭据」组里
     expect(dialog.textContent.includes('MCP 凭据')).toBe(true);
     expect(dialog.textContent.includes('CalDAV 专用密码')).toBe(true);
   });

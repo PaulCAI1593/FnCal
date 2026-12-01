@@ -25,7 +25,7 @@ export { EMOJI_TEXTURES, emojiTextureKey };
 
 /**
  * 把贴图模块解码成绘制用的图片表（键 = 首码点十六进制）。
- * Node 侧传 `async (url) => new Image(..., { src: Buffer } )` 之类的加载器；浏览器侧传 `new Image()` 解码。
+ * Node 侧传 `async (url) => new Image(..., { src: Buffer })` 之类的加载器；浏览器侧传 `new Image()` 解码。
  * 解码不了的贴图跳过，绘制时自动退回字体字形。
  */
 export async function loadEmojiImages(loadOne) {
@@ -106,7 +106,7 @@ export const GROUP_PALETTE = Object.freeze([
 ]);
 
 /**
- * 组序归一（总监 2026-11-15 04:30）：tag store 的 `group.order` 从 0 起，
+ * 组序归一（2026-11-15 04:30）：tag store 的 `group.order` 从 0 起，
  * 展示与配色一律换成从 1 起；读不到分组 → -1（进「未分类」）。
  * 第一组 order=0 → 1，绝不能再被当成未分类。
  */
@@ -243,7 +243,7 @@ function alphaBand(total, max) {
  * 日热度图深浅：4 档（定稿 §3，0.8.27 口径）——0 条不画色（布局层给 HEAT_EMPTY），
  * 1 条 .56 / 2 条 .78 / 3 条 1（原色）/ 4 条以上 1 + 再压深 12%（见 heatCellFill）。
  * 最浅档 .56 不能更低：橙色 #f59e0b 在 .56 对空格 #d6e1ed 只有 1.16:1，再低就糊。
- * 0.8.26 用户 m01310「透明度从 50-100，区别大一点」：由 [0,.56,.71,.85,1] 拉开到本档差。
+ * 0.8.26 用户 「透明度从 50-100，区别大一点」：由 [0,.56,.71,.85,1] 拉开到本档差。
  */
 function dayAlphaBand(total) {
   if (!total) return 0;
@@ -266,7 +266,7 @@ export function heatCellFill(color, total, accent = DEFAULT_ACCENT) {
   if (!total) return HEAT_EMPTY;
   const tier = Math.min(Math.round(total), 4);
   const hex = heatBandColor(color || accent, dayAlphaBand(total));
-  // 0.8.26 用户 m01310：4 条以上再压深 12%，与「3 条 = 原色」拉开一档。
+  // 0.8.26 用户：4 条以上再压深 12%，与「3 条 = 原色」拉开一档。
   return tier === 4 ? darkenHex(hex, 0.12) : hex;
 }
 
@@ -312,7 +312,7 @@ function emojiOfTag(tag) {
 }
 
 /**
- * 最大余数法分配百分比（0.8.16，总监 00:48）：每项保留一位小数，合计必须正好 100.0%。
+ * 最大余数法分配百分比（0.8.16，00:48）：每项保留一位小数，合计必须正好 100.0%。
  * 逐项 `Math.round` 会让 6 等分各 16.7% 合计 100.2%；这里先按 0.1% 向下取整，
  * 再把剩下的 0.1% 依次给余数最大的项（余数相同给条数多的，再相同按原顺序）。
  * 返回数组，单位是百分数（如 16.7），与 `percent` 字段一致。
@@ -338,7 +338,7 @@ export function largestRemainderPercents(counts, total) {
 }
 
 /**
- * 「最长一次」的文案候选（0.8.14，总监 00:17）：不足 60 分钟写「N 分钟」，
+ * 「最长一次」的文案候选（0.8.14，00:17）：不足 60 分钟写「N 分钟」，
  * ≥ 60 分钟写「H 小时 M 分」（整点省略 M 分）——不再把 30 分钟 round 成 1 小时。
  * 返回按信息量递减排序的候选；布局用真实字体量宽，挑第一个放得下的：
  * 先省分钟（`H 小时，日期`），再不够才省日期。
@@ -858,7 +858,7 @@ export function packLegendContent(items, avail, { gap = 20, measure = null, name
 
 /**
  * 数字 → 布局元素（1080×1440）。坐标、字号、颜色只在这里定一次。
- * 版式唯一源：`projects/FnCal/design/0.8.0-年度总结卡片-定稿.md`（2026-11-15 定稿）
+ * 版式唯一源：年度总结卡片定稿（2026-11-15 定稿）
  * + `design/annual-card-mock/mock-a2.html`；四行 290 / 528 / 200 / 230，外距 48，行距 32。
  */
 export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WIDTH, height = CARD_HEIGHT, fontFamily = FONT_STACK, curveK = HOUR_CURVE_K, ringCorner = RING_CORNER_RADIUS, ringPad = RING_PAD_GAP_PX, measure = null, legendNarrow = false } = {}) {
@@ -928,7 +928,7 @@ export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WID
   els.push(text(gridX + 9, heatTop + 8, ws === 1 ? '一' : '日', { size: 16, color: INK3, align: 'center', baseline: 'middle' }));
   els.push(text(gridX + 9, heatTop + 106, ws === 1 ? '日' : '六', { size: 16, color: INK3, align: 'center', baseline: 'middle' }));
 
-  // 0.8.14（总监 00:17）：全年一条分类都没有时，月份 emoji 行不画——否则 12 个月各印一个
+  // 0.8.14（00:17）：全年一条分类都没有时，月份 emoji 行不画——否则 12 个月各印一个
   // 兜底 📅，看起来像 12 个日期章。有分类但某月无分类时保持现状（该月仍印 📅）。
   const hasAnyCategory = Array.isArray(model.categories) && model.categories.length > 0;
   for (let m = 0; m < 12; m += 1) {
@@ -1336,7 +1336,7 @@ export function hourPeakLabel(values) {
   return { peakHour, apex: peakHour, peakIndex: peakHour, labelHour: peakHour, rawMax };
 }
 
-/** 时段分布曲线曲率：总监 2026-11-15 04:1x 定档 k = 0.22（比 ECharts smooth 0.5 略大，过冲仍 <1.5%）。 */
+/** 时段分布曲线曲率：2026-11-15 04:1x 定档 k = 0.22（比 ECharts smooth 0.5 略大，过冲仍 <1.5%）。 */
 export const HOUR_CURVE_K = 0.22;
 
 /** 时段分布绘图区留头：y 轴按 max × 1.06 折算（2026-11-15 04:1x 由 12% 收到 6%），曲线最高点断言 ≤ max×1.06。 */
@@ -1455,7 +1455,7 @@ export function ringSectorPath({ cx, cy, rOut, rIn, a0, a1, radius = RING_CORNER
     cmds.push({ c: 'Z' });
     return { cmds, evenOdd: false, radius: 0 };
   }
-  // 标准环形扇区（总监 03:58 口径，逐条照画）：外弧 → 外角 → 径向边 → 内角 → 内弧（反向）
+  // 标准环形扇区（03:58 口径，逐条照画）：外弧 → 外角 → 径向边 → 内角 → 内弧（反向）
   // → 内角 → 径向边 → 外角；四条弧/边首尾相接，同一条路径一次填色。
   M(P(rOut, a0 + dO));
   A(rOut, a0 + dO, a1 - dO, 1);                 // 外弧

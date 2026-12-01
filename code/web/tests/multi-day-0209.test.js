@@ -81,10 +81,10 @@ describe('⑬ 日程视图跨天事件「（第 n/m 天）」', () => {
       actions: VIEW_ACTIONS,
     });
     const parts = [...node.querySelectorAll('.agenda__event-daypart--time')].map((n) => n.textContent);
-    // 0.8.21（总监 m02593）：时间列那份用紧凑文案「第n/m天」。
+    // 0.8.21：时间列那份用紧凑文案「第n/m天」。
     expect(parts).toEqual(['第1/3天', '第2/3天', '第3/3天']);
-    // 0.7.17（总监 m00333）：标注搬进时间列，排在时间文字之后。
-    // 0.7.21（总监 m02610）：标注渲染两份、CSS 按 520px 断点二选一——时间列那份
+    // 0.7.17：标注搬进时间列，排在时间文字之后。
+    // 0.7.21：标注渲染两份、CSS 按 520px 断点二选一——时间列那份
     // （`--time`，窄屏显示）在时间文字之后；名称行那份（`--name`，宽屏显示）回到 main 里。
     const row = node.querySelector('.agenda__event');
     const main = row.querySelector('.agenda__event-main');
@@ -140,7 +140,7 @@ describe('⑬ 日程视图跨天事件「（第 n/m 天）」', () => {
       now: new Date(2026, 11, 29),
       actions: VIEW_ACTIONS,
     });
-    // 0.7.21（总监 m02610）：每行渲染两份标注，按 `--time` 取一份。
+    // 0.7.21：每行渲染两份标注，按 `--time` 取一份。
     const parts = [...node.querySelectorAll('.agenda__event-daypart--time')].map((n) => n.textContent);
     expect(parts).toEqual(['第1/4天', '第2/4天', '第3/4天', '第4/4天']);
   });

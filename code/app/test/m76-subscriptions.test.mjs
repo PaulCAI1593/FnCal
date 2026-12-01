@@ -86,7 +86,7 @@ const remote = {
 const remoteServer = http.createServer((req, res) => {
   remote.hits += 1;
   remote.lastIfNoneMatch = String(req.headers['if-none-match'] || '');
-  const pathname = new URL(req.url, 'http://x').pathname;
+  const pathname = new URL(req.url, 'http://example.com').pathname;
 
   if (pathname === '/feed.ics') {
     if (remote.fail) {
@@ -204,7 +204,7 @@ try {
   eq('A3 ftp 拒绝', null, validateSubscriptionUrl('ftp://example.com/a.ics'));
   eq('A4 云元数据拒绝', null, validateSubscriptionUrl('http://169.254.169.254/latest/meta-data/'));
   eq('A5 超长拒绝', null, validateSubscriptionUrl(`https://example.com/${'a'.repeat(2050)}`));
-  eq('A6 userinfo 打码', 'https://***:***@example.com/a.ics', maskSubscriptionUrl('https://user:pass@example.com/a.ics'));
+  eq('A6 userinfo 打码', 'https://***:***@example.com/a.ics', maskSubscriptionUrl('https://example.com:pass@example.com/a.ics'));
 
   /* ============================================================ B fetchIcs */
   const plain = await fetchIcs(`${FEED}/feed.ics`);

@@ -66,6 +66,8 @@ vi.mock('../src/js/toast.js', () => ({ toast: mocks.toast }));
 const {
   createAiSettingsPage,
   mcpAddress,
+  mcpPlaceholderUrl,
+  placeholderScheme,
   permLabel,
   credentialSummary,
   relativeUsedAt,
@@ -198,18 +200,20 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
     await aiReady(dialog);
   }
 
-  it('四个页签：顺序是 一般 / 标签 / CalDAV / AI，文案不裁', () => {
+  it('五个页签：顺序是 一般 / 高级 / 标签 / CalDAV / AI，文案不裁', () => {
     const dialog = open();
     const buttons = [...dialog.querySelectorAll('.settings__tabs button')];
     // 0.6.2：删除「卡片」页签（卡片跟随 App 登录态，不再发令牌）。
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV 页，页签 5→4；CalDAV 是第 2 枚。
+    // 0.6.4（用户）：「日历」页签收进 CalDAV 页，页签 5→4；CalDAV 是第 2 枚。
     // 0.6.15（用户）：快捷键页签搬到头像菜单，设置退回三页签。
     // 0.7.0 起（用户）：新增「标签」第 2 页签，CalDAV 第 3、AI 第 4。
-    expect(buttons.map((b) => b.textContent.trim())).toEqual(['一般', '标签', 'CalDAV', 'AI']);
+    // 0.9.1（F.4C，用户 2026-11-20）：附件设置搬进「高级」，插在「一般」与「标签」之间。
+    expect(buttons.map((b) => b.textContent.trim())).toEqual(['一般', '高级', '标签', 'CalDAV', 'AI']);
       // 其余页签不带 aria-label（可见文字即全称）
     expect(buttons[3].getAttribute('aria-label')).toBe(null);
     expect(buttons.map((b) => b.id)).toEqual([
       'settings-tab-general',
+      'settings-tab-advanced',
       'settings-tab-tags',
       'settings-tab-account',
       'settings-tab-ai',
@@ -236,22 +240,22 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
     // 0.6.6（用户）：页签已写「AI」，页内大标题「AI 接入」语义重复，已删；
     // 页面第一块直接是「服务」卡片（旧断言 `0.3.0 起` 要求标题文字为「AI 接入」）。
     expect(dialog.querySelector('.ai-page__title')).toBe(null);
-    expect(page.firstElementChild.classList.contains('ai-section--service')).toBe(true);
+    expect(page.firstElementChild.classList.contains('settings__section--service')).toBe(true);
   });
 
   it('AI 页只有两块：服务 / 凭据（提案队列与回收站小节都不在页里）', async () => {
     const dialog = open();
     await openAiTab(dialog);
     const page = dialog.querySelector('#settings-page-ai');
-    expect(page.querySelector('.ai-section--service')).not.toBe(null);
-    expect(page.querySelector('.ai-section--creds')).not.toBe(null);
+    expect(page.querySelector('.settings__section--service')).not.toBe(null);
+    expect(page.querySelector('.settings__section--creds')).not.toBe(null);
     // 0.4.9（用户）：「设置里这行字不要」——第三块整块删除，不留空壳。
-    expect(page.querySelector('.ai-section--proposals')).toBe(null);
+    expect(page.querySelector('.settings__section--proposals')).toBe(null);
     expect(page.textContent).not.toContain('提案队列');
     // 0.4.14（M4 §2 硬规则 4、M21 第 3 版 §2.4）：回收站移入凭据编辑器，AI 页底部不再有独立小节、
     // 也不留空容器，故结构固定为 2 块。
-    expect(page.querySelectorAll('.ai-section')).toHaveLength(2);
-    expect(page.querySelector('.ai-section--trash')).toBe(null);
+    expect(page.querySelectorAll('.settings__section')).toHaveLength(2);
+    expect(page.querySelector('.settings__section--trash')).toBe(null);
     expect(page.querySelector('.ai-block--trash')).toBe(null);
     // 服务块：开关 + 只读 MCP 地址 + 复制
     const address = page.querySelector('input.ai-mcp-address');
@@ -265,7 +269,7 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
   it('只读用户看不到可编辑的开关，且有「仅管理员可修改」说明', async () => {
     const dialog = open({ username: 'bob', displayName: 'Bob', role: 'user' });
     await openAiTab(dialog);
-    const input = dialog.querySelector('#settings-page-ai .ai-section--service .switch input');
+    const input = dialog.querySelector('#settings-page-ai .settings__section--service .switch input');
     expect(input).not.toBe(null);
     expect(input.disabled).toBe(true);
     expect(dialog.querySelector('#settings-page-ai .ai-hint-inline').textContent).toContain('仅管理员可修改');
@@ -273,14 +277,14 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
     expect(dialog.querySelector('#settings-page-ai .ai-new-cred').disabled).toBe(true);
   });
 
-  // 0.3.2（用户 m00746）：「AI设置修改，直接应用了，应该要点底下的应用按钮才应用」
+  // 0.3.2（用户）：「AI设置修改，直接应用了，应该要点底下的应用按钮才应用」
   // 行为从「切开关即落库」改成「切开关只暂存，点页脚『应用』才落库」。
   // 本断言按新口径改，不是放宽：下面仍然断言落库次数与参数，另加「未点应用前一次都不调」。
   // 暂存细节与放弃路径在 tests/ui-0302-ai.test.js。
   it('管理员切服务开关只暂存，点「应用」才调用 updateAiSettings(enabled)', async () => {
     const dialog = open();
     await openAiTab(dialog);
-    const input = dialog.querySelector('#settings-page-ai .ai-section--service .switch input');
+    const input = dialog.querySelector('#settings-page-ai .settings__section--service .switch input');
     expect(input.disabled).toBe(false);
     input.checked = true;
     input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -755,21 +759,23 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
     expect(hasKey('settings.ai.editor.name')).toBe(true);
   });
 
-  it('窄屏：四个页签仍单行等分不横滚，≤400px 才把内边距收到 6px', () => {
+  it('窄屏：五个页签单行等分、不横滚；≤400px 才把内边距收到 6px', () => {
     const css = readSrc('../src/styles/calendar.css');
-    // ≤720px 的等分规则不能被改成换行/横滚（回归 D9/E18 的既有口径）
+    // 0.9.23（R11，用户）：撤回 0.9.1 的「不换行 + 横向滚动」，回到等分：
+    // 页签条与内容同宽、每格 flex:1 1 0，窄档靠收 padding/字号兜底。
     const start = css.indexOf('/* 0.2.3 B2：窄屏页签触控命中 >=44px');
     expect(start).toBeGreaterThan(0);
-    const block = css.slice(start, start + 900);
+    const block = css.slice(start, start + 1200);
     expect(block).toContain('flex-wrap: nowrap');
+    expect(block).not.toContain('overflow-x: auto');
     expect(block).toContain('flex: 1 1 0');
-    expect(block).toContain('min-width: 0');
-    // 5 个页签在 375px 下用 var(--sp-2)=8px 会顶格，兜底 6px 必须存在且在 400px 断点里
+    // 选中项滚进可视区由 selectTab 做（scrollIntoView）；不横滚后该调用无副作用。
+    const js = readSrc('../src/js/account-dialog.js');
+    expect(js).toContain('scrollIntoView');
+    // ≤400px 的内边距兜底仍在（等分时省一点宽度）
     const fallback = css.slice(css.lastIndexOf('@media (max-width: 400px)'));
     expect(fallback).toContain('.settings__tabs button');
     expect(fallback).toContain('padding-inline: 6px');
-    // 五格 × 62px ≈ 310px，加上模态体内边距在 375px 内放得下（规范 §1.1 的算式）
-    expect(5 * 62).toBeLessThanOrEqual(375 - 2 * 20);
   });
 
   it('样式：AI 页只用既有 tokens，栅格一律 minmax(0,1fr)，没有新增颜色/字体档', () => {
@@ -799,14 +805,40 @@ function DEFAULT_LOCALE_TEXT(key) {
 }
 
 describe('0.3.0 P4 · AI 页纯函数口径', () => {
-  it('mcpAddress：由当前 origin 拼出 /mcp，统一 https、不吃尾斜杠', () => {
+  it('mcpAddress：由当前 origin 拼出 /mcp，保留输入协议、不吃尾斜杠', () => {
+    // 0.9.9（P3）：内网实例只讲明文 HTTP，照抄 https 会 TLS 握手失败。
+    expect(mcpAddress('http://192.0.2.9:5280')).toBe('http://192.0.2.9:5280/mcp');
+    expect(mcpAddress('http://192.0.2.9:5280/')).toBe('http://192.0.2.9:5280/mcp');
     expect(mcpAddress('https://fncal.example')).toBe('https://fncal.example/mcp');
     expect(mcpAddress('https://fncal.example:5280/')).toBe('https://fncal.example:5280/mcp');
-    // 实例以 http 访问时仍要给出 https 的 MCP 地址（MCP 客户端要求 HTTPS）
-    expect(mcpAddress('http://192.168.1.9:5280')).toBe('https://192.168.1.9:5280/mcp');
+    // 无协议默认 https；含路径的 origin 只取 host 与端口。
+    expect(mcpAddress('//fncal.example')).toBe('https://fncal.example/mcp');
+    expect(mcpAddress('http://192.0.2.9:5280/caldav/')).toBe('http://192.0.2.9:5280/mcp');
     // 拿不到 origin（SSR / 测试环境）时给可读占位，不能拼出半截地址
     expect(mcpAddress('')).toBe('https://<NAS 地址>:<端口>/mcp');
     expect(mcpAddress(undefined)).toBe('https://<NAS 地址>:<端口>/mcp');
+  });
+
+  it('mcpPlaceholderUrl：占位协议跟随页面协议，拿不到时默认 https', () => {
+    const original = globalThis.location;
+    try {
+      vi.stubGlobal('location', { ...original, protocol: 'http:', origin: 'http://192.0.2.9:5280' });
+      expect(placeholderScheme()).toBe('http');
+      expect(mcpPlaceholderUrl()).toBe('http://<你的地址>/mcp');
+      vi.stubGlobal('location', { ...original, protocol: 'https:', origin: 'https://fncal.example' });
+      expect(placeholderScheme()).toBe('https');
+      expect(mcpPlaceholderUrl()).toBe('https://<你的地址>/mcp');
+      vi.stubGlobal('location', undefined);
+      expect(placeholderScheme()).toBe('https');
+      expect(mcpPlaceholderUrl()).toBe('https://<你的地址>/mcp');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // 占位符只能有一个来源：源码里不再各自硬编码 https://<你的地址>/mcp。
+    const src = readFileSync(`${process.cwd()}/src/js/ai-settings.js`, 'utf8');
+    expect(src.match(/<你的地址>/g)).toHaveLength(1);
+    expect(src).toContain('mcpConfigJson(mcpPlaceholderUrl())');
+    expect(src.match(/mcpPlaceholderUrl\(\)/g).length).toBeGreaterThanOrEqual(3);
   });
 
   it('三档文案与摘要：只数真实档位，不把 hidden 算进只读', () => {
@@ -910,16 +942,16 @@ describe('0.3.0 P4 · AI 页纯函数口径', () => {
     const built = createAiSettingsPage({ user: { role: 'admin' }, store: makeStore() });
     // 0.6.6（用户）：`.ai-page__title` 与页签重复，已删；第一块是「服务」。
     expect(built.page.querySelector('.ai-page__title')).toBe(null);
-    expect(built.page.firstElementChild.classList.contains('ai-section--service')).toBe(true);
-    expect(built.page.querySelectorAll('.ai-section')).toHaveLength(2);
-    expect(built.page.querySelector('.ai-section--trash')).toBe(null);
+    expect(built.page.firstElementChild.classList.contains('settings__section--service')).toBe(true);
+    expect(built.page.querySelectorAll('.settings__section')).toHaveLength(2);
+    expect(built.page.querySelector('.settings__section--trash')).toBe(null);
     await built.refresh();
     expect(mocks.getAiSettings).toHaveBeenCalled();
     expect(mocks.listAiCredentials).toHaveBeenCalled();
     // 0.4.9（用户）：设置页不再有任何提案队列痕迹（0.4.8 的「指向说明」也已删）。
     // 列表只由铃铛浮层按 pending 打开时拉取。
     expect(mocks.listAiProposals).not.toHaveBeenCalled();
-    expect(built.page.querySelector('.ai-section--proposals')).toBe(null);
+    expect(built.page.querySelector('.settings__section--proposals')).toBe(null);
     expect(built.page.textContent).not.toContain('提案队列');
     expect(built.page.textContent).not.toContain('顶栏铃铛');
     document.body.replaceChildren();

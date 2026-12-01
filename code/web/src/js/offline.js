@@ -81,7 +81,7 @@ const DATA_MUTATORS = new Set([
   'updateTagGroup',
   'deleteTagGroup',
   'reorderTags',
-  // 0.7.2（m01416）：数据体检的修复会写事件/任务，和 saveEvent 同口径拦下；
+  // 0.7.2：数据体检的修复会写事件/任务，和 saveEvent 同口径拦下；
   // 检查本身（checkCalendarIntegrity）是只读，不在此列。
   'repairCalendarIntegrity',
 ]);

@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createStore, setTagRegistry, DEFAULT_SETTINGS } from '../src/js/store.js';
 import { expandOccurrences } from '../src/js/recurrence.js';
 import { createEventModal } from '../src/js/modal.js';
+import { flushView } from './view-flush.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const zhCN = readFileSync(path.join(HERE, '../src/i18n/zh-CN.js'), 'utf8');
@@ -294,15 +295,17 @@ describe('0.7.2 详情卡日历可解释', () => {
     modal.close();
   });
 
-  it('日历存在：显示日历名，不出现未知日历提示', () => {
-    modal.openView(event());
+  it('日历存在：显示日历名，不出现未知日历提示', async () => {
+    await modal.openView(event());
+    await flushView();
     const row = document.querySelector('.modal-scrim .view__row--calendar');
     expect(row.querySelector('.view__cal-name').textContent).toBe('工作');
     expect(row.querySelector('.view__cal-hint')).toBeNull();
   });
 
-  it('日历缺失：显示「所属日历缺失」，并给出可修复的说明', () => {
-    modal.openView(event({ calendarId: 'gone' }));
+  it('日历缺失：显示「所属日历缺失」，并给出可修复的说明', async () => {
+    await modal.openView(event({ calendarId: 'gone' }));
+    await flushView();
     const row = document.querySelector('.modal-scrim .view__row--calendar');
     expect(row.querySelector('.view__cal-name').textContent).toBe('所属日历缺失');
     expect(row.querySelector('.view__cal-hint').textContent).toBe('可在 设置 → 数据 → 检查数据 修复。');

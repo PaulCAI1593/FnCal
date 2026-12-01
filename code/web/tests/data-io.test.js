@@ -82,7 +82,7 @@ describe('导入弹窗（独立）', () => {
     const rows = [...dialogEl().querySelectorAll('.io-cal-picker__row')];
     expect(rows.map((r) => r.textContent)).toEqual(['我的日历', '工作']);
     for (const row of rows) {
-      const dot = row.querySelector('.chip__dot');
+      const dot = row.querySelector('.cal-select__dot');
       expect(dot).toBeTruthy();
       expect(dot.style.background).toBeTruthy();
     }

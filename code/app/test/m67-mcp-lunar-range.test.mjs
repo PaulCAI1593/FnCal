@@ -3,7 +3,7 @@
  * 0.8.40 / 0.8.41（任务书 §6）：农历重复在「带时间范围」的读路径上必须逐次出现；
  * 0.8.41 另加 `get_event` 畸形 `::` 后缀不得冒成 -32603（任务书 §6.6）。
  *
- * 用户/总监真机现象：`create_event` 建得进农历每月初一系列，`list_events` 查
+ * 用户/真机现象：`create_event` 建得进农历每月初一系列，`list_events` 查
  * 2026-12-01→2027-02-28 却返回 0 条——因为农历系列不写 RRULE，
  * `listEvents` 只对 `event.recurrence` 走 `matchesTimeRange`，其余落到主事件
  * 与区间的重叠判定，主事件（11-09）不在区间就整条丢。
@@ -16,7 +16,7 @@
  *   ④ DAV 时间范围判定认农历（区间外起始、区间内有落点）；区间内无落点时为 false；
  *   ⑤ 公历回归：单次事件与 RRULE 系列行为不变（系列仍只返回主实例一条）。
  *
- * 跑法（cwd 必须是 `projects/FnCal/code`）：
+ * 跑法（cwd 必须是 `仓库根`）：
  *   node app/test/m67-mcp-lunar-range.test.mjs
  */
 
@@ -37,6 +37,10 @@ process.env.CALDAV_AUTH = 'on';
 process.env.FNCAL_BCRYPT_ROUNDS = '10';
 
 const { createApp, resolveConfig, VERSION } = await import('../server.mjs');
+// 0.9.4：不再写死版本号，改为与 fnos/manifest 对齐，避免每版改一行测试。
+const manifestVersion = (/^version=(.+)$/m.exec(
+  fs.readFileSync(new URL('../../fnos/manifest', import.meta.url), 'utf8'),
+) || [])[1]?.trim();
 const { matchesTimeRange, occurrencesInRange } = await import('../lib/ical.mjs');
 
 const results = [];
@@ -117,7 +121,7 @@ const SERIES_SLOTS = ['2026-12-09T09:00:00', '2027-01-08T09:00:00', '2027-02-06T
 const SLOT_LABELS = ['冬月初一', '腊月初一', '正月初一'];
 
 try {
-  eq('版本号已是 0.8.53', '0.8.53', VERSION);
+  eq('版本号与 fnos/manifest 一致', manifestVersion, VERSION);
 
   const admin = await login('admin', 'admin-pass-123');
   eq('管理员登录成功', 200, admin.status);
@@ -278,5 +282,5 @@ try {
   fs.rmSync(TMP, { recursive: true, force: true });
 }
 
-console.log(`\n[0.8.53 m67] ${results.length - failures}/${results.length} passed, failures=${failures}`);
+console.log(`\n[0.9.4 m67] ${results.length - failures}/${results.length} passed, failures=${failures}`);
 process.exit(failures === 0 ? 0 : 1);

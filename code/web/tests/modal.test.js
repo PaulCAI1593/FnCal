@@ -426,7 +426,7 @@ describe('event modal — series scope chooser honors a Repeat change', () => {
       throw new OfflineWriteError();
     };
     modal.openEdit(occurrence());
-    $('.btn--danger').click(); // Delete → scope chooser
+    $('.btn--danger-outline').click(); // Delete → scope chooser
     document.querySelector('form.rr-scope').dispatchEvent(
       new Event('submit', { bubbles: true, cancelable: true }),
     );
@@ -467,8 +467,11 @@ describe('event modal — 0.2.12 lunar row follows the mode', () => {
     // 按新口径恢复，开关就是唯一的顶部语种入口。
     const toggle = document.querySelector('input[aria-label="农历"]');
     expect(toggle).toBeTruthy();
-    const lunarField = toggle.closest('.field');
-    expect(lunarField.nextElementSibling.textContent).toContain('全天');
+    const lunarField = toggle.closest('.field, .inline-field');
+    // 0.8.42：农历行与「全天」行之间只隔它自己的 status 提示行。
+    const lunarStatus = lunarField.nextElementSibling;
+    expect(lunarStatus.getAttribute('role')).toBe('status');
+    expect(lunarStatus.nextElementSibling.textContent).toContain('全天');
     // 日期字段里仍然没有「公历/农历」胶囊（0.2.20 E6 的结论不变）
     expect(document.querySelector('.editor__date-mode')).toBeNull();
     expect(document.querySelector('.editor__date-btn')).toBeTruthy();
@@ -898,7 +901,7 @@ describe('event modal — view mode links', () => {
       color: 'blue',
       reminders: [],
       location: 'https://meet.example.com/room-1',
-      description: 'Notes: www.example.com/agenda. Ask nj@puter.com. <b>not html</b>',
+      description: 'Notes: www.example.com/agenda. Ask nj@example.com. <b>not html</b>',
     });
 
     const card = document.querySelector('.modal--view');
@@ -906,7 +909,7 @@ describe('event modal — view mode links', () => {
     expect(links.map((a) => a.getAttribute('href'))).toEqual([
       'https://meet.example.com/room-1',
       'https://www.example.com/agenda',
-      'mailto:nj@puter.com',
+      'mailto:nj@example.com',
     ]);
     expect(links.every((a) => a.target === '_blank' && a.rel === 'noopener noreferrer')).toBe(true);
     // Angle-bracket text stays inert text, and punctuation stays outside links.
@@ -934,7 +937,7 @@ describe('event modal — guests & RSVP', () => {
     reminders: [],
     organizer: { email: 'jane@corp.com', name: 'Jane Boss' },
     guests: [
-      { email: 'nj@puter.com', status: 'needs-action' },
+      { email: 'nj@example.com', status: 'needs-action' },
       { email: 'jane@corp.com', name: 'Jane Boss', status: 'accepted' },
     ],
   });
@@ -952,7 +955,7 @@ describe('event modal — guests & RSVP', () => {
     };
     store.getCalendars = () => [shared];
     store.getCalendar = () => shared;
-    modal = createEventModal({ store, user: { email: 'NJ@puter.com' } });
+    modal = createEventModal({ store, user: { email: 'NJ@example.com' } });
   });
   afterEach(() => {
     modal.close();
@@ -984,10 +987,10 @@ describe('event modal — guests & RSVP', () => {
     fire($('form.modal'), 'submit');
     expect(saved).toBeTruthy();
     expect(saved.guests).toEqual([
-      { email: 'nj@puter.com', status: 'accepted' },
+      { email: 'nj@example.com', status: 'accepted' },
       { email: 'ada@x.com', status: 'needs-action' },
     ]);
-    expect(saved.organizer).toEqual({ email: 'nj@puter.com' });
+    expect(saved.organizer).toEqual({ email: 'nj@example.com' });
   });
 
   it('auto-adds me as Organizer on the first guest, but not after I remove myself', async () => {
@@ -1003,15 +1006,15 @@ describe('event modal — guests & RSVP', () => {
     await tick(); // the self-add is chained behind the email lookup
     const rows = [...document.querySelectorAll('.guests__row')];
     expect(rows.length).toBe(2);
-    expect(rows[0].textContent).toContain('nj@puter.com');
+    expect(rows[0].textContent).toContain('nj@example.com');
     expect(rows[0].textContent).toContain('组织者');
 
     // Taking myself off sticks: later adds (and the save) must not re-add me.
-    $('[aria-label="移除 nj@puter.com"]').click();
+    $('[aria-label="移除 nj@example.com"]').click();
     input.value = 'bob@x.com';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await tick();
-    expect($('.guests').textContent).not.toContain('nj@puter.com');
+    expect($('.guests').textContent).not.toContain('nj@example.com');
 
     $('input[aria-label="事件标题"]').value = 'Sans moi';
     fire($('form.modal'), 'submit');
@@ -1020,14 +1023,14 @@ describe('event modal — guests & RSVP', () => {
       { email: 'ada@x.com', status: 'needs-action' },
       { email: 'bob@x.com', status: 'needs-action' },
     ]);
-    expect(saved.organizer).toEqual({ email: 'nj@puter.com' }); // still the host
+    expect(saved.organizer).toEqual({ email: 'nj@example.com' }); // still the host
   });
 
   it('editor removes a guest row', () => {
     modal.openEdit(invite());
-    expect($('.guests').textContent).toContain('nj@puter.com');
-    $('[aria-label="移除 nj@puter.com"]').click();
-    expect($('.guests').textContent).not.toContain('nj@puter.com');
+    expect($('.guests').textContent).toContain('nj@example.com');
+    $('[aria-label="移除 nj@example.com"]').click();
+    expect($('.guests').textContent).not.toContain('nj@example.com');
   });
 
   it('card lists guests with a summary and tags the organizer', () => {
@@ -1044,7 +1047,7 @@ describe('event modal — guests & RSVP', () => {
     store.rsvpEvent = async (id, status, email) => {
       rsvp = { id, status, email };
       return { ...invite(), guests: [
-        { email: 'nj@puter.com', status },
+        { email: 'nj@example.com', status },
         { email: 'jane@corp.com', name: 'Jane Boss', status: 'accepted' },
       ], declined: status === 'declined' };
     };
@@ -1055,7 +1058,7 @@ describe('event modal — guests & RSVP', () => {
 
     chips[0].click();
     await tick();
-    expect(rsvp).toEqual({ id: 'inv1', status: 'accepted', email: 'nj@puter.com' });
+    expect(rsvp).toEqual({ id: 'inv1', status: 'accepted', email: 'nj@example.com' });
     const refreshed = [...document.querySelectorAll('.view__going button')];
     expect(refreshed[0].getAttribute('aria-pressed')).toBe('true');
     expect(modal.isOpen()).toBe(true);
@@ -1063,13 +1066,13 @@ describe('event modal — guests & RSVP', () => {
 
   it('shows no chips on my own event with guests, and no Restore when chips show', () => {
     // Own event: organizer is me → no Going? chips.
-    modal.openView({ ...invite(), organizer: { email: 'nj@puter.com' } });
+    modal.openView({ ...invite(), organizer: { email: 'nj@example.com' } });
     expect($('.view__going')).toBeNull();
     modal.close();
 
     // Declined invite: chips appear INSTEAD of the Restore button.
     modal.openView({ ...invite(), declined: true,
-      guests: [{ email: 'nj@puter.com', status: 'declined' }] });
+      guests: [{ email: 'nj@example.com', status: 'declined' }] });
     expect($('.view__going')).toBeTruthy();
     expect([...document.querySelectorAll('.modal--view button')].some((b) => b.textContent.includes('Restore'))).toBe(false);
   });
@@ -1082,16 +1085,16 @@ describe('event modal — guests & RSVP', () => {
     };
     modal.openNew({ start });
     const input = $('input[aria-label="添加参与者"]');
-    for (const email of ['nj@puter.com', 'ada@x.com']) {
+    for (const email of ['nj@example.com', 'ada@x.com']) {
       input.value = email;
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     }
     $('input[aria-label="事件标题"]').value = 'Standup';
     fire($('form.modal'), 'submit');
     await tick();
-    expect(saved.organizer).toEqual({ email: 'nj@puter.com' });
+    expect(saved.organizer).toEqual({ email: 'nj@example.com' });
     expect(saved.guests).toEqual([
-      { email: 'nj@puter.com', status: 'accepted' },
+      { email: 'nj@example.com', status: 'accepted' },
       { email: 'ada@x.com', status: 'needs-action' },
     ]);
   });
@@ -1106,19 +1109,19 @@ describe('event modal — guests & RSVP', () => {
     fire($('form.modal'), 'submit');
     await tick();
     expect(saved.organizer).toEqual({ email: 'jane@corp.com', name: 'Jane Boss' });
-    expect(saved.guests.find((g) => g.email === 'nj@puter.com').status).toBe('needs-action');
+    expect(saved.guests.find((g) => g.email === 'nj@example.com').status).toBe('needs-action');
   });
 
   it('a series occurrence RSVPs against the master id', async () => {
     let rsvp = null;
     store.rsvpEvent = async (id, status, email) => {
       rsvp = { id, status, email };
-      return { ...invite(), id: 'master1', guests: [{ email: 'nj@puter.com', status }] };
+      return { ...invite(), id: 'master1', guests: [{ email: 'nj@example.com', status }] };
     };
     modal.openView({ ...invite(), id: 'master1::999', seriesId: 'master1', recurrenceId: 999 });
     [...document.querySelectorAll('.view__going button')][2].click();
     await tick();
-    expect(rsvp).toEqual({ id: 'master1', status: 'tentative', email: 'nj@puter.com' });
+    expect(rsvp).toEqual({ id: 'master1', status: 'tentative', email: 'nj@example.com' });
   });
 });
 

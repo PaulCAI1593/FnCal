@@ -1,3 +1,9 @@
+/*
+ * 0.9.15 任务 E 改动（派单 m00294；规格 §2.2-1）：emoji 输入框不再挂
+ * `.tag-editor__emoji-input`（该类只为 `max-width:280px` 存在，已整条删除）。
+ * 本文件原按该类定位输入框的位置改为按 `aria-label="Emoji"` / `aria-label="名称"` 定位，
+ * 断言的意图与数值一行未改。
+ */
 /**
  * 0.7.1 标签 emoji 选择器（前端）。
  *
@@ -76,9 +82,9 @@ function openEditor(tags = []) {
 }
 
 describe('0.7.1 tag emoji 数据', () => {
-  // 0.7.4（总监 m00101 / 用户「再多一些emoji，少一些人物，多一些事务」）：
+  // 0.7.4（/ 用户「再多一些emoji，少一些人物，多一些事务」）：
   // 8 组 320 个 → 11 组 424 个；新增「事务」「家居」「健康」，人物 40 → 24。
-  // 注：总监口径写「9–10 组、每组 40」，但 10 组上限只有 9×40+24=384，达不到
+  // 注：口径写「9–10 组、每组 40」，但 10 组上限只有 9×40+24=384，达不到
   // 「≥400」；为同时满足「每组 ≤40」与「总量 ≥400」，分组取 11 个（10×40+24）。
   it('11 个分组、每组 ≥24 个、合计 ≥400 个，每组 ≤40 个', () => {
     expect(TAG_EMOJI_GROUPS).toHaveLength(11);
@@ -229,7 +235,7 @@ describe('0.7.6 emoji 全量渲染（取消分页）', () => {
 describe('0.7.1 emoji 选择交互', () => {
   it('点一个填入输入框并 aria-pressed；再点同一个取消', () => {
     openEditor();
-    const input = document.querySelector('.tag-editor__emoji-input');
+    const input = document.querySelector('.tag-editor input[aria-label="Emoji"]');
     const first = emojiButtons()[0];
 
     first.click();
@@ -243,7 +249,7 @@ describe('0.7.1 emoji 选择交互', () => {
 
   it('在输入框手打/粘贴 emoji 时，当前页对应按钮点亮', () => {
     openEditor();
-    const input = document.querySelector('.tag-editor__emoji-input');
+    const input = document.querySelector('.tag-editor input[aria-label="Emoji"]');
     const target = emojiButtons()[5];
 
     input.value = target.dataset.emoji;

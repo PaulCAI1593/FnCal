@@ -662,7 +662,7 @@ function timeLine(view) {
   return `<div class="ai-proposal__when"><span class="ai-proposal__time">${escapeHtml(view.when)}</span>${locationHtml}</div>`;
 }
 
-// 0.5.2（用户 m01011/m01024）：正文那一行是**日程描述**，与提案队列同一口径：
+// 0.5.2（用户 /）：正文那一行是**日程描述**，与提案队列同一口径：
 // 描述优先、单行省略；AI 备注不再占正文，只作 title 的后半段。
 function noteTitle(description, note) {
   return [description, description && note ? `AI 备注：${note}` : ''].filter(Boolean).join(' · ') || note;

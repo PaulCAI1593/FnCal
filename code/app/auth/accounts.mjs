@@ -257,7 +257,7 @@ export function createAccountStore({ file, logger = null, vault = null }) {
   }
 
   /**
-   * 0.2.32（L2）：**严格大小写**的账号查找。用户 m01511 原话「大小写敏感，PaulCAI
+ * 0.2.32（L2）：**严格大小写**的账号查找。用户 原话「大小写敏感，PaulCAI
    * 就应该不认」——账号名 `paulcai` 是唯一真值，`PaulCAI` 必须当作不存在的用户。
    * 只用于「认证 / DAV 路径」这类身份判定；管理端按用户名找账号仍走宽松版。
    */

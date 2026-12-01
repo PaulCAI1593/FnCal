@@ -211,9 +211,10 @@ a {
 
 
 .btn--danger {
+  /* 0.9.25（R23）：与 .btn--danger-outline 同观感——1px 危险色描边 + 透明底。 */
   color: var(--danger-ink);
   background: transparent;
-  border-color: transparent;
+  border-color: var(--danger);
 }
 @media (hover: hover) and (pointer: fine) {
 .btn--danger:hover {
@@ -345,6 +346,21 @@ select,
 .segmented button:hover {
   color: var(--text);
 }
+}
+
+/* 0.9.26 R30：窄屏换短文案，不压字号、不压内边距。
+   带 short 的选项在按钮里放两个文字节点，≤360px 只显示短档；完整文案走
+   按钮的 aria-label，读屏拿到的是全称。见 src/js/segmented-control.js。 */
+.segmented__label-short {
+  display: none;
+}
+@media (max-width: 360px) {
+  .segmented__label-full {
+    display: none;
+  }
+  .segmented__label-short {
+    display: inline;
+  }
 }
 
 /* 0.2.2（④）：分段控件的选中态统一 —— 视图切换用 aria-pressed，设置页的

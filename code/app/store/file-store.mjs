@@ -256,7 +256,7 @@ export function createStore({ root, logger = null }) {
   /** Rebuild meta.json from what is on disk (used when it is unreadable). */
   async function rebuildMeta(userId, calendarId, reason) {
     await fs.mkdir(objectsDir(userId, calendarId), { recursive: true });
-    // 0.7.2（m01416 用户）：自定义日历丢了 meta.json 时，用「日历 <id 前 6 位>」
+    // 0.7.2（用户）：自定义日历丢了 meta.json 时，用「日历 <id 前 6 位>」
     // 作临时名，完整 id 放进日志，避免界面上出现一长串目录名。
     const fallbackName = calendarId === DEFAULT_CALENDAR_ID
       ? DEFAULT_CALENDAR_NAME

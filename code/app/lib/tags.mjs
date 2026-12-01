@@ -239,7 +239,18 @@ export function migrateTagState(raw) {
   const version = Number(container.version);
   const legacy = isArray || !(version >= STATE_VERSION);
 
-  const groups = rawGroups.map(normalizeStoredGroup).filter(Boolean);
+  const normalizedGroups = rawGroups.map(normalizeStoredGroup).filter(Boolean);
+  // 0.9.10（G4）：历史数据里可能出现两个同 id 的分组（线上见到两份 grp_default，
+  // order 0 与 1）。按 id 去重、保留 order 最小的一条；标签仍挂在该 id 上，
+  // 不改 DEFAULT_GROUP_ID、不改 API 形状。去重即视为需要写回一次。
+  let deduped = false;
+  const seenGroups = new Map();
+  for (const group of normalizedGroups) {
+    const kept = seenGroups.get(group.id);
+    if (kept) deduped = true;
+    if (!kept || group.order < kept.order) seenGroups.set(group.id, group);
+  }
+  const groups = [...seenGroups.values()];
   const tags = rawTags.map(normalizeStoredTag).filter(Boolean);
 
   // 默认分组必须存在：删除分组只移动标签，不允许删掉「未分组」。
@@ -263,7 +274,7 @@ export function migrateTagState(raw) {
   }
   const state = { version: STATE_VERSION, groups, tags };
   normalizeOrders(state);
-  return { state, migrated: legacy };
+  return { state, migrated: legacy || deduped };
 }
 
 /** 每组 order 压成 0..n-1（按现有 order、再按 id 稳定排序）。 */

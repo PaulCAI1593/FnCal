@@ -54,7 +54,7 @@ export function renderYear(ctx) {
   // 0.2.30（K4）：真首末的圆头半径也在这里定——**只能用 px**，不能写成
   // `calc(var(--year-fill) / 2)`：`--year-fill` 里的 60% 是相对格子高度的百分比，
   // 而 `border-radius` 的百分比是相对**元素自身**宽/高解析，于是 `28%` 只有
-  // ≈15px（条高 54 时），半圆头被削成小圆角（用户 m01064「圆头的半径不对」）。
+  // ≈15px（条高 54 时），半圆头被削成小圆角（用户 「圆头的半径不对」）。
   // 这里按 segment.js 的同一个公式（`yearFillSize`）算出 px 值，写到根节点的
   // `--year-round` 上；圆角规则读 `var(--year-round, calc(var(--year-fill) / 2))`。
   function afterMount() {
@@ -100,7 +100,7 @@ function buildMiniMonth(monthDate, ctx, eventsByDay) {
     const tops = inMonth.map((day) => topEventForDay(eventsByDay.get(dayKey(day)) || []));
     for (const day of row) {
       // Adjacent-month cells keep their slot (grid alignment) but render blank:
-      // 0.2.32 起不再显示日号（用户 m01515「年视图里不是该月的日期就留空吧」）。
+      // 0.2.32 起不再显示日号（用户 「年视图里不是该月的日期就留空吧」）。
       // 空格子仍然 `aria-hidden`，且不是可点元素——每个真实日期只在本月卡里可点。
       if (!isSameMonth(day, monthDate)) {
         grid.append(el('div', { class: 'year__day is-muted', 'aria-hidden': 'true' }));
@@ -134,7 +134,7 @@ function buildMiniMonth(monthDate, ctx, eventsByDay) {
  *  - cont：行内接续，-1px 越过格边、方角（靠相邻段盖住网格线）；
  *  - break 换行截断 / card 跨月卡片边界：内缩到圆边基线 + **3px 小圆角**（0.2.31 K5）；
  *  - plain 真首末与段间空隙：内缩到圆边基线 + **整圆头** `999px`。
- *  0.2.28（K2，用户 m00430 原话「端头是圆形啊起止日，但不是换行处」）：
+ * 0.2.28（K2，用户 原话「端头是圆形啊起止日，但不是换行处」）：
  *  - 起止日（事件真首末）端头 = 圆形圆头，与单日圆点同一个观感；
  *  - 换行处 / 跨月处**不是**圆形，只留小圆角（0.2.31 起 3px）——这就是 0.2.26 的错处：
  *    它把「换行处」也做成了 999px 圆头，用户报「全错了，圆角不是圆形」；
@@ -158,7 +158,7 @@ const BAR_CHAMFER = '3px';
  *  「类挂上了、位置也对、这一侧圆角却没画出来」，以及 0.2.28 换行处又变方的根因。
  *  0.2.30（K4）：也不能写 `calc(var(--year-fill) / 2)`——`--year-fill` 的 56% 是
  *  相对格子高度的百分比，而 `border-radius` 的百分比相对**元素自身**宽/高，于是
- *  半径只有 ≈15px（条高 54 时），半圆头被削成小圆角（用户 m01064「圆头的半径不对」）。
+ * 半径只有 ≈15px（条高 54 时），半圆头被削成小圆角（用户 「圆头的半径不对」）。
  *  真值由 `afterMount` 量出格子高度、按 segment.js 的 `yearFillSize` 算成 px，写到
  *  根节点的 `--year-round`；这里的 `var()` 回退值只在挂载前（测不到尺寸）生效。 */
 const BAR_ROUND = 'var(--year-round, calc(var(--year-fill) / 2))';

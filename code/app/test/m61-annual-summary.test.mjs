@@ -10,7 +10,7 @@
 //   7. 只统计传入的日历 id（未传入的日历一条不算）；
 //   8. 响应里没有事件标题/正文（只有计数）。
 //
-// 运行：在 `projects/FnCal/code` 下 `node app/test/m61-annual-summary.test.mjs`。
+// 运行：在 `仓库根` 下 `node app/test/m61-annual-summary.test.mjs`。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -332,7 +332,7 @@ let otherId = '';
       }
     });
     check('曲线整点误差 < 0.01', true, dev < 0.01, String(dev));
-    // 2026-11-15 04:1x：绘图区留头 6%（总监定 1.06），曲线最高点断言 ≤ max×1.06
+    // 2026-11-15 04:1x：绘图区留头 6%（定 1.06），曲线最高点断言 ≤ max×1.06
     check('曲线不越绘图区 [0, max×1.06]', true, beyond <= 1e-6, String(beyond));
     check('允许略高过数据峰值（不再夹平）', true, over >= 0, String(over));
     check('绘图区留头 6%（峰值不贴顶）', 1.06, HOUR_HEADROOM);
@@ -551,7 +551,7 @@ let otherId = '';
   const day = (monthIndex, d) => new Date(Y2, monthIndex, d, 9, 0, 0, 0).getTime();
   const cals = [1, 2, 3, 4, 5].map((n) => ({ id: `k${n}`, name: `日历${n}`, color: ['#3171e0', '#088657', '#f59e0b', '#9355dc', '#e0457b'][n - 1] }));
   const tags = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ id: `g${n}`, name: `分类${n}` }));
-  // 7 个分类有日程、3 个 0 条；5 个日历里 k4、k5 都为 0 条（总监 03:50 口径：环 3 段）
+  // 7 个分类有日程、3 个 0 条；5 个日历里 k4、k5 都为 0 条（03:50 口径：环 3 段）
   const plan = [
     ['k1', 'g1'], ['k1', 'g2'], ['k1', 'g3'], ['k1', 'g1'],
     ['k2', 'g2'], ['k2', 'g3'], ['k2', 'g4'],
@@ -604,7 +604,7 @@ let otherId = '';
   check('极窄切片退回直角扇区（不叠角）', 0,
     ringSectorPath({ cx: 0, cy: 0, rOut: 150, rIn: 106, a0: 0, a1: 0.04, radius: 12 }).radius);
 
-  // 2026-11-15 04:12 总监四条：同一基准角、内外角分开算、内弧反向、缝两侧同角度（径向平行）
+  // 2026-11-15 04:12 四条：同一基准角、内外角分开算、内弧反向、缝两侧同角度（径向平行）
   const geo4 = ringSectorPath({ cx: 0, cy: 0, rOut: 150, rIn: 106, a0: 0.4, a1: 1.6, radius: 12 });
   const pts = geo4.cmds.filter((cmd) => cmd.c !== 'Z').map((cmd) => {
     if (cmd.c === 'A') return [150 * Math.cos(cmd.aTo) * (cmd.r === 150 ? 1 : 106 / 150), 150 * Math.sin(cmd.aTo) * (cmd.r === 150 ? 1 : 106 / 150)];
@@ -629,7 +629,7 @@ let otherId = '';
     geo4.cmds.map((cmd) => (cmd.aFrom ?? 0).toFixed(4)).join(','));
 }
 
-// —— 7g. 分组读真实标签分组（总监 2026-11-15 04:30 六条）——
+// —— 7g. 分组读真实标签分组（2026-11-15 04:30 六条）——
 {
   const Y2G = 2029;
   const calsG = [{ id: 'k1', name: '日程一', color: '#3e6fe0' }, { id: 'k2', name: '日程二', color: '#12a594' }];
@@ -926,7 +926,7 @@ let otherId = '';
     !layout.els.some((item) => item.t === 'text' && item.text === '2026年度总结'));
 }
 
-// —— 7p. 「最长一次」文案（0.8.14，总监 00:17）：30 分钟不许写成 1 小时 ——
+// —— 7p. 「最长一次」文案（0.8.14，00:17）：30 分钟不许写成 1 小时 ——
 {
   const canvasMod = getCanvas();
   check('canvas 可用（最长一次宽度断言）', true, Boolean(canvasMod));
@@ -972,7 +972,7 @@ let otherId = '';
   }
 }
 
-// —— 7q. 无标签年份不画月份 emoji 行（0.8.14，总监 00:17）——
+// —— 7q. 无标签年份不画月份 emoji 行（0.8.14，00:17）——
 {
   const NOW2 = new Date(2026, 11, 15, 12, 0).getTime();
   const CAL2 = [{ id: 'c1', name: '我的日历', color: '#3171e0' }];
@@ -1101,7 +1101,7 @@ let otherId = '';
   check('heatCellFill 无第三参时用 DEFAULT_ACCENT', heatCellFill('', 3, DEFAULT_ACCENT), heatCellFill('', 3));
   check('heatCellFill("#000000", 0) 仍是空格色', HEAT_EMPTY_COLOR, heatCellFill('#000000', 0));
 
-  // —— 7p. 日热度 4 档差（0.8.26 用户 m01310「透明度从 50-100，区别大一点」）——
+  // —— 7p. 日热度 4 档差（0.8.26 用户 「透明度从 50-100，区别大一点」）——
   // 口径：1 条 .56 / 2 条 .78 / 3 条 = 原色 / 4 条以上 = 原色压深 12%；空格 #d6e1ed 不变。
   {
     const cr = (a, b) => {
@@ -1277,7 +1277,7 @@ let otherId = '';
   check('空状态文案也在图例顶 + 12（=789）', 789, emptyText ? Math.round(emptyText.y * 100) / 100 : -1);
 }
 
-// —— 7t. 环形图例百分比合计 100.0（0.8.16，总监 00:48）——
+// —— 7t. 环形图例百分比合计 100.0（0.8.16，00:48）——
 // 逐项四舍五入会让 6 等分各 16.7% 合计 100.2%；改用最大余数法后合计必须正好 100.0%。
 {
   const Y4 = 2027;

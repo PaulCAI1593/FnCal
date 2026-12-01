@@ -1,7 +1,7 @@
 /**
  * 0.8.0 年度总结：把 Noto Sans SC / Noto Color Emoji 子集化到卡片实际需要的字符。
  *
- * 口径（总监 2026-11-14 定）：
+ * 口径（2026-11-14 定）：
  *   - 中文覆盖 GB2312 **全部 6763 字** + 符号区 + 拉丁/数字 + 常用标点（`shared/font-charset.mjs`）；
  *   - emoji 取 `web/src/js/tag-emoji.js` 的 424 个（另加 VS16 U+FE0F 与 ZWJ）；
  *   - 字体总量 ≤ 12 MB；超了本脚本报错并退出 1（不许悄悄超）。

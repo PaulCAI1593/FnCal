@@ -13,10 +13,10 @@
 import { el, clear } from './dom.js';
 import { t } from '../i18n/index.js';
 import { toast } from './toast.js';
-import { friendlyError } from './error-text.js';
 import { icon } from './icons.js';
 import { mountDialog } from './recurrence-dialog.js';
 import { colorHex } from './colors.js';
+import { TRASH_RETENTION_FALLBACK_DAYS } from './trash-retention.js';
 import {
   listAiProposals,
   acceptAiProposal,
@@ -219,7 +219,7 @@ export function collapseWhitespace(value) {
 /**
  * 定时事件的时间字段 → 浏览器**本地**时区的年月日时分。
  *
- * 0.4.12（总监改口）：后端字段是 ISO 8601 瞬时（`Z` / `+08:00` / TZID 统一成带偏移的串），
+ * 0.4.12（改口）：后端字段是 ISO 8601 瞬时（`Z` / `+08:00` / TZID 统一成带偏移的串），
  * 卡片必须按用户本地时区显示，不能原样拆串（否则 +08:00 的 10:00 会显示成 02:00）。
  * 解析失败返回 null（整行不渲染）。
  */
@@ -293,7 +293,7 @@ function weekdayText(parts) {
  *
  * 定时：同日 `11-09 周一 18:30-22:30`；跨天 `11-09 22:00 → 11-10 08:00`；
  * 跨年两端带年。全天：同日 `11-09 周一 全天`；跨天 `11-09 → 11-11 全天`。
- * 0.7.17（总监 m01561）：同日区间的分隔符随全局改半角 `-`、两侧无空格。
+ * 0.7.17：同日区间的分隔符随全局改半角 `-`、两侧无空格。
  * 全天事件的 `end` 按 ICS 排他边界处理（最后一天 = end − 1 天），
  * 所以单日事件 start=11-09、end=11-10 显示为「11-09 周一 全天」。
  */
@@ -460,7 +460,8 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
     trash: { items: [], count: 0, loading: false, error: false, folded: false, restoring: '', clearing: false, errorLine: null },
     /** 0.4.15（M23 §5.1、§7.1）：凭据列表（取当前 deleteMode）、全局保留期、模式提示文案。 */
     credentials: [],
-    retentionDays: 7,
+    // 0.9.4（S6 · R1/E3）：与服务端取值同源的单一回退常量，设置页与面板不再各写一个 7。
+    retentionDays: TRASH_RETENTION_FALLBACK_DAYS,
     modeHint: '',
   };
   let destroyed = false;
@@ -511,7 +512,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
       ? settingsResult.value.settings
       : null;
     const days = Number(settings && settings.trashRetentionDays);
-    state.retentionDays = Number.isFinite(days) && days > 0 ? days : 7;
+    state.retentionDays = Number.isFinite(days) && days > 0 ? days : TRASH_RETENTION_FALLBACK_DAYS;
     const list = credentialsResult.status === 'fulfilled' && credentialsResult.value
       ? credentialsResult.value.credentials
       : null;
@@ -538,7 +539,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
   }
 
   const countEl = el('span', { class: 'ai-count' });
-  const titleEl = el('h3', { class: 'ai-section__title', text: t('settings.ai.proposals') });
+  const titleEl = el('h3', { class: 'settings__section-title', text: t('settings.ai.proposals') });
   const refreshBtn = el('button', {
     class: 'btn btn--ghost ai-proposals-refresh',
     type: 'button',
@@ -574,10 +575,10 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
     iconName: 'close',
     action: 'reject',
   });
-  const actionsBox = el('div', { class: 'ai-section__actions' }, [refreshBtn, approveAllBtn, rejectAllBtn]);
-  const head = el('div', { class: 'ai-section__head' }, [titleEl, countEl, actionsBox]);
-  const body = el('div', { class: 'ai-section__body' });
-  const node = el('div', { class: 'proposals-panel' }, [head, body]);
+  const actionsBox = el('div', { class: 'settings__section-actions' }, [refreshBtn, approveAllBtn, rejectAllBtn]);
+  const head = el('div', { class: 'settings__section-head' }, [titleEl, countEl, actionsBox]);
+  const body = el('div', {});
+  const node = el('div', { class: 'proposals-panel settings__section' }, [head, body]);
 
   /** 0.4.12：过期提案不再渲染（后端已把过期条目收敛成 expired，这里是双保险）。
    *  计数与列表用同一口径，避免「标题说 2 条、列表里只剩 1 条」。 */
@@ -656,7 +657,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
     try {
       payload = await batchAiProposals(action, ids);
     } catch (err) {
-      toast(friendlyError(err, 'settings.ai.loadFailed'), { variant: 'danger' });
+      toast((err && err.message) || t('settings.ai.loadFailed'), { variant: 'danger' });
     }
     state.busy = false;
     state.busyAction = '';
@@ -837,7 +838,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
     if (status === 409 || code.includes('conflict')) return t('settings.ai.trash.conflict');
     if (status === 410 || code.includes('expired')) return t('settings.ai.trash.expired');
     if (status === 404 || code.includes('not_found')) return t('settings.ai.trash.expired');
-    return friendlyError(err, 'settings.ai.trash.failed');
+    return (err && err.message) || t('settings.ai.trash.failed');
   }
 
   async function restoreItem(item) {
@@ -895,7 +896,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
     } catch (err) {
       state.trash.clearing = false;
       render();
-      toast(friendlyError(err, 'settings.ai.trash.failed'), { variant: 'danger' });
+      toast((err && err.message) || t('settings.ai.trash.failed'), { variant: 'danger' });
     }
   }
 
@@ -952,7 +953,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
         el('span', { class: 'ai-proposal__diff-value ai-proposal__diff-value--next', text: diff.after || t('settings.ai.proposal.none') }),
       ]);
 
-    // ④ 正文行（0.5.2，用户 m01011/m01024）：显示**日程描述**，与审批页同一口径；
+    // ④ 正文行（0.5.2，用户）：显示**日程描述**，与审批页同一口径；
     // 删除类换成固定影响文案（按该凭据当前 deleteMode 取提案/回收站两版）。
     // 描述优先，AI 备注只作 title 的后半段（M23 §2.2）。
     const snapshot = proposalTimeSnapshot(proposal);
@@ -1090,7 +1091,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
       render();
       void refreshAiBadge();
     } catch (err) {
-      toast(friendlyError(err, 'settings.ai.loadFailed'), { variant: 'danger' });
+      toast((err && err.message) || t('settings.ai.loadFailed'), { variant: 'danger' });
     }
   }
 
@@ -1129,7 +1130,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
         render();
         return;
       }
-      toast(friendlyError(err, 'settings.ai.loadFailed'), { variant: 'danger' });
+      toast((err && err.message) || t('settings.ai.loadFailed'), { variant: 'danger' });
     }
   }
 
@@ -1149,7 +1150,7 @@ export function createProposalsPanel({ store, now = () => Date.now() } = {}) {
           render();
           void refreshAiBadge();
         } catch (err) {
-          toast(friendlyError(err, 'settings.ai.loadFailed'), { variant: 'danger' });
+          toast((err && err.message) || t('settings.ai.loadFailed'), { variant: 'danger' });
         }
       },
     });

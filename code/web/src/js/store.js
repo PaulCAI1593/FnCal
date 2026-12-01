@@ -2,7 +2,7 @@
  * Data layer for the calendar.
  *
  * Persistence is delegated to a key-value backend that matches the shape of
- * `puter.kv` (set / get / del / list). The backend is injected so the store
+ * 键值 facade（set / get / del / list）. The backend is injected so the store
  * can be exercised in tests with a plain in-memory stand-in.
  *
  * Events are stored one key per event under the `cal:evt:` prefix; app
@@ -344,7 +344,7 @@ function hashString(str) {
   return h >>> 0;
 }
 
-// Import persistence pacing (see importEvents): puter.kv 429s when a big
+// Import persistence pacing (see importEvents): the key-value facade rate-limits when a big
 // import fires one request per event, so events are written in batched
 // `kv.set([{ key, value }, …])` calls, sent one at a time, with exponential
 // backoff on a rate limit. The chunk size is deliberately modest: the docs
@@ -356,7 +356,7 @@ const IMPORT_BACKOFF_MS = 500;
 const IMPORT_BACKOFF_CAP_MS = 8_000;
 
 /**
- * True for puter.kv's rate-limit rejection. It rejects with a plain object —
+ * True for the key-value facade's rate-limit rejection. It rejects with a plain object —
  * `{ error: 'Too many requests.', message: '…', code: 'too_many_requests' }` —
  * not an Error, so check shape-first with a message fallback.
  */
@@ -370,7 +370,7 @@ function isRateLimitError(err) {
   return /too many requests|rate.?limit/i.test(String(msg));
 }
 
-// puter.kv.list SILENTLY truncates large result sets — observed live: 2,139
+// the key-value facade list SILENTLY truncates large result sets — observed live: 2,139
 // stored keys, one flat `list('cal:evt:*')` deterministically returned 1,085,
 // with no error, marker, or cursor (same count with and without values).
 // Sharded queries (`cal:evt:0*` … `cal:evt:f*`) each returned complete
@@ -537,7 +537,7 @@ function stampOf(value) {
   return Number.isFinite(value.updatedAt) ? value.updatedAt : Date.now();
 }
 
-/** Values from `puter.kv` may already be parsed objects or JSON strings. */
+/** Values from the key-value facade may already be parsed objects or JSON strings. */
 function coerceValue(value) {
   if (value == null) return null;
   if (typeof value === 'string') {
@@ -819,6 +819,17 @@ export function normalizeEvent(input = {}, now = Date.now()) {
   if (tagId) base.tagId = tagId;
   const categories = normalizeCategories(input.categories);
   if (categories.length) base.categories = categories;
+
+  // 0.9.16 B7（用户；口径「B7 后端裁定」1/2）：绑定的 NAS 文件夹。
+  // 三态语义——字段缺席 = 不变（服务端继承旧值）；`''`/`null` = 显式解绑；
+  // 非空 = 绑定或改绑。前端保存总是显式带当前值（`modal.js` 的
+  // `folder: boundFolder || null`），所以空值必须落成空串再上传，否则服务端
+  // 会当成「不变」而把绑定留着。旧数据没有该字段，形状不变。
+  if (typeof input.folder === 'string') {
+    base.folder = input.folder.trim();
+  } else if (input.folder === null) {
+    base.folder = '';
+  }
 
   return base;
 }
@@ -1168,6 +1179,7 @@ export function createStore(backend, options = {}) {
       displayName: input.displayName,
       color: colorHex(input.color || DEFAULT_COLOR),
       description: input.description,
+      // 0.8.46：订阅日历在新建时就带上地址与同步间隔（后端据此拉取并写 meta）。
       ...(input.subscriptionUrl ? { subscriptionUrl: input.subscriptionUrl } : {}),
       ...(input.syncIntervalMin !== undefined && input.subscriptionUrl
         ? { syncIntervalMin: input.syncIntervalMin }
@@ -1179,19 +1191,6 @@ export function createStore(backend, options = {}) {
     return cal;
   }
 
-  async function updateCalendar(id, patch = {}) {
-    const wirePatch = { ...patch };
-    if (wirePatch.color !== undefined) wirePatch.color = colorHex(wirePatch.color);
-    const payload = await backend.updateCalendar(id, wirePatch);
-    const cal = normalizeCalendar(payload && payload.calendar ? payload.calendar : payload);
-    calendars.set(cal.id, cal);
-    // Recolour events that never overrode the calendar colour ("事件色带同步").
-    applyCalendarColors();
-    emit();
-    return cal;
-  }
-
-  /** 0.8.46：立即同步订阅日历，并刷新内存里的同步状态。 */
   /** 0.8.47：订阅地址测试（不改本地状态，只把服务端结果透传）。 */
   async function testSubscription(url) {
     return backend.testSubscription(url);
@@ -1222,14 +1221,17 @@ export function createStore(backend, options = {}) {
     return { calendar: cal, sync, reloadFailed };
   }
 
+  /**
+   * 0.8.46：立即同步订阅日历；0.8.52（任务书 F.7）：同步成功后必须重读事件，
+   * 否则界面继续显示新 feed 里已删掉的旧日程，直到整页刷新。
+   * 返回值保持后端原 payload（imported / removed / lastSync*），失败时补 reloadFailed。
+   */
   async function syncCalendar(id) {
     const payload = await backend.syncCalendar(id);
     if (payload && payload.calendar) {
       const cal = normalizeCalendar(payload.calendar);
       calendars.set(cal.id, cal);
     }
-    // 0.8.52（任务书 F.7）：同步会删掉新 feed 里没有的旧事件，内存里的 events
-    // 必须重读，否则界面继续显示老订阅日程直到整页刷新。返回值仍带 imported/removed。
     if (payload && payload.ok !== false) {
       try {
         await load();
@@ -1239,6 +1241,18 @@ export function createStore(backend, options = {}) {
     }
     emit();
     return payload;
+  }
+
+  async function updateCalendar(id, patch = {}) {
+    const wirePatch = { ...patch };
+    if (wirePatch.color !== undefined) wirePatch.color = colorHex(wirePatch.color);
+    const payload = await backend.updateCalendar(id, wirePatch);
+    const cal = normalizeCalendar(payload && payload.calendar ? payload.calendar : payload);
+    calendars.set(cal.id, cal);
+    // Recolour events that never overrode the calendar colour ("事件色带同步").
+    applyCalendarColors();
+    emit();
+    return cal;
   }
 
   /**
@@ -1718,7 +1732,7 @@ export function createStore(backend, options = {}) {
   /**
    * One batched `kv.set([{ key, value }, …])` write of events, retried with
    * exponential backoff on a rate limit (see the IMPORT_* constants above —
-   * puter.kv 429s bursts of one-request-per-event writes). All-or-nothing per
+   * the key-value facade rate-limits bursts of one-request-per-event writes). All-or-nothing per
    * chunk; resolves false when the write never landed. Shared by importEvents
    * and applyOutOfOffice, the two bulk writers.
    */
@@ -1742,7 +1756,7 @@ export function createStore(backend, options = {}) {
    * Bulk-add imported events. Each is given a fresh id, so importing is purely
    * additive and never overwrites existing events. Emits once up front (the
    * events appear immediately), then persists in sequential batched writes —
-   * puter.kv rate-limits a large import fired as one request per event (429
+   * the key-value facade rate-limits a large import fired as one request per event (429
    * `too_many_requests`), but its `set` accepts an array of entries, so a few
    * chunked requests replace hundreds. Rate-limited chunks retry with
    * exponential backoff; a chunk whose write never lands is removed again so
@@ -1997,6 +2011,9 @@ export function createStore(backend, options = {}) {
       ...seriesTagFields(master, patch),
       description: patch.description != null ? patch.description : master.description,
       location: patch.location != null ? patch.location : master.location,
+      // 0.9.16 B7（口径裁定 1）：系列写回必须带上绑定，否则改标题就掉绑定；
+      // 显式 `''` 才是解绑（`undefined` 沿用 master）。
+      folder: patch.folder !== undefined ? patch.folder : master.folder,
       color: patch.color != null ? patch.color : master.color,
       reminders: patch.reminders != null ? patch.reminders : master.reminders,
       guests: patch.guests != null ? patch.guests : master.guests,
@@ -2130,6 +2147,8 @@ export function createStore(backend, options = {}) {
       ...seriesTagFields(master, patch),
       description: patch.description != null ? patch.description : master.description,
       location: patch.location != null ? patch.location : master.location,
+      // 0.9.16 B7（口径裁定 1）：拆分出的尾系列同样继承绑定。
+      folder: patch.folder !== undefined ? patch.folder : master.folder,
       color: patch.color != null ? patch.color : master.color,
       reminders: patch.reminders != null ? patch.reminders : master.reminders,
       // Carry the master's out-of-office / declined state onto the tail series,
@@ -2280,7 +2299,7 @@ export function createStore(backend, options = {}) {
     emit();
     // Batched + sequential + rate-limit-retried, like importEvents: a wide OOO
     // over a busy calendar can overlap dozens of events, and a Promise.all of
-    // one kv.set per event is exactly the burst puter.kv 429s — rejecting
+    // one kv.set per event is exactly the burst the facade rate-limits — rejecting
     // AFTER a random subset persisted, with the undo lost to the throw. If a
     // chunk still fails, put everything back (memory always; cloud for the
     // chunks that landed, best-effort) so memory and cloud never diverge.
@@ -3016,7 +3035,7 @@ export function createStore(backend, options = {}) {
   }
 
   /**
-   * 0.7.2（m01416 用户）：设置 → 数据 → 检查数据。
+ * 0.7.2（用户）：设置 → 数据 → 检查数据。
    * 找出 `calendarId` 指向不存在日历（含空串）的事件与任务。磁盘数据按目录
    * 回填 calendarId，通常不会出现；会出现的场景是系列拆分、旧快照或客户端
    * 内存对象丢字段，所以这里同时覆盖内存里的记录。

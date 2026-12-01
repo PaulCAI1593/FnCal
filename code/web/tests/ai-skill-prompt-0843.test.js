@@ -68,6 +68,8 @@ const { hasKey } = await import('../src/i18n/index.js');
 
 const SRC = path.resolve(process.cwd(), 'src');
 const settingsSource = fs.readFileSync(path.join(SRC, 'js', 'ai-settings.js'), 'utf8');
+// 0.9.4：版本号不写死，测试从源码常量取值，与 SKILL_PACKAGE.version 对齐。
+const SKILL_VER = SKILL_PACKAGE.version;
 const calendarCss = fs.readFileSync(path.join(SRC, 'styles', 'calendar.css'), 'utf8');
 
 function makeStore() {
@@ -144,16 +146,17 @@ describe('0.8.43 · AI 页「技能配置 Prompt」', () => {
     expect(lines).toHaveLength(6);
     // 第 1、2 行必须是 Gitee（用户 2026-11-19：「默认用gitee的网址吧」）
     expect(lines[1]).toBe('1. 读取技能说明：https://gitee.com/Paul1593/FnCal/raw/main/skills/fncal-mcp/SKILL.md');
-    expect(lines[2]).toBe('2. 安装技能包：https://gitee.com/Paul1593/FnCal/releases/download/mcp-skill-v0.8.40/FnCal-MCP-Skill-0.8.40.zip');
-    expect(text).toContain('mcp-skill-v0.8.40');
-    expect(text).toContain('FnCal-MCP-Skill-0.8.40.zip');
-    expect(text).toContain('https://<你的地址>/mcp');
+    expect(lines[2]).toBe(`2. 安装技能包：https://gitee.com/Paul1593/FnCal/releases/download/mcp-skill-v${SKILL_VER}/FnCal-MCP-Skill-${SKILL_VER}.zip`);
+    expect(text).toContain(`mcp-skill-v${SKILL_VER}`);
+    expect(text).toContain(`FnCal-MCP-Skill-${SKILL_VER}.zip`);
+    // 0.9.9（P3）：占位协议跟随页面协议，这里只断言占位符存在。
+    expect(text).toMatch(/https?:\/\/<你的地址>\/mcp/);
     expect(text).toContain('Bearer <你的令牌>');
     expect(text).toContain('list_calendars');
     // 末行备用：GitHub 两条原地址
     expect(lines[5]).toMatch(/^（Gitee 打不开时改用 GitHub：/);
     expect(lines[5]).toContain('https://raw.githubusercontent.com/PaulCAI1593/FnCal/main/skills/fncal-mcp/SKILL.md');
-    expect(lines[5]).toContain('https://github.com/PaulCAI1593/FnCal/releases/download/mcp-skill-v0.8.40/FnCal-MCP-Skill-0.8.40.zip');
+    expect(lines[5]).toContain(`https://github.com/PaulCAI1593/FnCal/releases/download/mcp-skill-v${SKILL_VER}/FnCal-MCP-Skill-${SKILL_VER}.zip`);
     // Gitee 用户名不得写成 GitHub 的 PaulCAI1593
     expect(SKILL_PACKAGE.giteeSkillMd).toContain('gitee.com/Paul1593/');
     expect(SKILL_PACKAGE.giteeDownload).toContain('gitee.com/Paul1593/');
@@ -168,11 +171,16 @@ describe('0.8.43 · AI 页「技能配置 Prompt」', () => {
   });
 
   it('版本串只有 SKILL_PACKAGE 一处来源', () => {
-    const hits = settingsSource.match(/mcp-skill-v0\.8\.40/g) || [];
-    expect(hits).toHaveLength(1);
-    expect(settingsSource).toContain("version: '0.8.40'");
-    // 文件名也只写一处，四个链接里不再各写一遍
-    expect(settingsSource.match(/FnCal-MCP-Skill-0\.8\.40\.zip/g) || []).toHaveLength(1);
+    // 0.9.4：不写死版本号——源码里的 tag、文件名与 version 必须同一版，且等于运行时常量。
+    const tagHits = settingsSource.match(/mcp-skill-v\d+\.\d+\.\d+/g) || [];
+    expect(tagHits).toHaveLength(1);
+    const fileHits = settingsSource.match(/FnCal-MCP-Skill-\d+\.\d+\.\d+\.zip/g) || [];
+    expect(fileHits).toHaveLength(1);
+    expect(tagHits[0]).toBe(`mcp-skill-v${SKILL_VER}`);
+    expect(fileHits[0]).toBe(`FnCal-MCP-Skill-${SKILL_VER}.zip`);
+    expect(settingsSource).toContain(`version: '${SKILL_VER}'`);
+    expect(SKILL_PACKAGE.giteeDownload).toContain(`mcp-skill-v${SKILL_VER}/FnCal-MCP-Skill-${SKILL_VER}.zip`);
+    expect(SKILL_PACKAGE.githubDownload).toContain(`mcp-skill-v${SKILL_VER}/FnCal-MCP-Skill-${SKILL_VER}.zip`);
     expect(Object.isFrozen(SKILL_PACKAGE)).toBe(true);
     // 四个链接字段都在
     for (const key of ['giteeSkillMd', 'giteeDownload', 'githubSkillMd', 'githubDownload']) {

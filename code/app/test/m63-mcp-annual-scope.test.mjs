@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 0.8.28（总监 m01069 ①② + 补一条口径）：MCP 年度总结与网页同口径。
+ * 0.8.28（①② + 补一条口径）：MCP 年度总结与网页同口径。
  *
  * 覆盖断言：
  *   (a) `settings.weekStartsOn = 1` → MCP 模型 `weekStartsOn = 1`、月份表头从周一起；
@@ -11,7 +11,7 @@
  *   (f) 该场景下两边结果「预期不同」，不参与 (d) 的一致性对照；
  *   另：`list_calendars` 对被开关关掉但仍可读的日历返回 `visible: false`（不隐藏、不报错）。
  *
- * 运行：在 `projects/FnCal/code` 下 `node app/test/m63-mcp-annual-scope.test.mjs`。
+ * 运行：在 `仓库根` 下 `node app/test/m63-mcp-annual-scope.test.mjs`。
  */
 
 import fs from 'node:fs';
@@ -284,7 +284,7 @@ writeSettings({ weekStartsOn: 1, visibleCalendarIds: [], accentColor: '#123456' 
   ok('文案里不出现「无权限 / N 个日历」这类暴露', !String(review.model.total).includes('无权限'));
 }
 
-/* ------------------- (g)–(n) 0.8.28：点名日历（总监 m01288） ------------------- */
+/* ------------------- (g)–(n) 0.8.28：点名日历 ------------------- */
 
 /* (g) 点名一个可读日历 → 只统计它 */
 writeSettings({ weekStartsOn: 1, visibleCalendarIds: [], accentColor: '#123456' });

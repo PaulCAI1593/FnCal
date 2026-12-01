@@ -1,3 +1,9 @@
+/*
+ * 0.9.15 任务 E 改动（派单 m00294；规格 §2.2-1）：emoji 输入框不再挂
+ * `.tag-editor__emoji-input`（该类只为 `max-width:280px` 存在，已整条删除）。
+ * 本文件原按该类定位输入框的位置改为按 `aria-label="Emoji"` / `aria-label="名称"` 定位，
+ * 断言的意图与数值一行未改。
+ */
 /**
  * 0.7.0 标签系统（前端）。
  *
@@ -194,7 +200,7 @@ describe('0.7.0 B 设置 →「标签」页', () => {
     expect(grid).toHaveLength(40);
     expect(grid.slice(0, 24).map((btn) => btn.dataset.emoji)).toEqual(TAG_EMOJI_CHOICES);
     grid[0].click();
-    expect(document.querySelector('.tag-editor__emoji-input').value).toBe(TAG_EMOJI_CHOICES[0]);
+    expect(document.querySelector('.tag-editor input[aria-label="Emoji"]').value).toBe(TAG_EMOJI_CHOICES[0]);
   });
 
   it('保存新标签：调 store.createTag；空名称行内报错且不关框', async () => {
@@ -213,7 +219,7 @@ describe('0.7.0 B 设置 →「标签」页', () => {
     expect(modal.querySelector('.tag-editor__error').textContent).toBe(zhCN['settings.tags.emptyName']);
     expect(tagsApi.create).not.toHaveBeenCalled();
 
-    modal.querySelector('.tag-editor input:not(.tag-editor__emoji-input)').value = '新标签';
+    modal.querySelector('.tag-editor input[aria-label="名称"]').value = '新标签';
     save().click();
     await vi.waitFor(() => expect(tagsApi.create).toHaveBeenCalledTimes(1));
     form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -229,7 +235,7 @@ describe('0.7.0 B 设置 →「标签」页', () => {
     page.page.querySelector('.tag-page__create').click();
 
     const modal = document.querySelector('.tag-editor');
-    modal.querySelector('.tag-editor input:not(.tag-editor__emoji-input)').value = '水果';
+    modal.querySelector('.tag-editor input[aria-label="名称"]').value = '水果';
     [...modal.querySelectorAll('button')]
       .find((b) => b.textContent === zhCN['settings.tags.save'])
       .click();

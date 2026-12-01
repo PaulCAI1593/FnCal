@@ -11,6 +11,7 @@
  * non-blocking with an Undo toast rather than a confirm dialog.
  */
 import { el, clear, linkify } from './dom.js';
+import { switchNode } from './switch-field.js';
 import { icon } from './icons.js';
 // 0.7.0：详情卡标题前显示「emoji 名称」；注册表镜像由 store.loadTags() 维护。
 import { categoryTagName, tagCategoryLabel, tagForRecord, tagDisplayName, titleWithoutTagEmoji } from './store.js';
@@ -57,8 +58,15 @@ import {
   tzLabel,
   tzOffsetLabel,
 } from './date-utils.js';
+// 0.9.0（用户「附件总归对应一个日程」）：附件按某一次挂；列表、上传、删除走这几个封装。
+import { attachmentUrl, copyAttachmentsFromFolder, deleteAttachment, getAttachmentUsage, getInstanceAttachmentSettings, listAttachments, testFolder, uploadAttachment } from './api-client.js';
+import { openAttachmentViewer } from './attachment-viewer.js';
+// 0.9.1（任务书 §三·六 D）：绑定 NAS 文件夹时用的是只读浏览层。
+import { openFolderBrowser } from './folder-browser.js';
 import { createTimeField, ownsEscape } from './time-field.js';
-import { closeDatePopover, openDatePopover } from './date-popover.js';
+// 0.9.25（R24）：全站日期唯一入口。
+import { createDateFieldButton } from './date-field.js';
+import { closeDatePopover } from './date-popover.js';
 // 0.8.36：任务重复的推进判断（与 store.toggleTask 同一口径）。
 import { taskRepeats } from './task-repeat.js';
 // 0.8.39：农历系列的「第 N 次」按现存实例编号，槽位毫秒与展开函数同一份算法。
@@ -69,15 +77,13 @@ import { lunarSlotMs } from './lunar-repeat.js';
 import {
   LUNAR_RULE_MONTHLY,
   LUNAR_RULE_YEARLY,
-  lunarDayLabel,
-  lunarMonthLabel,
   lunarMonthlyDates,
   lunarYearlyDates,
   solarToLunar,
 } from './lib/lunar-core.js';
 import { t } from '../i18n/index.js';
 import { initKeyboardInset, keyboardState, onKeyboardChange } from './keyboard-inset.js';
-// 0.7.22（总监 m00…）：标签下拉 / 分组下拉改成浮层，避开弹窗正文的滚动裁剪。
+// 0.7.22（m00…）：标签下拉 / 分组下拉改成浮层，避开弹窗正文的滚动裁剪。
 import { createFloatingLayer } from './floating-layer.js';
 
 // 0.5.13：应用一起来就挂可视视口监听（键盘开合 → --vv-* 变量 + html.kb-open）。
@@ -98,7 +104,7 @@ export function createEventModal({
   onHolidaySettings = null,
 }) {
   let scrim = null;
-  // 0.7.22（总监 m00…）：本次打开期间标签下拉浮层的收尾函数；关窗时调用，
+  // 0.7.22（m00…）：本次打开期间标签下拉浮层的收尾函数；关窗时调用，
   // 避免 body 上留下 `.editor__tag-list` 孤儿节点。
   let closeTagListFloat = null;
   // 0.5.13：弹窗打开期间订阅可视视口变化（键盘开合），关闭时退订。
@@ -116,6 +122,25 @@ export function createEventModal({
   let meeting = null; // the meeting link on this event { url, code? }, or null
   let openedMeetingJson = 'null'; // the link as shown at open, to detect a change on save
   let selfRemoved = false; // the user took themself off the list — don't re-add this open
+  // 0.9.0：附件行状态（列表来自服务端，只缓存本次打开的结果）。
+  let attachItems = [];
+  let attachTotalBytes = 0;
+  // 0.9.1：附件放哪儿（app 应用内 / library NAS 附件库 / linked 绑定文件夹）。
+  let attachStorage = 'app';
+  let attachBusy = false;
+  // 0.9.18 N2：从 NAS 选文件时是服务端复制（没有字节进度），只报本轮要复制的文件数。
+  let attachCopyCount = 0;
+  let attachRequestSeq = 0;
+  // 0.9.2 §8.5.2：本次上传的进度与取消句柄（一次可多选文件，逐个上传）。
+  let attachUpload = null;
+  let attachRel = '';
+  let attachParentRel = null;
+  // 0.9.15 任务 C（规格 1）：B 态一次列出全树——来源行、分组、网格展开开关。
+  let attachFolder = '';
+  let attachTotal = 0;
+  let attachTruncated = false;
+  let attachRecursiveDone = false;
+  let attachShowAll = false;
   // 当前账号的邮箱，用于在参与者列表里识别「我」。由后端 /api/v1/me 提供，
   // 没有则留空（不弹任何权限框）。
   let selfEmail =
@@ -140,6 +165,8 @@ export function createEventModal({
   let lastFocused = null;
   let onCloseCb = null; // caller cleanup to run when this modal closes (e.g. remove a create preview)
   let viewing = false; // true while the read-only details card (not the editor) is up
+  // 0.9.29：详情卡用这个序号作废过期的打开/刷新（等附件列表期间又开了别的日程）。
+  let viewOpenSeq = 0;
   // 0.2.0（B2）：事件/任务所属日历。'' 表示后端不支持多日历（旧部署），此时不渲染日历下拉。
   let calendarId = '';
   // 0.3.9：系列事件打开时的原始日历（出现对象不带 calendarId，日历挂在 master 上）。
@@ -152,6 +179,14 @@ export function createEventModal({
   // 0.7.0：标签控件建在 BuildForm() 里（跟着表单生命周期），保存与回填在工厂层用到，
   // 所以由 BuildForm() 结束时把三个入口挂到这里；未建表单时为 null。
   let formApi = null;
+  // 0.9.1（任务书 §三·六 D）：编辑器与详情卡都要读绑定目录，所以挂在工厂层
+  // （BuildForm 里只建控件、把渲染器挂到这里，退出表单后仍可调用）。
+  let boundFolder = '';
+  let boundFolderAccess = null;
+  let renderFolderRow = () => {};
+  // 0.9.16 B7（用户；规格 §2.3）：附件来源两态。绑定文件夹存在时默认 B 态，
+  // 其余默认 A 态；切换只切显示，不自动删附件、不自动解绑（裁定 3/4）。
+  let attachMode = 'files';
   const OOO_COLOR = 'graphite';
 
   /** 后端是否提供多日历 API（旧部署/测试替身没有，日历下拉整个不出现）。 */
@@ -222,7 +257,7 @@ export function createEventModal({
   function syncCalendarField() {
     if (!fields.calendarTrigger) return;
     const cal = currentCalendar();
-    // 0.7.2（m01416 用户）：编辑器保留「我的日历」兜底，不再显示「已删除的日历」
+    // 0.7.2（用户）：编辑器保留「我的日历」兜底，不再显示「已删除的日历」
     // 这一项；记录级 calendarId 损坏交给 设置 → 数据 → 检查数据 修复。
     fields.calendarDot.style.background = cal ? colorHex(cal.color) : 'transparent';
     fields.calendarName.textContent = cal ? cal.displayName : '';
@@ -305,7 +340,7 @@ export function createEventModal({
           click: () => pickCalendar(cal.id),
         },
       }, [
-        el('span', { class: 'chip__dot', style: { background: colorHex(cal.color) } }),
+        el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } }),
         el('span', { class: 'cal-select__label', text: cal.displayName }),
         selected ? el('span', { class: 'cal-select__check', html: icon('check', { size: 'sm' }) }) : null,
       ]);
@@ -494,68 +529,29 @@ export function createEventModal({
    * `<input type="date">`，是整个编辑器的**公历真值**（校验 / 保存 / .ics /
    * CalDAV 全部沿用旧管线，一行未改）。
    */
+  // 0.9.25（R24）：开关外壳仍是 `span.switch`（外层是 `label.inline-field`，
+  // 不再套一层 label），结构测试与样式选择器都按这个形状。
+  function switchShell(input) {
+    const node = switchNode(input);
+    return el('span', { class: 'switch' }, [...node.childNodes]);
+  }
+
   function createDateField(label) {
-    const input = el('input', {
-      class: 'editor__date-native',
-      type: 'date',
-      'aria-label': label,
-      tabindex: '-1',
-    });
-    const main = el('span', { class: 'editor__date-main' });
-    const sub = el('span', { class: 'editor__date-sub' });
-    const trigger = el(
-      'button',
-      {
-        class: 'editor__date-btn',
-        type: 'button',
-        'aria-label': label,
-        on: {
-          click: () =>
-            openDatePopover({
-              anchor: trigger,
-              value: input.value,
-              lunar: dateFieldLunar,
-              weekStartsOn: (store.getSettings() || {}).weekStartsOn,
-              onPick: (next) => {
-                if (next === input.value) return;
-                input.value = next;
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-              },
-            }),
-        },
+    // 0.9.25（R24）：日期字段统一走 date-field.js，这里只传编辑器类名与农历态。
+    const field = createDateFieldButton({
+      ariaLabel: label,
+      lunar: () => dateFieldLunar,
+      subText: 'solar',
+      weekStartsOn: () => (store.getSettings() || {}).weekStartsOn,
+      classNames: {
+        node: 'editor__date-field',
+        btn: 'editor__date-btn',
+        main: 'editor__date-main',
+        sub: 'editor__date-sub',
+        native: 'editor__date-native',
       },
-      [main, sub],
-    );
-    const node = el('div', { class: 'editor__date-field' }, [trigger, input]);
-
-    /** 公历真值 → 字段文案（0.2.20 E7：两态同结构，农历 = 年+月+日、不加前缀）。 */
-    function sync() {
-      const date = input.value ? fromDateTimeInputs(input.value, '00:00') : null;
-      const parts = date && !Number.isNaN(date.getTime()) ? solarToLunar(date.getTime()) : null;
-      if (!parts) {
-        main.textContent = '';
-        sub.textContent = '';
-      } else if (dateFieldLunar) {
-        main.textContent = t('editor.dateTitle.lunarFull', {
-          year: parts.year,
-          month: lunarMonthLabel(parts.month, parts.leap),
-          day: lunarDayLabel(parts.day),
-        });
-        sub.textContent = `${String(date.getMonth() + 1).padStart(2, '0')}/${String(
-          date.getDate(),
-        ).padStart(2, '0')}`;
-      } else {
-        main.textContent = t('editor.dateTitle.solarFull', {
-          year: date.getFullYear(),
-          month: date.getMonth() + 1,
-          day: date.getDate(),
-        });
-        sub.textContent = '';
-      }
-    }
-
-    sync();
-    return { node, input, sync };
+    });
+    return { node: field.node, input: field.input, sync: field.sync };
   }
 
   function buildForm() {
@@ -615,7 +611,7 @@ export function createEventModal({
       fields.tagList,
     ]);
 
-    // 0.7.22（总监 m00…，用户「筛选面板里的标签下拉被裁剪」同批排查）：编辑器标签
+    // 0.7.22（m00…，用户「筛选面板里的标签下拉被裁剪」同批排查）：编辑器标签
     // 下拉原来也挂在 `.modal__body` 的滚动容器里，标签多时同样会被裁掉；
     // 这里一并改成浮层（挂 body、fixed、按按钮 rect 定位），键盘与 aria 不动。
     // 最小宽度沿用旧 CSS 的 200px：触发器只有 32×32，按它算宽度会把标签名挤没。
@@ -837,7 +833,7 @@ export function createEventModal({
     // --- Calendar（0.2.0 B2，事件/任务所属日历） ---
     // 触发器：色点 + 日历名 + ▾；展开列表 role=listbox，方向键移动、Enter 选中、
     // Esc 关闭（规范 v0.1.1 §6/§37–§41）。
-    fields.calendarDot = el('span', { class: 'chip__dot' });
+    fields.calendarDot = el('span', { class: 'cal-select__dot' });
     fields.calendarName = el('span', { class: 'cal-select__name' });
     fields.calendarTrigger = el('button', {
       class: 'cal-select__trigger',
@@ -921,22 +917,21 @@ export function createEventModal({
       'aria-label': t('editor.lunar'),
     });
     fields.lunarToggle.addEventListener('change', () => setLunarMode(fields.lunarToggle.checked));
+    // 0.9.9（P5-4）：这一行是表单内的 `role="status"` 行内说明，不是气泡；只在开始
+    // 日期的农历解析失败时出现（`startLunar()` 为空：日期超出农历年表 1900–2100，
+    // 或字段还不完整）。0.9.8 界面验证里看到的「1 次」即属正常出现，不重复弹出。
     fields.lunarStatus = el('p', {
       class: 'cal-hint',
       role: 'status',
       style: { display: 'none' },
       text: t('editor.lunarOutOfRange'),
     });
-    fields.lunarRow = el('div', { class: 'field' }, [
+    // 0.8.42：与「全天」行同构（`label.inline-field` = 标签列 + 控件列）。原先外面套
+    // `.field`，窄屏 `.modal--editor .field` 收成一列，标签与开关就上下堆叠了。
+    // 提示行不再放在行内，改由表单主体紧跟本行插入，显示切换仍在 syncLunarStatus。
+    fields.lunarRow = el('label', { class: 'inline-field', style: { cursor: 'pointer' } }, [
       el('span', { class: 'field__label', text: t('editor.lunar') }),
-      el('label', { class: 'inline-field', style: { cursor: 'pointer' } }, [
-        el('span', { class: 'switch' }, [
-          fields.lunarToggle,
-          el('span', { class: 'switch__track' }),
-          el('span', { class: 'switch__thumb' }),
-        ]),
-      ]),
-      fields.lunarStatus,
+      el('span', { class: 'switch' }, [...switchNode(fields.lunarToggle).childNodes]),
     ]);
 
     // --- All-day switch ---
@@ -945,22 +940,14 @@ export function createEventModal({
     fields.allDay = el('input', { type: 'checkbox', role: 'switch', 'aria-label': t('editor.allDay') });
     const allDayRow = el('label', { class: 'inline-field', style: { cursor: 'pointer' } }, [
       el('span', { class: 'field__label', text: t('editor.allDay') }),
-      el('span', { class: 'switch' }, [
-        fields.allDay,
-        el('span', { class: 'switch__track' }),
-        el('span', { class: 'switch__thumb' }),
-      ]),
+      el('span', { class: 'switch' }, [...switchNode(fields.allDay).childNodes]),
     ]);
 
     // --- Completed switch (task mode only) ---
     fields.doneToggle = el('input', { type: 'checkbox', role: 'switch', 'aria-label': t('editor.done') });
     fields.doneRow = el('label', { class: 'inline-field', style: { cursor: 'pointer', display: 'none' } }, [
       el('span', { class: 'field__label', text: t('editor.done') }),
-      el('span', { class: 'switch' }, [
-        fields.doneToggle,
-        el('span', { class: 'switch__track' }),
-        el('span', { class: 'switch__thumb' }),
-      ]),
+      el('span', { class: 'switch' }, [...switchNode(fields.doneToggle).childNodes]),
     ]);
 
     // --- Start / end ---
@@ -979,7 +966,7 @@ export function createEventModal({
     // 0.7.7（用户「时和分，分成两列选择」）：时间下拉改成两列（小时 × 5 分钟），
     // 原来的「从开始时间轮转到第二天 + 时长标签」随单列一起取消——两列没有可轮转的
     // 行序，也不再有行内时长位置。开始/结束两个字段现在共用同一套两列选择器。
-    // 0.7.7（总监口径「时长提示保留，改成面板底部一行」）：结束时间面板底部显示
+    // 0.7.7（口径「时长提示保留，改成面板底部一行」）：结束时间面板底部显示
     // 「距开始 1 小时 30 分钟」/「次日 · …」，日期与时间完全相同或结束日期早于
     // 开始日期时显示红字错误。开始侧只提供值，跨午夜与跨天的判断在 time-field.js。
     fields.endTime = createTimeField({
@@ -1009,13 +996,13 @@ export function createEventModal({
       enhanceSelect(fields.repeat)?.wrapper || fields.repeat,
       // 0.8.36（任务书 §C）：任务没有到期日时重复不可用，原因写在这里。
       (fields.repeatHint = el('span', {
-        class: 'field__label field__hint',
+        class: 'field__label settings__hint',
         style: { display: 'none' },
         text: '',
       })),
       // 0.8.38：农历态没有自定义入口，既有系列的间隔 / 结束日期在这行只读说明。
       (fields.lunarKeptHint = el('span', {
-        class: 'field__label field__hint',
+        class: 'field__label settings__hint',
         style: { display: 'none' },
         text: '',
       })),
@@ -1041,6 +1028,231 @@ export function createEventModal({
       el('span', { class: 'field__label', text: t('editor.label.location') }),
       fields.location,
     ]);
+
+    // --- NAS 文件夹（0.9.1，任务书 §三·六 D）---
+    // 只读绑定：目录内容当附件显示，FnCal 不在里面写任何文件。
+    fields.folderInput = el('input', {
+      class: 'input input--folder',
+      type: 'text',
+      readonly: true,
+      placeholder: t('editor.folderNone'),
+      'aria-label': t('editor.folder'),
+    });
+    fields.folderPick = el('button', {
+      class: 'btn btn--ghost',
+      type: 'button',
+      text: t('editor.folderPick'),
+      on: {
+        click: () => {
+          // 已登录用户才能列目录；服务端按会话鉴权，这里不额外判断。
+          openFolderBrowser({
+            mode: 'pick',
+            path: boundFolder,
+            title: t('editor.folderPick'),
+            onPick: (picked) => {
+              boundFolder = picked;
+              boundFolderAccess = null;
+              // 0.9.17 U2：选完目录后停在「绑定文件夹」态，并清掉上一次的拦截提示；
+              // 新建事件尚未保存时补一句说明，避免看起来「没绑上」。
+              attachMode = 'folder';
+              showAttachSegHint(!current && !isSeriesRecord(current) ? t('editor.folderSaveFirst') : '');
+              renderFolderRow();
+              renderAttachmentRow();
+              // 任务书 §3.2.1：按 fnOS 用户判权；拿不到就显示「未确认」，不默认可写。
+              testFolder(picked)
+                .then((res) => {
+                  // 0.9.18 N1：判定看「是否读到」，不看 degraded。绑定文件夹是只读用途，
+                  // degraded 只表示 ACL 写权限判不了，不表示读不了（服务端 folders.mjs 实证）。
+                  boundFolderAccess = {
+                    ok: !res || res.ok !== false,
+                    readable: res ? res.readable : null,
+                    writable: Boolean(res && res.writable),
+                    degraded: Boolean(res && res.degraded),
+                    message: (res && res.message) || '',
+                  };
+                  renderFolderRow();
+                })
+                .catch(() => {
+                  boundFolderAccess = { ok: false, readable: false, writable: false, degraded: false, message: '' };
+                  renderFolderRow();
+                });
+            },
+          });
+        },
+      },
+    });
+    fields.folderClear = el('button', {
+      // 0.9.17 U9（规格 §6）：解除绑定单独一行、水平居中、危险色（复用 .btn--danger，
+      // 不新造颜色档）；路径输入与「更换文件夹」仍同排。
+      class: 'btn btn--danger attach__unbind',
+      type: 'button',
+      text: t('editor.folderClear'),
+      on: {
+        click: () => {
+          boundFolder = '';
+          boundFolderAccess = null;
+          // 0.9.16 B7（裁定 4）：清除后立即视为未绑定，马上能切回「添加文件」；
+          // 真正的解绑随事件保存生效，未保存关掉编辑器仍还原为已绑定。
+          showAttachSegHint('');
+          renderFolderRow();
+          renderAttachmentRow();
+        },
+      },
+    });
+    // 0.9.1（F.4C 回归）：文件夹提示不能占用 `.attach__hint`——那是附件区的提示节点，
+    // 附件测试与读屏都靠它读「先保存」「上传中」这类状态。
+    fields.folderHint = el('p', { class: 'settings__hint folder-field__hint' });
+    // 0.9.20 D1（用户 2026-11-25 02:41）：原来这里还有一条常驻只读说明，与下面
+    // `editor.folderReadOnly` 同屏重复；合并成一行，由 `folderHint` 承担。
+    fields.folderRow = el('div', { class: 'folder-field__row' }, [
+      fields.folderInput,
+      fields.folderPick,
+    ]);
+    fields.folderUnbindRow = el('div', { class: 'attach__unbind-row' }, [fields.folderClear]);
+
+    renderFolderRow = () => {
+      fields.folderInput.value = boundFolder;
+      fields.folderPick.textContent = boundFolder ? t('editor.folderChange') : t('editor.folderPick');
+      fields.folderClear.hidden = !boundFolder;
+      if (!boundFolder) {
+        fields.folderHint.textContent = t('editor.folderHint');
+      } else if (boundFolderAccess && (boundFolderAccess.ok === false || boundFolderAccess.readable === false)) {
+        fields.folderHint.textContent = t('editor.folderUnreadable');
+      } else {
+        fields.folderHint.textContent = t('editor.folderReadOnly');
+      }
+    };
+    renderFolderRow();
+
+    // --- Attachments (0.9.0) ---
+    // 附件按某一次日程挂：单次事件用它自己的 id，系列某一次用 `<uid>::<recurrenceId>`。
+    fields.attachmentInput = el('input', {
+      class: 'attach__input',
+      type: 'file',
+      multiple: true,
+      hidden: true,
+      accept: '.jpg,.jpeg,.png,.webp,.gif,.pdf,.txt,.mp4,.m4v,.mov,.webm',
+      tabindex: '-1',
+      'aria-hidden': 'true',
+    });
+    // 0.9.17 U1（规格 §1.3）：files 态第一行两枚等宽 .btn —— 左 NAS、右设备；
+    // 原生 file input 常驻隐藏，只由右按钮触发。
+    // 0.9.18 N2（口径 §2 N2）：左按钮改为打开 `mode:'files'` 多选层，确认后由服务端
+    // 按路径把 NAS 文件**复制**成普通附件（不移动、不做引用、不写 X-FNCAL-LINKS）。
+    fields.attachNas = el(
+      'button',
+      { class: 'btn attach-action-btn attach-nas', type: 'button', html: icon('plus') },
+      [t('editor.attachmentNas')],
+    );
+    fields.attachDevice = el(
+      'button',
+      { class: 'btn attach-action-btn attach__add', type: 'button', html: icon('plus') },
+      [t('editor.attachmentDevice')],
+    );
+    // 兼容旧名：既有逻辑与用例用 attachmentAdd 指设备入口。
+    fields.attachmentAdd = fields.attachDevice;
+    fields.attachActions = el('div', { class: 'attach-actions' }, [
+      fields.attachNas,
+      fields.attachDevice,
+    ]);
+    // tabindex=-1：滑块拦下切换时把焦点送到列表（0.9.16 B7 规格 §4），
+    // 不进 Tab 序列，读屏仍按列表语义读。
+    fields.attachmentList = el('ul', { class: 'attach__list', tabindex: '-1' });
+    // 0.9.2 §8.5.2：进度条 + 已传/总字节 + 取消。390 宽时整行换行，不撑破。
+    fields.attachmentBarFill = el('span');
+    fields.attachmentProgressText = el('span', { class: 'attach__progress-text' });
+    fields.attachmentCancel = el('button', {
+      class: 'btn btn--ghost attach__cancel',
+      type: 'button',
+      text: t('editor.attachmentCancel'),
+    });
+    fields.attachmentProgress = el('div', { class: 'attach__progress', style: { display: 'none' } }, [
+      el('div', { class: 'attach__bar' }, [fields.attachmentBarFill]),
+      fields.attachmentProgressText,
+      fields.attachmentCancel,
+    ]);
+    fields.attachmentCancel.addEventListener('click', () => {
+      if (attachUpload) attachUpload.controller.abort();
+    });
+    fields.attachmentHint = el('p', { class: 'attach__hint' });
+    fields.attachmentFrom = el('p', { class: 'attach__from', hidden: true });
+    fields.attachmentQuota = el('p', { class: 'attach__quota' });
+    // 0.9.20 A1（用户 2026-11-25 03:05）：附件在编辑器里不再常驻「不随 .ics 导出」，
+    // 这句移到设置→附件（`settings.attachmentStorage.exportHint`）。
+    // 九条增量第 6 条：一行说清附件在哪儿（应用内 / 库 / 关联）。
+    fields.attachmentStorage = el('p', { class: 'attach__note attach__storage' });
+    // 0.9.16 B7（用户；规格 §2.1）：附件来源滑块。两段等宽，role=radiogroup，
+    // ←/→ 在段间换；原生 button 自带 Tab / Enter / Space。
+    const segBtn = (mode, key) =>
+      el('button', {
+        // 规格 §1/§2 的类名是单数：--file / --folder（数据模式的键仍是 files/folder）。
+        class: `segmented__btn attachment-mode__btn--${mode === 'files' ? 'file' : 'folder'}`,
+        type: 'button',
+        role: 'radio',
+        'aria-checked': 'false',
+        dataset: { mode },
+        text: t(key),
+        on: { click: () => switchAttachMode(mode) },
+      });
+    fields.attachSegFiles = segBtn('files', 'editor.attachmentSegFiles');
+    fields.attachSegFolder = segBtn('folder', 'editor.attachmentSegFolder');
+    fields.attachSeg = el(
+      'div',
+      {
+        class: 'segmented attachment-mode',
+        role: 'radiogroup',
+        'aria-label': t('editor.attachmentSource'),
+      },
+      [fields.attachSegFiles, fields.attachSegFolder],
+    );
+    fields.attachSeg.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const next = attachMode === 'files' ? 'folder' : 'files';
+      switchAttachMode(next);
+      (next === 'files' ? fields.attachSegFiles : fields.attachSegFolder).focus();
+    });
+    // 修订版规格 §5：行内 div[role=alert]，不用 toast、不用 status。
+    fields.attachSegHint = el('div', { class: 'attachment-mode__error', role: 'alert', hidden: true });
+
+    fields.attachFilesPane = el('div', { class: 'attach__pane attach__pane--files' }, [
+      fields.attachmentInput,
+      fields.attachActions,
+      fields.attachmentProgress,
+      // 0.9.15 任务 C（规格 1 §3）：B 态来源行，列表之前；A 态隐藏。
+      fields.attachmentFrom,
+      fields.attachmentList,
+      fields.attachmentHint,
+      fields.attachmentQuota,
+      // 0.9.20 A1：`.attach__note` 第一条不再固定是「不随 .ics 导出」，只留附件位置状态行。
+      fields.attachmentStorage,
+    ]);
+    fields.attachFolderPane = el(
+      'div',
+      { class: 'attach__pane attach__pane--folder', hidden: true },
+      [fields.folderRow, fields.folderHint, fields.folderUnbindRow],
+    );
+    fields.attachmentRow = el('div', { class: 'field' }, [
+      el('span', { class: 'field__label', text: t('editor.attachment') }),
+      fields.attachSeg,
+      fields.attachSegHint,
+      fields.attachFilesPane,
+      fields.attachFolderPane,
+    ]);
+    // 编辑整系列时不挂附件（用户 2026-11-19）：只提示去某一次上挂。
+    fields.attachmentSeriesHint = el('p', {
+      class: 'attach__series',
+      text: t('editor.attachmentSeries'),
+      style: { display: 'none' },
+    });
+    // 选择文件只走一个入口：NAS = 多选层（服务端复制），设备 = 原生 file input。
+    fields.attachNas.addEventListener('click', () => {
+      void pickNasFiles();
+    });
+    fields.attachDevice.addEventListener('click', () => fields.attachmentInput.click());
+    fields.attachmentInput.addEventListener('change', () => {
+      void handleAttachmentUpload();
+    });
 
     // 0.7.7（用户「名称和地点能选之前写过的」）：候选只从本地快照里取，不请求接口。
     // 标题取事件与任务的标题（比较时去掉开头的标签 emoji，填入的仍是原样），
@@ -1180,7 +1392,7 @@ export function createEventModal({
 
     // --- Buttons ---
     fields.deleteBtn = el('button', {
-      class: 'btn btn--danger',
+      class: 'btn btn--danger-outline',
       type: 'button',
       html: icon('trash', { size: 'sm' }) + `<span>${t('common.delete')}</span>`,
       on: { click: handleDelete },
@@ -1219,6 +1431,7 @@ export function createEventModal({
         fields.titleField,
         fields.calendarField,
         fields.lunarRow,
+        fields.lunarStatus,
         allDayRow,
         startRow,
         fields.endRow,
@@ -1237,6 +1450,10 @@ export function createEventModal({
           el('span', { class: 'field__label', text: t('editor.colorLabel') }),
           fields.swatches,
         ]),
+        // 0.9.13（用户 2026-11-23 第②条）：附件与文件夹移到颜色字段之后。
+        // 0.9.16 B7（用户）：两者合并成一块「附件」，用顶部滑块选来源。
+        fields.attachmentRow,
+        fields.attachmentSeriesHint,
       ]),
       // 0.2.16（A2）：412 的两条出口放在保存按钮上方——就地可操作，不必找别处。
       (fields.conflict = el(
@@ -1334,7 +1551,7 @@ export function createEventModal({
       fields[k].addEventListener('change', () => {
         // 0.7.7：结束时间底行时长依赖开始侧与结束日期，任一 change 都要重算。
         fields.endTime.refreshSpan();
-        // 0.7.7（总监「即时行内错误」）：结束与开始完全相同、或结束日期早于开始
+        // 0.7.7（「即时行内错误」）：结束与开始完全相同、或结束日期早于开始
         // 日期时立刻报出来，不用等到保存；同一天里早于开始是「次日」，不算错。
         const problem = timeOrderProblem();
         const timeProblem =
@@ -2128,6 +2345,8 @@ export function createEventModal({
       title: fields.title.value.trim() || (isOoo ? t('editor.ooo.defaultTitle') : ''),
       description: fields.description.value.trim(),
       location: fields.location.value.trim(),
+      // 只读绑定的 NAS 文件夹；空 = 不绑定。服务端写 X-FNCAL-FOLDER。
+      folder: boundFolder || null,
       start: start.getTime(),
       end: end.getTime(),
       allDay,
@@ -2580,7 +2799,603 @@ export function createEventModal({
     }
   }
 
+  /* ----------------------------------------- 0.9.0 附件（挂某一次日程） */
+
+  // 0.9.9（P5）：上限以实例附件设置为准（`listAttachments` 在 NAS 附件库分支会带回
+  // `limits`，应用内分支不带，所以另取一次实例设置）。
+  // 0.9.34 R63（用户 2026-11-26）：删掉写死的 40 MB / 20 MB 兜底——取不到服务端值就
+  // 显示「—」，不再编一个数字；总量开关关掉仍显示「不限」（那是语义，不是兜底）。
+  const BYTES_PER_MB = 1024 * 1024;
+  let attachLimits = null;
+
+  /** 0.9.30 R56：日程总量上限可以关掉。关掉时服务端把 maxEventBytes 序列化成 null
+      （Infinity 进不了 JSON），或直接在 values 里带 attachmentEventLimitEnabled:false。
+      两种情况都记成「该维度不限」，不许回落到写死的 40 MB。 */
+  function isUnlimitedEventLimit(fromList, values) {
+    if (values && values.attachmentEventLimitEnabled === false) return true;
+    return Boolean(fromList)
+      && Object.prototype.hasOwnProperty.call(fromList, 'maxEventBytes')
+      && fromList.maxEventBytes === null;
+  }
+
+  /** 把「列表回包的 limits」与「实例设置 values」归一成同一份字节上限。 */
+  function mergeAttachLimits(fromList, values) {
+    const listEvent = Number(fromList && fromList.maxEventBytes);
+    const listFile = Number(fromList && fromList.maxFileBytes);
+    const eventMB = Number(values && values.attachmentEventLimitMB);
+    const fileMB = Number(values && values.attachmentFileLimitMB);
+    const fileLimitOn = !values || values.attachmentFileLimitEnabled !== false;
+    const eventUnlimited = isUnlimitedEventLimit(fromList, values);
+    const eventBytes = eventUnlimited ? 0 : listEvent > 0 ? listEvent : eventMB > 0 ? eventMB * BYTES_PER_MB : 0;
+    const fileBytes = listFile > 0 ? listFile : fileLimitOn && fileMB > 0 ? fileMB * BYTES_PER_MB : 0;
+    const merged = {};
+    if (eventUnlimited) merged.eventUnlimited = true;
+    else if (eventBytes > 0) merged.maxEventBytes = eventBytes;
+    if (fileBytes > 0) merged.maxFileBytes = fileBytes;
+    // 关掉单文件上限：任何单个文件都不可能超过每条上限，按它显示才不是 0。
+    if (fileBytes <= 0 && !fileLimitOn && eventBytes > 0) merged.maxFileBytes = eventBytes;
+    return Object.keys(merged).length ? merged : null;
+  }
+
+  /** 日程总量上限（字节）：null = 该维度不限；undefined = 取不到服务端值（界面显示「—」）。 */
+  function attachTotalLimitBytes() {
+    if (attachLimits && attachLimits.eventUnlimited) return null;
+    const n = Number(attachLimits && attachLimits.maxEventBytes);
+    return n > 0 ? n : undefined;
+  }
+
+  /** 单文件上限（字节）：0 = 没有可显示的上限；undefined = 取不到服务端值。 */
+  function attachFileLimitBytes() {
+    const total = attachTotalLimitBytes();
+    const n = Number(attachLimits && attachLimits.maxFileBytes);
+    if (n > 0) return total === null || total === undefined ? n : Math.min(n, total);
+    if (total === null) return 0;
+    if (total === undefined) return undefined;
+    // 关掉「单文件上限」时按每条上限理解：任何单个文件都不可能超过总量。
+    return total;
+  }
+
+  function formatAttachmentBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  // 覆盖实例不带 calendarId（跟随系列），所以这里回落到主事件的日历。
+  function attachmentCalendarId(event) {
+    if (!event) return '';
+    if (event.calendarId) return event.calendarId;
+    if (event.seriesId) {
+      const master = store.getEvent(event.seriesId);
+      if (master && master.calendarId) return master.calendarId;
+    }
+    return calendarId || '';
+  }
+
+  function isSeriesRecord(event) {
+    return Boolean(
+      event && !String(event.id || '').includes('::') && (event.recurrence || event.lunarRule),
+    );
+  }
+
+  // 三态键：单次 `<uid>`；系列某一次 `<uid>::<recurrenceId>`；系列主记录返回空串。
+  function attachmentKeyOf(event) {
+    if (!event || !event.id) return '';
+    const id = String(event.id);
+    if (id.includes('::')) return id;
+    // 0.9.2：任务也挂附件，重复任务同样用 uid（完成时推进到期日，附件不搬）。
+    if (event.isTask) return id;
+    if (event.recurrence || event.lunarRule) return '';
+    return id;
+  }
+
+  function attachmentFileName(item) {
+    return item && typeof item.name === 'string' && item.name ? item.name : 'file';
+  }
+
+  function isImageMime(mime) {
+    return typeof mime === 'string' && /^image\//.test(mime);
+  }
+
+  function attachmentCountText() {
+    const used = formatAttachmentBytes(attachTotalBytes);
+    const total = attachTotalLimitBytes();
+    if (total === null) {
+      return t('editor.attachmentQuotaUnlimited', { used });
+    }
+    // 0.9.34 R63：取不到服务端限额时不显示假数字，用「—」占位。
+    if (total === undefined) {
+      return t('editor.attachmentQuotaUnknown', { used });
+    }
+    return t('editor.attachmentQuota', {
+      used,
+      total: formatAttachmentBytes(total),
+    });
+  }
+
+  // 0.9.15 任务 C（规格 1 §3–§5）：B 态递归同屏——来源行、子目录分组、多图网格。
+  const ATTACH_GRID_MIN = 10;
+  const ATTACH_GRID_FIRST = 12;
+  const attachGroupCollator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+
+  function parentRelOf(item) {
+    if (item && typeof item.parentRel === 'string') return item.parentRel;
+    const rel = item && typeof item.rel === 'string' ? item.rel : '';
+    const cut = rel.lastIndexOf('/');
+    return cut > 0 ? rel.slice(0, cut) : '';
+  }
+
+  function attachmentGroups(files) {
+    const byParent = new Map();
+    for (const item of files) {
+      const parent = parentRelOf(item);
+      if (!byParent.has(parent)) byParent.set(parent, []);
+      byParent.get(parent).push(item);
+    }
+    const parents = Array.from(byParent.keys()).sort((a, b) => {
+      if (a === b) return 0;
+      if (a === '') return -1;
+      if (b === '') return 1;
+      return attachGroupCollator.compare(a, b);
+    });
+    return parents.map((parent) => ({ parent, items: byParent.get(parent) }));
+  }
+
+  function attachmentGroupLabel(parent) {
+    return parent ? `${parent}/` : t('editor.attachmentRoot');
+  }
+
+  /** 遍历序 = 分组顺序 → 组内图片在前、非图片在后；预览层序号与翻页都按这个序。 */
+  function attachmentOrderedFiles(groups) {
+    const out = [];
+    for (const group of groups) {
+      out.push(...group.items.filter((item) => isImageMime(item.mime)));
+      out.push(...group.items.filter((item) => !isImageMime(item.mime)));
+    }
+    return out;
+  }
+
+  function openViewerAt(files, item) {
+    const index = files.indexOf(item);
+    // 0.9.15 任务 C（规格 1 §6.3）：B 态（绑定文件夹只读）由调用方标记；API 条目也带 storage。
+    openAttachmentViewer({
+      items: files,
+      index: index < 0 ? 0 : index,
+      readOnly: attachStorage === 'linked',
+    });
+  }
+
+  function attachmentThumb(item, files) {
+    const name = attachmentFileName(item);
+    return el('button', {
+      class: 'attach__thumb',
+      type: 'button',
+      'data-id': item.id,
+      title: item.rel || name,
+      'aria-label': name,
+      on: { click: () => openViewerAt(files, item) },
+    }, [el('img', { src: attachmentUrl(item.id), alt: name, loading: 'lazy' })]);
+  }
+
+  function attachmentFileRow(item, linkedRead, files) {
+    return el('li', { class: 'attach__item' }, [
+      el('span', { class: 'attach__icon', html: icon('download') }),
+      el('button', {
+        class: 'btn btn--ghost attach__name attach__open',
+        type: 'button',
+        text: attachmentFileName(item),
+        title: item.rel || attachmentFileName(item),
+        on: { click: () => openViewerAt(files, item) },
+      }),
+      el('span', { class: 'attach__size', text: formatAttachmentBytes(item.bytes) }),
+      linkedRead
+        ? el('span', { class: 'attach__size' })
+        : el('button', {
+            class: 'btn btn--ghost attach__remove',
+            type: 'button',
+            'aria-label': t('editor.attachmentDelete'),
+            html: icon('trash'),
+            on: { click: () => removeAttachmentItem(item) },
+          }),
+    ]);
+  }
+
+  /** 当前记录里是否有应用内附件（A 态条目；B 态的只读链接不算）。 */
+  function attachHasAppFiles() {
+    if (attachStorage === 'linked') return false;
+    return (attachItems || []).some((item) => item && item.type !== 'dir' && item.id);
+  }
+
+  function showAttachSegHint(text) {
+    fields.attachSegHint.textContent = text || '';
+    fields.attachSegHint.hidden = !text;
+  }
+
+  /**
+   * 0.9.16 B7（用户；规格 §4）：附件来源的互斥切换。
+   * 被拦时只提示，不切、不删、不弹确认；焦点送到能解决问题的地方。
+   */
+  function switchAttachMode(next) {
+    if (next === attachMode) return;
+    if (next === 'folder' && attachHasAppFiles()) {
+      showAttachSegHint(t('editor.attachSegBlockRemove'));
+      // 修订版规格 §5：焦点送到「附件列表首个移除按钮」；没有条目时退回列表本体。
+      const firstRemove = fields.attachmentList.querySelector('.attach__remove');
+      if (firstRemove && typeof firstRemove.focus === 'function') firstRemove.focus();
+      else if (typeof fields.attachmentList.focus === 'function') fields.attachmentList.focus();
+      return;
+    }
+    if (next === 'files' && boundFolder) {
+      showAttachSegHint(t('editor.attachSegBlockUnbind'));
+      fields.folderClear.focus();
+      return;
+    }
+    attachMode = next;
+    showAttachSegHint('');
+    renderAttachmentRow();
+  }
+
+  function renderAttachmentRow() {
+    const series = !current || !current.isTask ? isSeriesRecord(current) : false;
+    fields.attachmentRow.style.display = series ? 'none' : '';
+    fields.attachmentSeriesHint.style.display = series ? '' : 'none';
+    // 0.9.16 B7：两段选中态与内容区显隐。切换不改数据，只切显示。
+    fields.attachSegFiles.setAttribute('aria-checked', attachMode === 'files' ? 'true' : 'false');
+    fields.attachSegFolder.setAttribute('aria-checked', attachMode === 'folder' ? 'true' : 'false');
+    fields.attachFilesPane.hidden = attachMode !== 'files';
+    fields.attachFolderPane.hidden = attachMode !== 'folder';
+    if (attachMode === 'files') {
+      // 从 B 态切回来时恢复上传入口（B 态曾把它们藏起来）。
+      fields.attachActions.hidden = false;
+    }
+    clear(fields.attachmentList);
+    fields.attachmentFrom.hidden = true;
+    fields.attachmentFrom.textContent = '';
+    fields.attachmentFrom.removeAttribute('title');
+    fields.attachmentQuota.textContent = attachmentCountText();
+    if (series) return;
+    // B 态但还没选目录：只给选择器与提示，来源行/网格/只读说明都先不显示。
+    if (attachMode === 'folder' && !boundFolder) {
+      fields.attachmentHint.textContent = '';
+      fields.attachmentQuota.hidden = true;
+      fields.attachmentStorage.textContent = '';
+      renderFolderRow();
+      return;
+    }
+    // 新事件还没有 id，保存后才能挂（0.9.18 N2：NAS 复制同样需要已存在的日程）。
+    const key = attachmentKeyOf(current);
+    fields.attachmentAdd.disabled = attachBusy || !key;
+    fields.attachmentInput.disabled = attachBusy || !key;
+    fields.attachNas.disabled = attachBusy || !key;
+    if (!key) {
+      fields.attachmentHint.textContent = t('editor.attachmentSaveFirst');
+      return;
+    }
+    // 0.9.2：任务没有到期日就无法决定 NAS 目录，先让用户设到期日。
+    if (current && current.isTask && !Number.isFinite(current.due)) {
+      fields.attachmentAdd.disabled = true;
+      fields.attachmentInput.disabled = true;
+      fields.attachNas.disabled = true;
+      fields.attachmentHint.textContent = t('editor.attachmentDueFirst');
+      return;
+    }
+    if (attachBusy) {
+      // 0.9.18 N2：复制没有字节进度，只报数量；上传仍走百分比进度条。
+      fields.attachmentHint.textContent = attachCopyCount
+        ? t('editor.attachmentCopying', { n: attachCopyCount })
+        : t('editor.attachmentUploading');
+      fields.attachmentProgress.style.display = attachCopyCount ? 'none' : '';
+      return;
+    }
+    fields.attachmentProgress.style.display = 'none';
+    const linkedRead = attachStorage === 'linked';
+    const files = attachItems.filter((item) => item && item.type !== 'dir' && item.id);
+    // 0.9.15 任务 C（规格 1 §7）：三态文案按存储形态分开——B 态空目录与截断各有话说。
+    let hintText = '';
+    if (linkedRead) {
+      if ((Number(attachTotal) || 0) === 0) hintText = t('editor.attachmentFolderEmpty');
+      else if (attachTruncated) hintText = t('editor.attachmentTooMany', { n: files.length });
+    } else if (!files.length) {
+      const fileLimit = attachFileLimitBytes();
+      // 0.9.34 R63：单文件上限未知时只说不限数字的通用句，不编大小。
+      if (fileLimit === undefined) hintText = t('editor.attachmentEmptyUnknown');
+      else if (fileLimit > 0) hintText = t('editor.attachmentEmpty', { size: formatAttachmentBytes(fileLimit) });
+      else hintText = t('editor.attachmentEmptyNoLimit');
+    }
+    fields.attachmentHint.textContent = hintText;
+    if (attachStorage === 'linked') {
+      // 0.9.20 D2：绑定态只留文件夹行里的 `editor.folderReadOnly` 合并句，这条同屏重复已删。
+      fields.attachmentStorage.hidden = true;
+      fields.attachmentStorage.textContent = '';
+    } else if (attachStorage === 'library') {
+      fields.attachmentStorage.hidden = false;
+      // 0.9.20 A1：旧提示误称备份不含库附件（实际已含），只留存放与清理提示。
+      fields.attachmentStorage.textContent = t('editor.attachmentNasManaged');
+    } else {
+      fields.attachmentStorage.hidden = false;
+      fields.attachmentStorage.textContent = t('editor.attachmentLibraryManaged');
+    }
+    fields.attachmentQuota.hidden = attachStorage === 'linked';
+    if (linkedRead) {
+      fields.attachActions.hidden = true;
+      // 来源行：末段 + 递归总数，title 挂完整绑定路径。
+      const count = Number.isFinite(Number(attachTotal)) ? Number(attachTotal) : files.length;
+      const last = String(attachFolder || '').split(/[\\/]/).filter(Boolean).pop() || '';
+      fields.attachmentFrom.textContent = t('editor.attachmentFromFolder', { folder: last, count });
+      if (attachFolder) fields.attachmentFrom.setAttribute('title', attachFolder);
+      fields.attachmentFrom.hidden = false;
+      const groups = attachmentGroups(files);
+      const ordered = attachmentOrderedFiles(groups);
+      const imageTotal = files.filter((item) => isImageMime(item.mime)).length;
+      const useGrid = imageTotal >= ATTACH_GRID_MIN;
+      let budget = attachShowAll ? Number.POSITIVE_INFINITY : ATTACH_GRID_FIRST;
+      for (const group of groups) {
+        const images = group.items.filter((item) => isImageMime(item.mime));
+        const others = group.items.filter((item) => !isImageMime(item.mime));
+        // 网格首屏预算跨组共用；预算用完、该组只剩被折叠的图片时不渲染空标题。
+        const shown = useGrid
+          ? (Number.isFinite(budget) ? images.slice(0, Math.max(budget, 0)) : images)
+          : images;
+        if (!shown.length && !others.length) continue;
+        fields.attachmentList.append(el('li', { class: 'attach__group-row' }, [
+          el('p', {
+            class: 'attach__group',
+            text: attachmentGroupLabel(group.parent),
+            title: group.parent || t('editor.attachmentRoot'),
+          }),
+        ]));
+        if (useGrid && shown.length) {
+          budget -= shown.length;
+          fields.attachmentList.append(el('li', { class: 'attach__grid-row' }, [
+            el('div', { class: 'attach__grid' }, shown.map((item) => attachmentThumb(item, ordered))),
+          ]));
+        } else if (!useGrid) {
+          for (const item of images) fields.attachmentList.append(attachmentFileRow(item, linkedRead, ordered));
+        }
+        for (const item of others) fields.attachmentList.append(attachmentFileRow(item, linkedRead, ordered));
+      }
+      if (useGrid && !attachShowAll && imageTotal > ATTACH_GRID_FIRST) {
+        fields.attachmentList.append(el('li', { class: 'attach__grid-row' }, [
+          el('button', {
+            class: 'btn btn--ghost attach__grid-more',
+            type: 'button',
+            text: t('editor.attachmentShowAll', { n: imageTotal }),
+            on: { click: () => { attachShowAll = true; renderAttachmentRow(); } },
+          }),
+        ]));
+      }
+      return;
+    }
+    // A 态：列表行，带删除按钮（0.9.0 口径不变）。
+    for (const item of files) fields.attachmentList.append(attachmentFileRow(item, linkedRead, files));
+  }
+
+  async function loadAttachments() {
+    const key = attachmentKeyOf(current);
+    const cal = attachmentCalendarId(current);
+    const seq = ++attachRequestSeq;
+    // 0.9.29 R41：实例设置值留一份给失败分支——列表失败时额度仍按设置显示，
+    // 不再退回与设置页不一致的默认值。
+    let instanceValues = null;
+    try {
+      // 0.9.9（P5-1）：列表与实例设置并行取；列表在 NAS 附件库分支已带 limits。
+      const settingsReq =
+        typeof getInstanceAttachmentSettings === 'function'
+          ? getInstanceAttachmentSettings().then(
+            (value) => {
+              instanceValues = value && value.values ? value.values : null;
+              return value;
+            },
+            () => null,
+          )
+          : Promise.resolve(null);
+      // 0.9.29 R41：新建日程还没有 id，取不到列表，但额度仍要读实例限额——
+      // 原先把 `attachLimits` 直接置空，额度行退回默认值，用户看到 100.0 MB。
+      if (!key || !cal) {
+        const settings = await settingsReq;
+        if (seq !== attachRequestSeq) return;
+        attachItems = [];
+        attachTotalBytes = 0;
+        attachLimits = mergeAttachLimits(null, settings && settings.values);
+        renderAttachmentRow();
+        return;
+      }
+      const [res, settings] = await Promise.all([
+        attachRel ? listAttachments(cal, key, attachRel) : listAttachments(cal, key),
+        settingsReq,
+      ]);
+      if (seq !== attachRequestSeq) return; // 弹窗已切到别的实例：丢掉过期结果
+      const linkedFirst = res && (res.storage === 'linked' || res.storage === 'folder');
+      // 0.9.15 任务 C（规格 1 §5）：B 态不再逐层进入，补一次 recursive=1 把全树取回来。
+      const full = linkedFirst && !attachRecursiveDone
+        ? await listAttachments(cal, key, '', { recursive: true }).catch(() => res)
+        : res;
+      if (seq !== attachRequestSeq) return;
+      attachRecursiveDone = Boolean(linkedFirst);
+      const src = full || res;
+      attachItems = Array.isArray(src && src.items) ? src.items : [];
+      attachParentRel = src && src.parentRel != null ? src.parentRel : null;
+      attachFolder = src && typeof src.folder === 'string' ? src.folder : '';
+      attachTotal = Number(src && src.total) || 0;
+      attachTruncated = Boolean(src && src.truncated);
+      attachStorage = src && (src.storage === 'linked' || src.storage === 'folder') ? 'linked' : src && src.storage === 'library' ? 'library' : 'app';
+      attachLimits = mergeAttachLimits(res && res.limits, settings && settings.values);
+      attachTotalBytes =
+        Number(res && res.totalBytes) ||
+        attachItems.reduce((sum, it) => sum + (Number(it.bytes) || 0), 0);
+    } catch (err) {
+      if (seq !== attachRequestSeq) return;
+      attachItems = [];
+      attachTotalBytes = 0;
+      attachLimits = mergeAttachLimits(null, instanceValues);
+      fields.attachmentHint.textContent = err && err.message ? err.message : '';
+    }
+    renderAttachmentRow();
+  }
+
+  // 某一次还没有覆盖实例时先建一条空覆盖：服务端按实例键挂附件（用户 2026-11-19）。
+  async function ensureOccurrenceOverride(event) {
+    if (!event || !event.seriesId || event.recurrenceId == null) return;
+    const master = store.getEvent(event.seriesId);
+    const overrides = (master && master.overrides) || {};
+    if (overrides[event.recurrenceId]) return;
+    if (typeof store.updateOccurrence !== 'function') return;
+    try {
+      await store.updateOccurrence(event.seriesId, event.recurrenceId, {});
+    } catch {
+      // 建覆盖失败不挡上传：服务端仍按实例键收，只是这次没有覆盖记录。
+    }
+  }
+
+  /** 0.9.2 §8.5.2：刷新进度条与字节数；取消按钮只在忙碌时出现。 */
+  function updateAttachmentProgress(file, index, count, loaded, total) {
+    if (!fields.attachmentProgress) return;
+    const safeTotal = Number(total) || Number(file && file.size) || 0;
+    const percent = safeTotal ? Math.min(100, Math.round((Number(loaded) / safeTotal) * 100)) : 0;
+    fields.attachmentProgress.style.display = '';
+    fields.attachmentBarFill.style.width = `${percent}%`;
+    fields.attachmentProgressText.textContent = `${t('editor.attachmentProgress', {
+      index: index + 1,
+      count,
+      percent,
+      loaded: formatAttachmentBytes(Number(loaded) || 0),
+      total: formatAttachmentBytes(safeTotal),
+    })}`;
+    fields.attachmentCancel.disabled = !attachUpload;
+  }
+
+  /**
+   * 0.9.18 N2（口径 §2 N2）：打开 NAS 多选层；确认后由服务端按路径复制成普通附件。
+   * 复制不移动源文件、不做引用模型；复制出来的附件与设备上传的附件同构。
+   */
+  function pickNasFiles() {
+    if (attachBusy) return;
+    const key = attachmentKeyOf(current);
+    const cal = attachmentCalendarId(current);
+    if (!key || !cal) return;
+    openFolderBrowser({
+      mode: 'files',
+      title: t('folderBrowser.filesTitle'),
+      onPickFiles: (paths) => {
+        void copyNasFiles(key, cal, paths);
+      },
+    });
+  }
+
+  async function copyNasFiles(key, cal, paths) {
+    const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p);
+    if (!list.length || attachBusy) return;
+    attachBusy = true;
+    attachCopyCount = list.length;
+    renderAttachmentRow();
+    try {
+      await ensureOccurrenceOverride(current);
+      await copyAttachmentsFromFolder(cal, key, list);
+      await loadAttachments();
+      toast(t('toast.attachmentAdded'));
+      // 0.9.6 §一·2：复制也占配额，同样看一次用量（只提示，不拦）。
+      await warnIfQuotaAlmostFull();
+    } catch (err) {
+      toast(err && err.message ? err.message : t('error.network'), { variant: 'danger' });
+    } finally {
+      attachBusy = false;
+      attachCopyCount = 0;
+      renderAttachmentRow();
+    }
+  }
+
+  async function handleAttachmentUpload() {
+    if (attachBusy) return;
+    const files = Array.from(fields.attachmentInput.files || []);
+    if (!files.length) return;
+    const key = attachmentKeyOf(current);
+    const cal = attachmentCalendarId(current);
+    if (!key || !cal) return;
+    attachBusy = true;
+    attachUpload = { controller: new AbortController(), cancelled: false };
+    renderAttachmentRow();
+    let uploaded = 0;
+    let cancelled = false;
+    try {
+      await ensureOccurrenceOverride(current);
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        updateAttachmentProgress(file, i, files.length, 0, Number(file.size) || 0);
+        try {
+          await uploadAttachment(cal, key, file, {
+            signal: attachUpload.controller.signal,
+            onProgress: ({ loaded, total }) => updateAttachmentProgress(file, i, files.length, loaded, total),
+          });
+          uploaded += 1;
+        } catch (err) {
+          if (err && (err.name === 'AbortError' || err.code === 'upload_cancelled')) {
+            cancelled = true;
+            break;
+          }
+          toast(err && err.message ? err.message : t('error.network'), { variant: 'danger' });
+        }
+      }
+      await loadAttachments();
+      if (cancelled) toast(t('editor.attachmentCancelled'), { variant: 'danger' });
+      else if (uploaded) {
+        toast(t('toast.attachmentAdded'));
+        // 0.9.6 §一·2：传完看一次用量，到 90% 就提示（只提示，不拦）。
+        await warnIfQuotaAlmostFull();
+      }
+    } finally {
+      attachBusy = false;
+      attachUpload = null;
+      fields.attachmentInput.value = '';
+      renderAttachmentRow();
+    }
+  }
+
+  /** 0.9.6 §一·2：用量到软配额的 90% 时提示一次；关着配额或读不到就不出声。 */
+  async function warnIfQuotaAlmostFull() {
+    try {
+      const result = await getAttachmentUsage();
+      const quota = result && result.usage ? result.usage.quota : null;
+      if (quota && quota.enabled && quota.warn && quota.warning) toast(quota.warning, { variant: 'danger' });
+    } catch {
+      // 用量读不到不影响上传结果
+    }
+  }
+
+  async function removeAttachmentItem(item) {
+    if (!item || !item.id) return;
+    const name = attachmentFileName(item);
+    // 二次确认与回收站同一口径（用户 2026-11-19 第 2 条）。动态取：
+    // proposals-panel 是 AI 设置页的分块，静态 import 会把整块并进主包。
+    const { confirmAction } = await import('./proposals-panel.js');
+    confirmAction({
+      title: t('editor.attachmentDelete'),
+      text: name,
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('settings.ai.cancel'),
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            await deleteAttachment(item.id);
+            toast(t('toast.attachmentRemoved'));
+            await loadAttachments();
+          } catch (err) {
+            toast(err && err.message ? err.message : t('error.network'), { variant: 'danger' });
+          }
+        })();
+      },
+    });
+  }
+
   function openWith(event, defaults) {
+    attachRel = '';
+    attachParentRel = null;
+    attachFolder = '';
+    attachTotal = 0;
+    attachTruncated = false;
+    attachRecursiveDone = false;
+    attachShowAll = false;
     // A computed, read-only item (a public holiday) has no editor: whatever
     // path asked to edit it gets its details card instead.
     if (event && event.readOnly) return openView(event);
@@ -2667,6 +3482,8 @@ export function createEventModal({
     // 0.5.13：键盘开合时只重算弹窗锚点与内部滚动，不碰背后的日历。
     scrim.addEventListener('focusin', onScrimFocusIn);
     stopKeyboardWatch = onKeyboardChange(onKeyboardViewportChange);
+    // 0.9.0：附件行按当前这一实例加载；新事件/整系列时行内直接提示。
+    void loadAttachments();
 
     reminders = event && Array.isArray(event.reminders) ? [...event.reminders] : [];
     guests = event && Array.isArray(event.guests) ? event.guests.map((g) => ({ ...g })) : [];
@@ -2678,6 +3495,16 @@ export function createEventModal({
     // The Event / Out of office / Task switch is offered only while creating —
     // you can't convert an existing item between the event and task stores.
     fields.modeToggle.style.display = event ? 'none' : '';
+    // 0.9.1：绑定文件夹跟随记录本身；新建默认空。
+    boundFolder = event && typeof event.folder === 'string' ? event.folder : '';
+    // 0.9.16 B7（规格 §2.3）：有绑定就落在 B 态，否则 A 态。
+    attachMode = boundFolder ? 'folder' : 'files';
+    showAttachSegHint('');
+    renderFolderRow();
+    // 0.9.19 O6（口径 §O6）：上面 `loadAttachments()` 在新事件时先同步渲染了附件行，
+    // 用的是上一次残留的 attachMode；这里按本条记录重置后再渲染一次，保证新建
+    // 事件/任务默认落在「添加文件」，编辑绑定文件夹的记录仍停在「绑定文件夹」。
+    renderAttachmentRow();
 
     // Populate.
     if (event && event.isTask) {
@@ -2786,6 +3613,8 @@ export function createEventModal({
    *  that reproduces the centered position once, then leave it fixed across mode
    *  switches. `--modal-anchor-top` also caps max-height so a taller variant
    *  scrolls its body rather than pushing the footer off-screen. */
+  let anchoredAvail = 0;
+
   function anchorTop() {
     if (!scrim) return;
     const form = scrim.firstElementChild;
@@ -2801,7 +3630,37 @@ export function createEventModal({
       scrim.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
     const top = Math.max(0, Math.round((avail - form.offsetHeight) / 2));
     form.style.setProperty('--modal-anchor-top', top + 'px');
+    anchoredAvail = avail;
     if (body && scrolled && body.scrollTop !== scrolled) body.scrollTop = scrolled;
+  }
+
+  /** 0.9.31 R64：详情卡顶边只在挂载时定一次。视口轻微变化（手机工具栏伸缩、
+   *  可视视口抖动）不再重新居中——那会在卡片已经长高后把顶边往上/下挪，
+   *  就是用户看到的「打开后上边缘跳」。只有两种情况动它：
+   *  ① 视口明显变矮（键盘、旋转、窗口被压矮，超过 `SHRINK_RECENTER`）：重新居中，
+   *     否则弹窗会被挤成只剩标题行（0.5.13 的老 bug）；
+   *  ② 当前顶边让卡片连 `MIN_VISIBLE_CARD` 都放不下：把顶边收到刚好放得下。 */
+  const MIN_VISIBLE_CARD = 160;
+  const SHRINK_RECENTER = 120;
+  function keepAnchorOnViewportChange() {
+    if (!scrim) return;
+    const form = scrim.firstElementChild;
+    if (!form) return;
+    const cs = getComputedStyle(scrim);
+    const avail =
+      scrim.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+    if (!anchoredAvail || avail < anchoredAvail - SHRINK_RECENTER) {
+      anchorTop();
+      return;
+    }
+    const current = parseFloat(form.style.getPropertyValue('--modal-anchor-top')) || 0;
+    // 卡片本身比可用高度还高：贴顶（0）让 body 滚动，否则上下都放不下。
+    if (form.offsetHeight > avail) {
+      if (current !== 0) form.style.setProperty('--modal-anchor-top', '0px');
+      return;
+    }
+    const maxTop = Math.max(0, avail - Math.min(MIN_VISIBLE_CARD, avail));
+    if (current > maxTop) form.style.setProperty('--modal-anchor-top', Math.round(maxTop) + 'px');
   }
 
   /**
@@ -2824,7 +3683,8 @@ export function createEventModal({
     if (!scrim || anchorRaf) return;
     anchorRaf = requestAnimationFrame(() => {
       anchorRaf = null;
-      anchorTop();
+      // 0.9.31 R64：窗口/工具栏变化不再重新居中，只做「放不下就往回收」。
+      keepAnchorOnViewportChange();
     });
   }
   function stopViewportWatch() {
@@ -2857,13 +3717,23 @@ export function createEventModal({
     }
   }
 
-  /** 可视视口变了（键盘开合 / iOS 平移 / 工具栏伸缩）：按新的可见高度重算
-   *  锚点，再让正在输入的字段可见。收起时重算回完整高度，弹窗回到打开时的
-   *  位置（--modal-anchor-top 是相对 scrim 的边距，scrim 本身只有键盘上方那么高）。 */
+  /** 可视视口变了（键盘开合 / iOS 平移 / 工具栏伸缩）：只保证弹窗还放得下并让正在
+   *  输入的字段可见；键盘收起、可见高度回到打开时的水平时再重新居中，回到原位置。 */
   function onKeyboardViewportChange() {
     if (!scrim) return;
-    anchorTop();
-    if (keyboardState().open) revealFocusedInModal();
+    const open = keyboardState().open;
+    const form = scrim.firstElementChild;
+    if (!open && form) {
+      const cs = getComputedStyle(scrim);
+      const avail =
+        scrim.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+      if (anchoredAvail && avail > anchoredAvail + SHRINK_RECENTER) {
+        anchorTop();
+        return;
+      }
+    }
+    keepAnchorOnViewportChange();
+    if (open) revealFocusedInModal();
   }
 
   /** 键盘已经打开时切换字段（点另一个输入框 / Tab）：滚进弹窗可见区。 */
@@ -2907,7 +3777,7 @@ export function createEventModal({
         : `${formatDateRange(start, end)} · ${t('editor.allDay')}`;
     }
     if (isSameDay(start, end)) return `${formatFullDate(start)} · ${formatTimeRange(start, end, opts)}`;
-    // 0.7.17（总监 m01561）：区间分隔符统一为半角 `-`、两侧无空格。
+    // 0.7.17：区间分隔符统一为半角 `-`、两侧无空格。
     return `${formatFullDate(start)}, ${formatTime(start, opts)}-${formatFullDate(end)}, ${formatTime(end, opts)}`;
   }
 
@@ -2944,7 +3814,7 @@ export function createEventModal({
     let total = null;
     try {
       if (item.lunarRule === LUNAR_RULE_YEARLY || item.lunarRule === LUNAR_RULE_MONTHLY) {
-        // 0.8.39（总监 m00890 ①）：单次挪过时间的实例 `start` 已变，序号必须
+        // 0.8.39（①）：单次挪过时间的实例 `start` 已变，序号必须
         // 按原始规则槽位算——`recurrenceId` 才是槽位，`start` 只是显示时间。
         const slotMs = Number(item.recurrenceId ?? item.start);
         if (!Number.isFinite(slotMs)) return text;
@@ -2976,7 +3846,7 @@ export function createEventModal({
           (d) => d.y === occ.getFullYear() && d.m === occ.getMonth() + 1 && d.d === occ.getDate(),
         );
         if (idx < 0) return text;
-        // 0.8.39（总监 m00829）：删掉的农历实例不占号，与公历同一口径——
+        // 0.8.39：删掉的农历实例不占号，与公历同一口径——
         // 槽位序号减去该槽位之前被 EXDATE 取消的条数。EXDATE 存的是实例
         // 起始毫秒（全天为本地零点），与展开函数共用 lunarSlotMs。
         const exdates = (Array.isArray(master.exdates) ? master.exdates : [])
@@ -3310,13 +4180,185 @@ export function createEventModal({
     return el('h2', { class: 'view__title', id: 'view-title' }, children);
   }
 
-  function buildViewCard(item) {
+  /* 0.9.0：详情卡按这一实例显示它自己的附件；系列主记录不显示附件区。
+     0.9.24（R13）：打开时不插空附件行，插入附件行后不再重算锚点，顶边不动、卡片向下生长。
+     0.9.29（R41，用户 2026-11-26 真机复验「有附件的情况下详情卡还是会跳一下」）：
+     向下生长本身就是那一下跳动，先改成挂载前取到列表、第一次绘制即最终高度。
+     0.9.29（R42，用户 2026-11-26：取平均值，一行预览的上边缘固定，最少 0 行、最多 2 行）：
+     改为**固定槽位**——卡片立刻挂载，附件行从一开始就占「一行预览」的高度（64px），
+     列表到达后按 0/1/2 行填入；只有下边缘可动，附件区上边缘与卡片顶边不动。
+     代价是 0 条附件时那 64px 留白，这是明确取舍（不再有 250ms 兜底，也不再等列表）。
+     id 行沿用 0.9.18 N8：只在有附件时显示，插到 `view__kind` 之后（同一行内的小字，
+     头部高度由 44px icon 按钮决定，不随它变，故不推动下方内容）。 */
+
+  /** 画卡片之前要的附件数据；不取时返回 null（无附件键 / 假期 / 只读订阅 / 全天不在）。 */
+  function loadViewAttachments(item) {
+    if (!item || item.holiday || item.term || item.ooo || item.readOnly) return null;
+    const key = attachmentKeyOf(item);
+    const cal = attachmentCalendarId(item);
+    if (!key || !cal) return null;
+    return (async () => {
+      let res = null;
+      try {
+        res = await listAttachments(cal, key);
+      } catch {
+        // 取不到列表时整块不出现，详情卡其它部分照常。
+        return { items: [], readOnly: false };
+      }
+      const items = (Array.isArray(res && res.items) ? res.items : []).filter((it) => it.type !== 'dir');
+      return { items, readOnly: Boolean(res && (res.storage === 'linked' || res.storage === 'folder')) };
+    })();
+  }
+
+  /** 0.9.30 R54：附件槽位从第一次绘制就在，列表在后台取。
+   *  返回 null 表示这条实例没有附件区（无附件键 / 假期 / 只读订阅 / 全天不在），不占位。 */
+  function beginViewAttachments(item) {
+    const pending = loadViewAttachments(item);
+    if (!pending) return null;
+    return { key: attachmentKeyOf(item), pending };
+  }
+
+  function viewStorageIdNode(key) {
+    return el('span', {
+      class: 'view__storage-id',
+      text: `id：${key}`,
+      title: `id：${key}`,
+    });
+  }
+
+  /** 有附件才露出 id 行；无附件保持 R13 的无 id 状态。
+   *  0.9.31 R64：节点在挂载时就建好（hidden 空文本），这里只填文本、解开 hidden，
+   *  不再往 head 里 append——head 的子节点数与高度在打开后不变。 */
+  function showViewStorageId(head, key) {
+    if (!head || !key) return;
+    let node = head.querySelector('.view__storage-id');
+    if (!node) {
+      node = viewStorageIdNode(key);
+      const kind = head.querySelector('.view__kind');
+      if (kind) kind.after(node); else head.append(node);
+    }
+    const text = `id：${key}`;
+    if (node.textContent !== text) node.textContent = text;
+    if (node.getAttribute('title') !== text) node.setAttribute('title', text);
+    node.hidden = false;
+    head.classList.add('modal__head--with-id');
+  }
+
+  /** 0.9.31 R64（用户 2026-11-26 20:52 更正）：挂载时附件区按「一行预览」占位，
+   *  让 `anchorTop()` 用「含一行附件」的卡片高度算居中——不能用 0 高、也不能用最终内容高。
+   *  锚点写定后再按实际条数：0 条隐藏（卡片变矮、顶边仍在锚点），≥1 条显示并只向下长。
+   *  `.view__attach--slot` 的最小高度就是这一行预览，超过两行由 CSS 封顶。 */
+  function buildViewAttachmentSection(item, plan) {
+    if (!plan) return null;
+    const body = el('div', { class: 'view__attach view__attach--slot' });
+    const row = viewRow('upload', [
+      el('div', { class: 'view__muted', text: t('view.attachments') }),
+      body,
+    ]);
+    return { key: plan.key, body, row };
+  }
+
+  /** 列表到达后填进槽位：≥1 条只向下长；0 条把占位的一行收掉（隐藏），
+   *  锚点已经写定，不重算。卡片已被换掉（refresh / 关闭）时不再动 DOM。 */
+  function hydrateViewAttachments(card, plan, section, head) {
+    if (!plan || !section) return;
+    void plan.pending
+      .then((att) => {
+        const items = att && Array.isArray(att.items) ? att.items : [];
+        if (!items.length) {
+          if (card.isConnected && section.row.isConnected) section.row.hidden = true;
+          return;
+        }
+        if (!card.isConnected || !section.body.isConnected) return;
+        section.body.replaceChildren();
+        renderViewAttachments(section.body, items, Boolean(att.readOnly));
+        section.row.hidden = false;
+        showViewStorageId(head, section.key);
+      })
+      .catch(() => {});
+  }
+
+  /** 0.9.16（B1）：详情卡附件十个格子封顶。≤10 条全部显示；>10 条只放前 9 条，
+   *  第 10 格是「+X」按钮，X = 总数 − 9（该格代表第 10 条及其后所有条数）。
+   *  390 宽一行放不下 5 格时自然换行，照常显示，不做动态测量。
+   *  0.9.18 N3：图片与非图片走同一条格子序列——图片格缩略图，非图片格类型图标
+   *  + 文件名（过长省略，title 给全文）；原 `.view__attach-file` 文件行分支删除。 */
+  const VIEW_THUMB_CELLS = 10;
+
+  /** 0.9.18 N3：非图片附件的类型小图标（与预览层 N4 同一套）。 */
+  function attachmentTypeIcon(mime) {
+    return typeof mime === 'string' && /^video\//.test(mime) ? 'video' : 'file';
+  }
+
+  function renderViewAttachments(body, items, readOnly = false) {
+    const overflow = items.length > VIEW_THUMB_CELLS;
+    const shown = overflow ? items.slice(0, VIEW_THUMB_CELLS - 1) : items;
+    const strip = el('div', { class: 'view__attach-thumbs' });
+    for (const it of shown) {
+      const name = attachmentFileName(it);
+      const picture = isImageMime(it.mime);
+      const cell = el('button', {
+        class: `view__attach-thumb${picture ? '' : ' view__attach-thumb--file'}`,
+        type: 'button',
+        'aria-label': name,
+        title: name,
+        on: {
+          click: () => openAttachmentViewer({ items, index: items.indexOf(it), readOnly }),
+        },
+      });
+      if (picture) {
+        cell.append(el('img', {
+          src: attachmentUrl(it.id),
+          alt: name,
+          loading: 'lazy',
+        }));
+      } else {
+        cell.append(
+          el('span', { class: 'view__attach-thumb-icon', html: icon(attachmentTypeIcon(it.mime)) }),
+          el('span', { class: 'view__attach-thumb-name', text: name }),
+        );
+      }
+      strip.append(cell);
+    }
+    const hidden = items.length - shown.length;
+    if (hidden > 0) {
+      // 第 10 格：「+X」是按钮不是文字，键盘可 Tab、Enter/Space 可开；
+      // 点开从第 10 条开始，序号按全部附件算，+X 格本身不进预览序列。
+      const moreLabel = t('view.attachmentMoreLabel', { n: hidden });
+      strip.append(
+        el('button', {
+          class: 'view__attach-thumb view__attach-thumb--more',
+          type: 'button',
+          'aria-label': moreLabel,
+          title: moreLabel,
+          text: t('view.attachmentMore', { n: hidden }),
+          on: {
+            click: () =>
+              openAttachmentViewer({
+                items,
+                index: items.indexOf(items[VIEW_THUMB_CELLS - 1]),
+                readOnly,
+              }),
+          },
+        }),
+      );
+    }
+    body.append(strip);
+  }
+
+  /** 0.9.30 R54：`plan` 是 beginViewAttachments 的结果（null = 无附件区）；
+   *  `ctx` 把 head / 附件槽位交回调用方，挂载后再 hydrate。 */
+  function buildViewCard(item, plan = null, ctx = null) {
     if (item.holiday || item.term) return buildHolidayCard(item);
     const isTask = Boolean(item.isTask);
     const kind = isTask ? t('editor.mode.task') : item.ooo ? t('editor.kind.ooo') : t('editor.mode.event');
 
+    // 0.9.24（R13）：附件回调不再改头部结构，事件 id 的显示位置改到 R14 单独处理。
+    // 0.9.31 R64：id 行在挂载时就占位（空文本 + hidden），hydrate 只填文本、不往 head
+    // 里新增节点——头部结构与高度不再随列表到达变化，卡片顶边不会因此动。
     const head = el('div', { class: 'modal__head modal__head--view' }, [
       el('span', { class: 'view__kind', text: kind }),
+      plan ? el('span', { class: 'view__storage-id', hidden: true }) : null,
       el('button', {
         class: 'icon-btn',
         type: 'button',
@@ -3343,6 +4385,8 @@ export function createEventModal({
       }),
     ]);
 
+    if (ctx) ctx.head = head;
+
     const badges = [];
     if (isTask && item.done) badges.push(el('span', { class: 'view__badge', text: t('editor.done') }));
     if (!isTask && item.declined) badges.push(el('span', { class: 'view__badge', text: t('editor.guestStatus.declined') }));
@@ -3358,6 +4402,17 @@ export function createEventModal({
     // 其余行与 0.2.0 保持一致：地点、会议链接、参与者、描述。
     if (!isTask && !item.ooo && item.location) {
       rows.push(viewRow('map-pin', [el('div', {}, linkify(item.location))]));
+    }
+    // 0.9.0：附件区在地点之后。0.9.2：任务也显示附件区。
+    // 0.9.29（R42）：附件行无条件进 rows、按固定槽位占位（一行预览高）——上边缘从第一次
+    // 绘制就定住，列表到达后只在槽内填 0/1/2 行，卡片只向下长。`plan` 为 null 才不占位。
+    let attachSection = null;
+    if (!item.ooo) {
+      attachSection = buildViewAttachmentSection(item, plan);
+      if (attachSection) {
+        rows.push(attachSection.row);
+        if (ctx) ctx.attachSection = attachSection;
+      }
     }
     if (!isTask && !item.ooo && item.meeting && item.meeting.url) {
       const href = item.meeting.url;
@@ -3423,7 +4478,7 @@ export function createEventModal({
       }));
     }
 
-    return el('div', {
+    const card = el('div', {
       class: 'modal modal--view',
       role: 'dialog',
       'aria-modal': 'true',
@@ -3445,6 +4500,7 @@ export function createEventModal({
       ]),
       footActions.length ? el('div', { class: 'modal__foot modal__foot--view' }, footActions) : null,
     ]);
+    return card;
   }
 
   /** Rebuild the open card in place after a store mutation (task toggled,
@@ -3461,17 +4517,30 @@ export function createEventModal({
     // dialog root, from where a keyboard user had to Tab back through the card.
     const focusKey = hadFocus && active ? active.getAttribute('data-focus-key') : null;
     current = item;
-    const card = buildViewCard(item);
+    const token = viewOpenSeq;
+    // 0.9.30 R54：同步重建，新卡一开始就带着固定槽位；列表到达后只填槽内。
+    const plan = beginViewAttachments(item);
+    const ctx = {};
+    const card = buildViewCard(item, plan, ctx);
     // The dialog is already open — the fresh card must not replay the modal-in
     // entrance animation, which reads as the dialog collapsing and reopening.
     card.classList.add('modal--settled');
+    // 0.9.31 R64：重建沿用原来的顶边，不重量（新卡是全新元素，变量要接手）。
+    const keepAnchor = scrim.firstElementChild
+      ? scrim.firstElementChild.style.getPropertyValue('--modal-anchor-top')
+      : '';
     clear(scrim).append(card);
-    anchorTop();
+    if (keepAnchor) card.style.setProperty('--modal-anchor-top', keepAnchor);
+    else anchorTop();
+    if (token !== viewOpenSeq) return;
+    hydrateViewAttachments(card, plan, ctx.attachSection, ctx.head);
     if (!hadFocus) return;
     const target = focusKey
       ? [...card.querySelectorAll('[data-focus-key]')].find((n) => n.dataset.focusKey === focusKey)
       : null;
-    (target || card).focus();
+    // 0.9.31 R64：卡片可能比视口高，focus() 默认会把滚动容器（页面）滚到元素处，
+    // 视觉上就是上边缘跳一下——这里禁止滚动。
+    (target || card).focus({ preventScroll: true });
   }
 
   function onViewKeydown(e) {
@@ -3496,14 +4565,24 @@ export function createEventModal({
   }
 
   function openView(item) {
-    if (!item) return;
+    if (!item) return Promise.resolve();
     close();
+    // 0.9.30 R54：立刻挂卡片，附件行按固定槽位占位；列表在后台取，回来只填槽内。
+    // 打开是同步的（DOM 当场就在），返回的 Promise 只为兼容既有调用方/用例。
+    const token = ++viewOpenSeq;
     current = item;
     mode = item.isTask ? 'task' : item.ooo ? 'ooo' : 'event';
     viewing = true;
     lastFocused = document.activeElement;
+    mountViewCard(item, token);
+    return Promise.resolve();
+  }
 
-    const card = buildViewCard(item);
+  /** 把详情卡挂上去（也是唯一一处建 scrim 的地方）。0.9.30 R54：同步挂载 + 后台 hydrate。 */
+  function mountViewCard(item, token = viewOpenSeq) {
+    const plan = beginViewAttachments(item);
+    const ctx = {};
+    const card = buildViewCard(item, plan, ctx);
     scrim = el('div', { class: 'modal-scrim modal-scrim--anchored' }, [card]);
     closeOnBackdrop(scrim, close);
     document.body.append(scrim);
@@ -3514,7 +4593,9 @@ export function createEventModal({
     scrim.addEventListener('focusin', onScrimFocusIn);
     stopKeyboardWatch = onKeyboardChange(onKeyboardViewportChange);
     anchorTop();
-    requestAnimationFrame(() => card.focus());
+    if (token === viewOpenSeq) hydrateViewAttachments(card, plan, ctx.attachSection, ctx.head);
+    // 0.9.31 R64：同上，聚焦卡片不得滚动页面。
+    requestAnimationFrame(() => card.focus({ preventScroll: true }));
   }
 
   function openNew(defaults) {
@@ -3565,6 +4646,7 @@ export function createEventModal({
         reminders: [...reminders],
         guests: guests.map((g) => ({ ...g })),
         meeting: meeting ? { ...meeting } : null,
+        folder: boundFolder || null,
       },
     };
   }
@@ -3576,6 +4658,13 @@ export function createEventModal({
     if (typeof v.title === 'string') fields.title.value = v.title;
     if (typeof v.description === 'string') fields.description.value = v.description;
     if (typeof v.location === 'string') fields.location.value = v.location;
+    if (v.folder === null || typeof v.folder === 'string') {
+      boundFolder = v.folder || '';
+      // 0.9.16 B7：草稿恢复也要落在正确的来源段。
+      attachMode = boundFolder ? 'folder' : 'files';
+      renderFolderRow();
+      renderAttachmentRow();
+    }
     if (typeof v.allDay === 'boolean') fields.allDay.checked = v.allDay;
     if (typeof v.done === 'boolean') fields.doneToggle.checked = v.done;
     if (v.startDate) fields.startDate.value = v.startDate;
@@ -3643,16 +4732,24 @@ export function createEventModal({
   function close(force = false) {
     // 0.2.20（E8）：日期弹层是单例，编辑器关掉时一并收起，不留孤儿节点。
     closeDatePopover();
-    // 0.8.52（任务书 F.8 D3）：编辑器里的自绘下拉菜单挂在 body 上，同样随窗关闭。
+    // 0.8.52（任务书 F.8 D3）：编辑器里的自绘下拉菜单挂在 body 上，同样随窗关闭，
+    // 否则提交/切页后菜单会孤零零留在屏幕上。
     closeAllOpenMenus();
-    // 0.7.22（总监 m00…）：标签下拉改浮层后挂在 body 上，关窗时要一并销毁。
+    // 0.7.22（m00…）：标签下拉改浮层后挂在 body 上，关窗时要一并销毁。
     if (closeTagListFloat) {
       closeTagListFloat();
       closeTagListFloat = null;
     }
     // 0.2.16（A1）：保存中的窗口不允许被关掉（按钮已禁用，这里兜住 Esc/遮罩）。
     if (saving && !force) return;
-    if (!scrim) return;
+    // 0.9.29 R41：详情卡在等附件列表时还没挂载（scrim 仍为空）。这时关窗也要
+    // 作废这次挂载，否则列表回来会凭空弹出一张卡片。
+    viewOpenSeq += 1;
+    if (!scrim) {
+      viewing = false;
+      lastFocused = null;
+      return;
+    }
     document.removeEventListener('keydown', onKeydown, true);
     document.removeEventListener('keydown', onViewKeydown, true);
     stopViewportWatch();

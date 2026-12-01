@@ -199,7 +199,7 @@ describe('0.7.9 E 平板多日条名称跨格显示', () => {
 
     const label = rail.querySelector('.allday-rail-label');
     expect(label).not.toBeNull();
-    // 0.7.25（用户：多日条上出现两个 emoji；总监 2026-11-12 派单）：标签层只画名称，emoji 由
+    // 0.7.25（用户：多日条上出现两个 emoji；2026-11-12 派单）：标签层只画名称，emoji 由
     // chip 内仍然可见的 `.allday-chip__tag` 提供——两层都画 emoji 就会画两次。
     expect(label.textContent).toBe('产品评审会议');
     // 同一条多日条上 emoji 只有一个：chip 的 tag（1）＋ 标签层文本里的 emoji（0）。
@@ -271,7 +271,7 @@ describe('0.7.9 E 平板多日条名称跨格显示', () => {
     expect(hasRule(viewsCss, '.timegrid__allday-cols', /position:\s*relative/)).toBe(true);
   });
 
-  // 0.7.10 第 9 条（总监 m01507）：行末「>」的让位已在 CSS 的 `padding-right: 16px`
+  // 0.7.10 第 9 条：行末「>」的让位已在 CSS 的 `padding-right: 16px`
   // 里留过一次，JS 再写死 12px 是重复/错配的让位。改成按最后一段的实测 padding-right
   // 收口，与 month.js 的 lastPadEnd 同一口径。
   it('行末「>」按实测 padding-right 收口，不再写死 12px', () => {

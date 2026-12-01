@@ -432,7 +432,7 @@ function buildOccurrence(master, recurrenceId, override, dur) {
       ? { categories: pick('categories') }
       : {}),
     ...(master.calendarId ? { calendarId: master.calendarId } : {}),
-    // 0.8.39（总监 m00890）：农历系列的实例必须带上农历字段，否则详情卡
+    // 0.8.39：农历系列的实例必须带上农历字段，否则详情卡
     // 的 viewLunarHint 第一行（`!item.lunar`）直接返回空、withOccurrenceIndex
     // 也认不出农历规则——农历第 2 次起「农历八月十五」「第 N 次」都不显示。
     // override 不写这些字段，一律以 master 为准；形状与 master 一致，

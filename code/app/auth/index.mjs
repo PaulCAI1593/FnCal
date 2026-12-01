@@ -188,7 +188,7 @@ export function createAuthService({
 
     const credentials = parseBasicHeader(req.headers.authorization);
     if (credentials) {
-      // 0.2.32（L2）：DAV Basic 认证严格大小写（用户 m01511「PaulCAI 就应该不认」）。
+      // 0.2.32（L2）：DAV Basic 认证严格大小写（用户 「PaulCAI 就应该不认」）。
       const account = await accounts.findByUsernameExact(credentials.username);
       if (!account || account.disabled) return { ok: false, reason: 'bad_credentials' };
       const valid = security

@@ -137,7 +137,7 @@ try {
 
   const statusWithHost = await app.security.status({ host: `${os.hostname()}:${httpPort}` });
   eq('访问地址=主机名时证书覆盖判定为 true', true, statusWithHost.certificate.coversHost);
-  const statusOtherHost = await app.security.status({ host: '10.99.99.99' });
+  const statusOtherHost = await app.security.status({ host: '192.0.2.99' });
   eq('访问地址不在 SAN 内判定为 false', false, statusOtherHost.certificate.coversHost);
   ok('状态给出建议 SAN 列表', Array.isArray(statusWithHost.certificate.suggestedSans) && statusWithHost.certificate.suggestedSans.length > 0, JSON.stringify(statusWithHost.certificate.suggestedSans));
 

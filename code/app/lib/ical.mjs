@@ -854,6 +854,11 @@ function propertyLines(record, titleFallback = '') {
   // 0.7.0：标签 id 只在本机有意义（emoji 也只存在本地注册表），放 X- 属性里，
   // 外部客户端会忽略；标签名仍然写在 CATEGORIES 里，导出与互通不受影响。
   if (record.tagId) push('X-FNCAL-TAG', escapeIcsText(String(record.tagId)));
+  // 0.9.1（D 项）：绑定的 NAS 文件夹（绝对路径，固定只读）。
+  if (record.folder) push('X-FNCAL-FOLDER', escapeIcsText(String(record.folder)));
+  // 0.9.35 R66：手动色（见 colorOfRecord 注释）。
+  const color = colorOfRecord(record);
+  if (color) push(COLOR_PROP, color);
   if (record.organizer && record.organizer.email) {
     const cn = record.organizer.name ? `;CN=${escapeIcsText(record.organizer.name)}` : '';
     push(`ORGANIZER${cn}`, `mailto:${record.organizer.email}`);
@@ -1292,6 +1297,49 @@ function recordAllDay(event) {
 }
 
 /**
+ * 0.9.35 R66 / 0.9.37 R66b：事件/任务的手动颜色（`colorOverride:true` + `color`）。
+ *
+ * 写成 `X-FNCAL-COLOR:<值>`，外部客户端会原样保留、也不认识它。
+ * 只有显式「手动改过色」的项才写；跟随日历色的项不写，旧数据零变化（升级不产生 diff）。
+ * 值不合法（长度/字符/未知键名）一律当作没有，不写也不读，不抛错。
+ *
+ * 0.9.37 R66b（用户真机第三次复现）：界面里 `color` 存的是调色板键名（`teal`、
+ * `indigo`…，见 `web/src/js/colors.js:20-29`），不是 HEX；只认 HEX 会把键名当非法
+ * 值丢掉，刷新后 `colorOverride` 消失。现在键名与 HEX 都收，且**原样写、原样读**——
+ * 键名写 `teal`，HEX 写 `#RRGGBB`。绝不能把键名转成 HEX：编辑器调色板选中态按
+ * `dataset.color === color` 比对键名（`web/src/js/modal.js` 的 `syncSwatches`）。
+ */
+const COLOR_PROP = 'X-FNCAL-COLOR';
+const COLOR_HEX_RE = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
+// 与 `web/src/js/colors.js` 的 EVENT_COLORS 一一对应，两边改动必须同步。
+const COLOR_PALETTE_KEYS = new Set([
+  'blue', 'indigo', 'violet', 'pink', 'red', 'orange', 'green', 'teal', 'graphite',
+]);
+
+function normalColorValue(raw) {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  // HEX 统一大写、键名统一小写；其它一律空串（= 没有手动色）。
+  if (COLOR_HEX_RE.test(value)) return value.toUpperCase();
+  const key = value.toLowerCase();
+  return COLOR_PALETTE_KEYS.has(key) ? key : '';
+}
+
+/** 写出端：只有 `colorOverride === true` 且颜色合法才返回值，否则空串。 */
+function colorOfRecord(record) {
+  if (!record || record.colorOverride !== true) return '';
+  return normalColorValue(record.color);
+}
+
+/** 读入端：`X-FNCAL-COLOR` 存在且合法才返回值（键名小写 / HEX 大写），否则空串（= 继承日历色）。 */
+function colorOfBlock(block) {
+  if (!block) return '';
+  const prop = propNamed(block, COLOR_PROP);
+  if (!prop) return '';
+  return normalColorValue(String(prop.value || ''));
+}
+
+/**
  * 0.2.0 预留：事件/任务的创建者（0.2.1 共享日历的显示字段）。
  * 写成两条 X- 属性，DAV 客户端不认识但会原样保留，也不会改变未设置创建者的
  * 旧对象的字节（升级不产生额外 diff）。
@@ -1332,6 +1380,14 @@ function createdByOf(block) {
 function tagIdOf(block) {
   if (!block) return '';
   const prop = propNamed(block, 'X-FNCAL-TAG');
+  if (!prop) return '';
+  return unescapeIcsText(String(prop.value || '').trim()).trim();
+}
+
+/** 0.9.1（D 项）：绑定的 NAS 文件夹路径（`X-FNCAL-FOLDER`），没有就返回空串。 */
+function folderOfBlock(block) {
+  if (!block) return '';
+  const prop = propNamed(block, 'X-FNCAL-FOLDER');
   if (!prop) return '';
   return unescapeIcsText(String(prop.value || '').trim()).trim();
 }
@@ -1421,6 +1477,15 @@ export async function eventFromIcs(text) {
   if (createdBy) model.createdBy = createdBy;
   const tagId = tagIdOf(masterBlock);
   if (tagId) model.tagId = tagId;
+  // 0.9.35 R66 / 0.9.37 R66b：手动色（键名或 HEX）。没有这个属性就不带
+  // color/colorOverride，继续继承日历色。
+  const color = colorOfBlock(masterBlock);
+  if (color) {
+    model.color = color;
+    model.colorOverride = true;
+  }
+  const folder = folderOfBlock(masterBlock);
+  if (folder) model.folder = folder;
   const lunar = lunarOfBlock(masterBlock);
   if (lunar) Object.assign(model, lunar);
   if (master && Array.isArray(master.exdates) && master.exdates.length) model.exdates = master.exdates;
@@ -1480,6 +1545,9 @@ export function taskToIcs(task = {}) {
   }
   // 0.7.0：标签 id 走 X- 属性，标签名仍在 CATEGORIES（见 propertyLines 注释）。
   if (task.tagId) body.push(`X-FNCAL-TAG:${escapeIcsText(String(task.tagId))}`);
+  // 0.9.35 R66：任务的手动色与事件同一口径（见 colorOfRecord 注释）。
+  const taskColor = colorOfRecord(task);
+  if (taskColor) body.push(`${COLOR_PROP}:${taskColor}`);
   if (Number.isFinite(task.createdAt)) body.push(`CREATED:${utcDigits(task.createdAt)}`);
   if (Number.isFinite(task.updatedAt)) body.push(`LAST-MODIFIED:${utcDigits(task.updatedAt)}`);
   body.push(...lunarPropertyLines({ ...task, start: due }, { allDay }));
@@ -1546,6 +1614,12 @@ export function taskFromIcs(text) {
   if (createdBy) result.createdBy = createdBy;
   const tagId = tagIdOf(todo);
   if (tagId) result.tagId = tagId;
+  // 0.9.35 R66：任务手动色；没有属性就不带这两个字段。
+  const color = colorOfBlock(todo);
+  if (color) {
+    result.color = color;
+    result.colorOverride = true;
+  }
   const lunar = lunarOfBlock(todo);
   if (lunar) Object.assign(result, lunar);
   // 0.8.36：任务重复。RRULE 只写了公历规则；农历重复靠 X-FNCAL-LUNAR-RULE +

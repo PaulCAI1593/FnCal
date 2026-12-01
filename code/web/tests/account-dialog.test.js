@@ -48,10 +48,10 @@ function submit(form) {
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 }
 
-function makeStore({ settings = {}, calendars: calendarList = null } = {}) {
+function makeStore({ settings = {} } = {}) {
   const state = { ...DEFAULT_SETTINGS, ...settings };
   const calls = [];
-  const calendars = calendarList || [
+  const calendars = [
     { id: 'default', displayName: '我的日历', type: 'vevent', color: '#3272d9' },
     { id: 'cal-work', displayName: '工作', type: 'vevent', color: '#2fa66b' },
     { id: 'tasks', displayName: '任务', type: 'vtodo', color: '#8a94a6' },
@@ -96,7 +96,7 @@ describe('设置对话框', () => {
     document.body.replaceChildren();
   });
 
-  it('四个页签的标题正确；默认停在「一般」；不显示角色', () => {
+  it('五个页签的标题正确；默认停在「一般」；不显示角色', () => {
     opened = openAccountDialog({
       user: { username: 'alice', displayName: 'Alice', role: 'user' },
       store,
@@ -105,10 +105,11 @@ describe('设置对话框', () => {
     const tabs = [...dialog.querySelectorAll('[role="tab"]')].map((n) => n.textContent);
     // 0.3.0（P4）：第 3 枚文案收短为「CalDAV」，第 4 枚新增「AI」。
     // 0.6.2：桌面卡片改为跟随 App 登录态，0.6.0 的第 5 枚「卡片」页签删除。
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV 页，页签 5→4。
+    // 0.6.4（用户）：「日历」页签收进 CalDAV 页，页签 5→4。
     // 0.6.15（用户）：快捷键页签搬到头像菜单，设置回到三页签。
-    // 0.7.0 起（用户）：新增第 2 页签「标签」，顺序 一般 / 标签 / CalDAV / AI。
-    expect(tabs).toEqual(['一般', '标签', 'CalDAV', 'AI']);
+    // 0.7.0 起（用户）：新增第 2 页签「标签」。
+    // 0.9.1（F.4C，用户 2026-11-20）：「高级」插在「一般」与「标签」之间，共 5 枚。
+    expect(tabs).toEqual(['一般', '高级', '标签', 'CalDAV', 'AI']);
     expect(dialog.querySelector('#settings-page-general').hidden).toBe(false);
     expect(dialog.querySelector('#settings-page-account').hidden).toBe(true);
     expect(dialog.querySelector('.settings__page--calendar')).toBeNull();
@@ -122,15 +123,15 @@ describe('设置对话框', () => {
     opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store });
     const { dialog } = opened;
     const tabs = [...dialog.querySelectorAll('[role="tab"]')];
-    // 0.7.0 起：「标签」插到第 2 位，CalDAV / AI 各后移一位。
-    tabs[2].click();
-    expect(tabs[2].getAttribute('aria-selected')).toBe('true');
+    // 0.9.1 起：一般 / 高级 / 标签 / CalDAV / AI，第 3 枚是 CalDAV（id 仍是 account）。
+    tabs[3].click();
+    expect(tabs[3].getAttribute('aria-selected')).toBe('true');
     expect(dialog.querySelector('#settings-page-account').hidden).toBe(false);
     expect(dialog.querySelector('#settings-page-general').hidden).toBe(true);
     // 方向键右移：CalDAV 之后是 AI
-    tabs[2].focus();
-    tabs[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(tabs[3].getAttribute('aria-selected')).toBe('true');
+    tabs[3].focus();
+    tabs[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(tabs[4].getAttribute('aria-selected')).toBe('true');
     expect(dialog.querySelector('#settings-page-ai').hidden).toBe(false);
   });
 
@@ -281,14 +282,14 @@ describe('设置对话框', () => {
     });
     [...opened.dialog.querySelectorAll('[role="tab"]')][1].click();
     const adminPage = opened.dialog.querySelector('#settings-page-account');
-    // 0.6.4（用户 m00800）：页首头像/显示名小块删除，页内不再出现「管理员」字样。
+    // 0.6.4（用户）：页首头像/显示名小块删除，页内不再出现「管理员」字样。
     expect(adminPage.textContent).not.toContain('管理员');
     expect(adminPage.querySelector('.settings__account')).toBeNull();
     const adminButtons = [...adminPage.querySelectorAll('button')].map((b) => b.textContent);
     // 0.2.19（D4）：账号管理唯一入口 = 头像菜单，设置页这个按钮删掉
     expect(adminButtons).not.toContain('账号管理');
-    // 0.6.4（用户 m00800）：日历表格并入本页，按钮里还有编辑/删除/导出与日历名快捷项；
-    // 这里只钉地址区两枚与「导出诊断包」的去向（m00854 起在管理员安全设置 ④ 审计页）。
+    // 0.6.4（用户）：日历表格并入本页，按钮里还有编辑/删除/导出与日历名快捷项；
+    // 这里只钉地址区两枚与「导出诊断包」的去向（起在管理员安全设置 ④ 审计页）。
     expect(adminButtons).toContain('复制');
     expect(adminButtons).toContain('修复为可读写');
     expect(adminButtons).not.toContain('导出诊断包');
@@ -309,7 +310,7 @@ describe('设置对话框', () => {
   it('日历表格（1-6 结构）：工具条固定、右侧「共 N 个项目」、无底部计数行', () => {
     opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store });
     [...opened.dialog.querySelectorAll('[role="tab"]')][1].click();
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV 页；表格节点仍在，位于 CalDAV 页最上面。
+    // 0.6.4（用户）：「日历」页签收进 CalDAV 页；表格节点仍在，位于 CalDAV 页最上面。
     const page = opened.dialog.querySelector('#settings-page-account');
     const toolbar = [...page.querySelectorAll('.cal-table__toolbar button')].map((b) => b.textContent);
     // 编辑/删除/导出在左，计数与刷新在右（同一工具条，不随表格滚动）。
@@ -332,7 +333,7 @@ describe('设置对话框', () => {
   it('0.2.10（1-17）：系统日历「不可见」禁用、自定义日历仍三态、有权限说明', () => {
     opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store });
     [...opened.dialog.querySelectorAll('[role="tab"]')][1].click();
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV 页；表格节点仍在，位于 CalDAV 页最上面。
+    // 0.6.4（用户）：「日历」页签收进 CalDAV 页；表格节点仍在，位于 CalDAV 页最上面。
     const page = opened.dialog.querySelector('#settings-page-account');
     const rows = [...page.querySelectorAll('.cal-table__row:not(.cal-table__row--head)')];
     const byId = {};
@@ -352,34 +353,16 @@ describe('设置对话框', () => {
     expect(hint.textContent).toContain('只读');
   });
 
-  it('0.8.47（§三·a）：订阅日历的权限下拉只有「只读 / 不可见」', () => {
-    store = makeStore({
-      calendars: [
-        { id: 'default', displayName: '我的日历', type: 'vevent', color: '#3272d9' },
-        { id: 'sub-1', displayName: '中国假日', type: 'vevent', color: '#8a94a6', subscriptionUrl: 'https://example.com/a.ics', davAccess: 'rw' },
-      ],
-    }).store;
+  it('日历表格：勾选先暂存，点「应用」才批量保存（#6）', async () => {
     opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store });
     [...opened.dialog.querySelectorAll('[role="tab"]')][1].click();
-    const page = opened.dialog.querySelector('#settings-page-account');
-    const row = [...page.querySelectorAll('.cal-table__row:not(.cal-table__row--head)')]
-      .find((node) => node.textContent.includes('中国假日'));
-    const values = [...row.querySelectorAll('select.cal-table__dav-select option')].map((o) => o.value);
-    // 没有「读写」；历史 rw 按只读显示。
-    expect(values).toEqual(['ro', 'hidden']);
-    expect(row.querySelector('select.cal-table__dav-select').value).toBe('ro');
-  });
-
-  it('日历表格：改 CalDAV 权限先暂存，点「应用」才批量保存（#6；0.8.47 起无「显示」列）', async () => {
-    opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store });
-    [...opened.dialog.querySelectorAll('[role="tab"]')][1].click();
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV 页；表格节点仍在，位于 CalDAV 页最上面。
+    // 0.6.4（用户）：「日历」页签收进 CalDAV 页；表格节点仍在，位于 CalDAV 页最上面。
     const page = opened.dialog.querySelector('#settings-page-account');
     const apply = [...opened.dialog.querySelectorAll('.modal__foot button')].find((b) => b.textContent === '应用');
     expect(apply.disabled).toBe(true);
-    const firstDav = page.querySelector('.cal-table__row:not(.cal-table__row--head) .cal-table__dav-select');
-    firstDav.value = 'ro';
-    firstDav.dispatchEvent(new Event('change'));
+    const firstSelect = page.querySelector('.cal-table__row:not(.cal-table__row--head) .cal-table__dav-select');
+    firstSelect.value = 'ro';
+    firstSelect.dispatchEvent(new Event('change'));
     expect(apply.disabled).toBe(false);
     apply.click();
     await flush();

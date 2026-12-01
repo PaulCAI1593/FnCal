@@ -147,10 +147,11 @@ describe('0.6.8 两源：下载入口按真实来源生成', () => {
   });
 
   it('状态文案与检查逻辑不动', () => {
-    expect(updateJs).toContain("t('update.upToDate')");
+    // 0.9.26：结果态并进版本行，改用短句键；长句键保留在 i18n 里不删。
+    expect(updateJs).toContain("t('update.upToDateInline')");
     expect(updateJs).toContain("t('update.failed')");
     expect(updateJs).toContain("t('update.rateLimited')");
-    expect(updateJs).toContain("t('update.available'");
+    expect(updateJs).toContain("t('update.availableInline')");
     expect(updateJs).toContain('async function runCheck()');
   });
 });
@@ -175,11 +176,11 @@ describe('0.5.9 S4：大屏看得见的信息，手机也要看得见（不许�
     // 0.5.10（用户 2026-11-06）：「节日不需要再有图标和『节』字，节省空间」、
     // 「农历日期直接和公历日期一行」。0.5.9 的「节假日独占整格一行（flex:1 1 100%）、
     // 旗子 + 全名」口径作废——节日名与农历共用日号行左侧，日号仍靠右。
-    // 0.5.11（用户 m02171）：节日名一律不显示省略号，窄格先缩字号、再减到 1 个完整汉字。
+    // 0.5.11（用户）：节日名一律不显示省略号，窄格先缩字号、再减到 1 个完整汉字。
     expect(bigBlock).toMatch(/\.month__dayhead {[^}]*flex-wrap:\s*nowrap/);
     // 0.5.18（W3）口径变更：承载盒宽度由 month.js 写成「自然宽 × scale」（布局宽 = 视觉宽），
     // 所以承载盒不能参与 flex 收缩（旧 flex: 0 1 auto / 1 1 auto 会把盒压窄 → 末字被裁）。
-    // 0.7.8（最终口径 m04435，用户「不用省略，当中还空着，调整一下位置就可以了」）：
+    // 0.7.8（最终口径，用户「不用省略，当中还空着，调整一下位置就可以了」）：
     // 农历/节日名保持完整、不省略也不收缩；空间由「今天」胶囊内收 + month.js 负外边距吸收。
     expect(bigBlock).toMatch(/\.month__holiday {[^}]*flex:\s*0 0 auto/);
     expect(bigBlock).toMatch(/\.month__holiday-icon {\s*display:\s*none;/);
@@ -229,19 +230,19 @@ describe('0.5.9 S4：大屏看得见的信息，手机也要看得见（不许�
   it('日程行：≤520 标注改在时间列（宽屏那份在名称行）；标题最多两行；≤360 收紧日期/时间列', () => {
     const agendaBlock = mediaBlock(viewsCss, '@media (max-width: 520px) {', '.agenda__event-main {');
     expect(agendaBlock).toMatch(/\.agenda__event-main {\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
-    // 0.7.21（总监 m02610）：旧的「标注放标题下面 grid-row: 2」作废；窄屏隐藏名称行那份，
+    // 0.7.21：旧的「标注放标题下面 grid-row: 2」作废；窄屏隐藏名称行那份，
     // 时间列那份（`--time`）显示，左缘与时间文字对齐。
-    // 0.8.21（总监 m02593）：标注留在时间列（紧凑文案 9px），名称行那份仍隐藏。
+    // 0.8.21：标注留在时间列（紧凑文案 9px），名称行那份仍隐藏。
     expect(agendaBlock).toMatch(/\.agenda__event-main > \.agenda__event-daypart--name {\s*display:\s*none;/);
     expect(viewsCss).toMatch(/\.agenda__event-daypart--time {[\s\S]{0,200}font-size:\s*9px;/);
     expect(viewsCss).toMatch(/\.agenda__event-daypart--time {\s*display:\s*none;/);
-    // 0.8.21（总监 m02593）：标注留在时间列，用紧凑文案与 9px。
+    // 0.8.21：标注留在时间列，用紧凑文案与 9px。
     expect(viewsCss).toMatch(/\.agenda__event-daypart--time {\s*display:\s*inline;/);
     expect(agendaBlock).not.toMatch(/\.agenda__event-daypart {[^}]*grid-row:\s*2/);
     expect(agendaBlock).toMatch(/\.agenda__event-title {[^}]*-webkit-line-clamp:\s*2/);
     const tiny = mediaBlock(viewsCss, '@media (max-width: 360px) {', '.agenda__event-time');
     expect(tiny).toMatch(/\.agenda__day {\s*grid-template-columns:\s*60px minmax\(0, 1fr\)/);
-    // 0.8.21（用户 m00745）：≤360 同日竖向列 36px；跨夜/带「第 n/m 天」的宽行仍 68px。
+    // 0.8.21（用户）：≤360 同日竖向列 36px；跨夜/带「第 n/m 天」的宽行仍 68px。
     expect(tiny).toMatch(/\.agenda__event-time {\s*width:\s*36px/);
   });
 });
@@ -284,14 +285,14 @@ describe('0.5.9（F1/F2）：手机档时间显示不被切字、不在词内断
   it('日程时间列：≤520 用短格式区间，两个片段各自 nowrap、放不下整段换行', () => {
     expect(agendaJs).toContain('formatTimeShort24');
     expect(agendaJs).toMatch(/function compactRangeParts\(displayStart, displayEnd\)/);
-    // 0.7.17（总监 m01561）：区间分隔符统一为半角 `-`、两侧无空格。
-    // 0.8.21（总监 m02540）：只返回 { start, end }，跨夜在日界截到 00:00，不再拼日期。
+    // 0.7.17：区间分隔符统一为半角 `-`、两侧无空格。
+    // 0.8.21：只返回 { start,end }，跨夜在日界截到 00:00，不再拼日期。
     expect(agendaJs).toMatch(/function compactRangeParts\(displayStart, displayEnd\)/);
     expect(agendaJs).toMatch(/end: formatTimeShort24\(new Date\(displayEnd\)\)/);
-    // 0.8.21（总监 m02540）：定时行统一竖向，只有 `--stack` 一个分支（宽列 `--wide` 已删）。
+    // 0.8.21：定时行统一竖向，只有 `--stack` 一个分支（宽列 `--wide` 已删）。
     expect(agendaJs).toMatch(/class: 'agenda__event-time agenda__event-time--compact agenda__event-time--stack'/);
     expect(agendaJs).not.toContain('agenda__event-time--wide');
-    // 0.8.24（用户 m01077）：开始时间拆「时 / : / 分」，竖线挂在冒号上。
+    // 0.8.24（用户）：开始时间拆「时 /: / 分」，竖线挂在冒号上。
     expect(agendaJs).toMatch(/const startText = parts\.start\.replace\(\/-\$\/, ''\);/);
     expect(agendaJs).toMatch(/class: 'agenda__event-time-start' \}, \[/);
     expect(agendaJs).toMatch(/class: 'agenda__event-time-colon', text: ':'/);
@@ -302,7 +303,7 @@ describe('0.5.9（F1/F2）：手机档时间显示不被切字、不在词内断
     expect(css[1]).toMatch(/flex-wrap:\s*wrap;/);
     expect(agendaBlock).toMatch(/\.agenda__event-time--compact > span \{\s*white-space:\s*nowrap;/);
     // 完整 12 小时文案仍进 aria-label
-    // 0.8.25（总监 m03093）：可见时间按日界截断，读屏仍用真实完整区间（ariaTimeText）。
+    // 0.8.25：可见时间按日界截断，读屏仍用真实完整区间（ariaTimeText）。
     expect(agendaJs).toMatch(/'aria-label': \[[\s\S]{0,600}?\$\{ariaTimeText\}/);
   });
 

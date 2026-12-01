@@ -19,7 +19,7 @@ import { mountDialog } from './recurrence-dialog.js';
 import { DEFAULT_TAG_GROUP_ID, tagDisplayName } from './store.js';
 import { TAG_EMOJI_GROUPS } from './tag-emoji.js';
 import { applyTagsFromTitles } from './api-client.js';
-// 0.7.22（总监 m00…）：标签分组下拉改成浮层。
+// 0.7.22（m00…）：标签分组下拉改成浮层。
 import { createFloatingLayer } from './floating-layer.js';
 
 /** 兼容 0.7.0 的导入：常用组就是原来的 24 个。 */
@@ -596,7 +596,7 @@ export function createTagsPage({ store, toast, api = null }) {
       hidden: true,
     }, options);
 
-    // 0.7.22（总监 m00…）：分组下拉改成浮层——挂 body、fixed、按触发器 rect 定位，
+    // 0.7.22（m00…）：分组下拉改成浮层——挂 body、fixed、按触发器 rect 定位，
     // 不被标签编辑页的滚动容器裁掉；键盘 / aria-activedescendant 逻辑不动。
     const menuFloat = createFloatingLayer(menu, trigger, { minUsable: 160, minWidth: 180 });
 
@@ -671,7 +671,8 @@ export function createTagsPage({ store, toast, api = null }) {
     });
 
     const emojiInput = el('input', {
-      class: 'input tag-editor__emoji-input',
+      // 0.9.15 任务 E（规格 §2.2-1）：只挂裸 `.input`，与名称框同宽。
+      class: 'input',
       type: 'text',
       maxlength: '8',
       value: picked,
@@ -1019,7 +1020,7 @@ export function createTagsPage({ store, toast, api = null }) {
     let close = () => {};
     const count = Number.isFinite(tag.count) ? tag.count : 0;
     const confirmBtn = el('button', {
-      class: 'btn btn--danger',
+      class: 'btn btn--danger-solid',
       type: 'button',
       text: t('settings.tags.delete'),
       on: {
@@ -1169,7 +1170,7 @@ export function createTagsPage({ store, toast, api = null }) {
   function openGroupDelete(group, count) {
     let close = () => {};
     const confirmBtn = el('button', {
-      class: 'btn btn--danger',
+      class: 'btn btn--danger-solid',
       type: 'button',
       text: t('settings.tags.groupDelete'),
       on: {

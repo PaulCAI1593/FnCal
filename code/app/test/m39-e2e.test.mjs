@@ -22,7 +22,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_M39_PORT || 5294);
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR_DIR = '.var-m39-test';
+// 数据目录可用环境变量换一个干净目录：固定的 `.var-*` 一旦被上一次运行留下的
+// 外来权限项占住，本机删除会报 EPERM（与产品代码无关）。
+const VAR_DIR = `.var-m39-test${process.env.CALDAV_TEST_VAR_SUFFIX || ''}`;
 const ADMIN = { username: 'admin', password: 'M39-Pass-Admin-1' };
 
 const results = [];
@@ -102,7 +104,7 @@ async function rest(session, method, pathname, { body, headers = {} } = {}) {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, VAR_DIR);
+  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
   // The fnOS wizard writes this file; the server must consume uidDomain from it.

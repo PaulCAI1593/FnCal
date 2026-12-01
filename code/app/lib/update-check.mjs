@@ -16,7 +16,7 @@
 //   - GitHub：`https://api.github.com/repos/PaulCAI1593/FnCal/releases?per_page=100&page=1`
 //   都直连、不带任何第三方前缀。
 //
-// 0.6.8 修正（总监 2026-11-08）：不能用 `/releases/latest`。该端点返回「最近发布的那条」，
+// 0.6.8 修正（2026-11-08）：不能用 `/releases/latest`。该端点返回「最近发布的那条」，
 // 不区分网页包与安卓包；Gitee 上安卓包是常态且总比网页包晚发，`/latest` 会长期命中
 // `android-v*`、让 Gitee 源长期 `no_version`。改为查发行版列表，在列表里挑三段数字
 // 版本号最大的那条；`android-v*`、预发布、草稿自然被过滤掉。

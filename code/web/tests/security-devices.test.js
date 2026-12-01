@@ -1,5 +1,5 @@
 /**
- * 0.6.1（M5 §S3）／0.6.2：「我的安全」→「登录设备与接入」。
+ * 0.6.1（M5 §S3）／0.6.2：「我的安全」→「登录设备和 MCP 接入」。
  *
  * 0.6.2 起：
  *   - 设备行两行明细：`设备：<机型> · <系统>` / `客户端：<客户端> · <IP> · 最近使用 <相对时间>`；
@@ -112,21 +112,22 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('0.6.1 / 0.6.2 登录设备与接入', () => {
-  it('分区在 TOTP 之后、CalDAV 专用密码之前；内部两组 + 分割线', async () => {
+describe('0.6.1 / 0.6.2 登录设备和 MCP 接入', () => {
+  // 0.9.26（用户 2026-11-26）：专用密码紧跟两步验证，登录设备与 MCP 接入排在其后。
+  it('分区在 TOTP 与 CalDAV 专用密码之后；内部两组 + 分割线', async () => {
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();
     const titles = [...document.querySelectorAll('.security-section__title')].map((node) => node.textContent);
     const totp = titles.indexOf('两步验证（TOTP）');
-    const devices = titles.indexOf('登录设备与接入');
     const dav = titles.indexOf('CalDAV 专用密码');
+    const devices = titles.indexOf('登录设备和 MCP 接入');
     expect(totp).toBeGreaterThanOrEqual(0);
-    expect(devices).toBe(totp + 1);
-    expect(dav).toBe(devices + 1);
+    expect(dav).toBe(totp + 1);
+    expect(devices).toBe(dav + 1);
 
-    const section = sectionByTitle('登录设备与接入');
+    const section = sectionByTitle('登录设备和 MCP 接入');
     const groups = [...section.querySelectorAll('.security-group__title')].map((node) => node.textContent);
-    expect(groups).toEqual(['登录设备', '接入']);
+    expect(groups).toEqual(['登录设备', 'MCP 接入']);
     // 组标题是可被读屏识别的标题（h4 / role=heading + aria-level）。
     const first = section.querySelector('.security-group__title');
     expect(first.tagName).toBe('H4');
@@ -136,6 +137,22 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
     expect(divider).toBeTruthy();
     // 分割线纯装饰：不进无障碍树。
     expect(divider.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  // 0.9.26（用户）：设备与接入两块收进一个可滚动框，框可 Tab 到达（键盘能翻页）。
+  it('两块列表共用一个可滚动框，且框可键盘到达', async () => {
+    handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
+    await settle();
+    const section = sectionByTitle('登录设备和 MCP 接入');
+    const scroll = section.querySelector('.security-scroll');
+    expect(scroll).toBeTruthy();
+    expect(scroll.getAttribute('tabindex')).toBe('0');
+    expect(scroll.getAttribute('role')).toBe('group');
+    expect(scroll.getAttribute('aria-label')).toBe('登录设备和 MCP 接入');
+    // 两组都在同一个框里：一个滚动条管两块列表。
+    expect(section.querySelectorAll('.security-scroll')).toHaveLength(1);
+    expect(scroll.querySelectorAll('.security-group__title')).toHaveLength(2);
+    expect(scroll.querySelectorAll('.security-app-password').length).toBeGreaterThan(0);
   });
 
   it('设备行两行明细：机型 / 系统、客户端 / IP / 相对时间', async () => {
@@ -157,7 +174,7 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
     });
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();
-    const rows = rowsOf(sectionByTitle('登录设备与接入'));
+    const rows = rowsOf(sectionByTitle('登录设备和 MCP 接入'));
     const text = rows.map((row) => row.textContent);
 
     // 第一行是当前设备（Chrome / Windows），两行结构齐全。
@@ -196,7 +213,7 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
     });
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();
-    const rows = rowsOf(sectionByTitle('登录设备与接入'));
+    const rows = rowsOf(sectionByTitle('登录设备和 MCP 接入'));
     expect(rows).toHaveLength(2);
     expect(rows[0].querySelector('button')).toBeNull();
     expect(rows[1].querySelector('button')).toBeTruthy();
@@ -208,7 +225,7 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
       .mockResolvedValue({ ok: true, sessions: [device({ id: 'me', current: true })] });
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();
-    let rows = rowsOf(sectionByTitle('登录设备与接入'));
+    let rows = rowsOf(sectionByTitle('登录设备和 MCP 接入'));
     expect(rows).toHaveLength(2);
     rows[1].querySelector('button').click();
     await settle();
@@ -220,7 +237,7 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
     await settle();
     expect(mocks.revokeAuthSession).toHaveBeenCalledWith('other');
     expect(mocks.toast).toHaveBeenCalledWith('已撤销', { variant: 'success' });
-    rows = rowsOf(sectionByTitle('登录设备与接入'));
+    rows = rowsOf(sectionByTitle('登录设备和 MCP 接入'));
     expect(rows).toHaveLength(1);
   });
 
@@ -231,7 +248,7 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
     });
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();
-    const section = sectionByTitle('登录设备与接入');
+    const section = sectionByTitle('登录设备和 MCP 接入');
     const rows = rowsOf(section);
     // 第 1 行是当前设备，第 2 行是接入。
     expect(rows[1].textContent).toContain('MCP 接入 · CLI');
@@ -256,7 +273,7 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
     expect(mocks.toast).toHaveBeenCalledWith('已改名', { variant: 'success' });
 
     // 撤销走同一个接入接口。
-    const rows2 = rowsOf(sectionByTitle('登录设备与接入'));
+    const rows2 = rowsOf(sectionByTitle('登录设备和 MCP 接入'));
     const revokeBtn = [...rows2[1].querySelectorAll('button')].find((node) => node.textContent.trim() === '撤销');
     revokeBtn.click();
     await settle();
@@ -270,12 +287,12 @@ describe('0.6.1 / 0.6.2 登录设备与接入', () => {
   it('空态：只有当前设备在登录 / 还没有 MCP 接入', async () => {
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();
-    const section = sectionByTitle('登录设备与接入');
+    const section = sectionByTitle('登录设备和 MCP 接入');
     expect(section.textContent).toContain('只有当前设备在登录');
     expect(section.textContent).toContain('还没有 MCP 接入。');
   });
 
-  // 0.6.4（用户 m00854）：诊断包只在管理员「安全设置」④ 审计页，普通用户「我的安全」不加。
+  // 0.6.4（用户）：诊断包只在管理员「安全设置」④ 审计页，普通用户「我的安全」不加。
   it('普通用户「我的安全」没有「系统诊断」与「导出诊断包」', async () => {
     handle = openMySecurityDialog({ user: { id: 'me', role: 'admin', username: 'me' } });
     await settle();

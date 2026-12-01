@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>0.8.8 预览卡片证据</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css">
+  <link rel="stylesheet" href="/src/styles/base.css">
+  <link rel="stylesheet" href="/src/styles/layout.css">
+  <link rel="stylesheet" href="/src/styles/annual-summary.css">
+  <style>
+    body { margin: 0; min-height: 100dvh; background: #c9d4de; }
+    .harness-bg { position: fixed; inset: 0; background: linear-gradient(160deg, #dfe7ef, #aebdcc); }
+    .harness-label { position: fixed; left: 12px; top: 8px; z-index: 3; font-size: 12px; color: #4b5563; }
+  </style>
+</head>
+<body>
+  <div class="harness-bg"></div>
+    <div class="dialog-scrim annual-scrim" id="scrim">
+    <div class="dialog annual-dialog" role="dialog" aria-modal="true" aria-label="年度总结">
+      <div class="annual__stage">
+        <img class="annual__canvas" id="card" src="/harness/card-ring-3.png" width="1080" height="1440" alt="年度总结卡片：三日历图例 2+1 行">
+      </div>
+      <div class="annual__footer">
+        <div class="annual__actions">
+          <button class="btn btn--primary annual__save" type="button">保存图片</button>
+          <button class="btn annual__close" type="button">关闭</button>
+        </div>
+        <p class="annual__hint">保存为 PNG，可分享到聊天或相册</p>
+      </div>
+    </div>
+  </div>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const card = params.get('card');
+    if (card) document.getElementById('card').src = `/harness/card-${card}.png`;
+  </script>
+</body>
+</html>

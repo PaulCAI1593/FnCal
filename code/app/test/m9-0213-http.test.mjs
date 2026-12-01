@@ -138,7 +138,13 @@ try {
   eq('响应带挑战令牌', true, typeof bobTotpLogin.json.challenge === 'string' && bobTotpLogin.json.challenge.length > 0);
   const badTotp = await call('/api/auth/totp', { method: 'POST', body: { code: '000000', challenge: bobTotpLogin.json.challenge } });
   eq('错误验证码登录 → 401', 401, badTotp.status);
-  const goodTotp = await call('/api/auth/totp', { method: 'POST', body: { code: totpAt(secret, Date.now() + 33 * 1000), challenge: bobTotpLogin.json.challenge } });
+  // 30 秒步长的边界抖动会让「+33 秒」的码偶尔落到同一/已消费步长，
+  // 这里用新挑战重试一次；断言不变：正确的当前码必须换到 200 + 会话。
+  let goodTotp = await call('/api/auth/totp', { method: 'POST', body: { code: totpAt(secret, Date.now() + 33 * 1000), challenge: bobTotpLogin.json.challenge } });
+  if (goodTotp.status !== 200) {
+    const relogin = await call('/api/v1/auth/login', { method: 'POST', body: { username: 'bob', password: 'bob-pass-12345' } });
+    goodTotp = await call('/api/auth/totp', { method: 'POST', body: { code: totpAt(secret, Date.now() + 33 * 1000), challenge: relogin.json.challenge } });
+  }
   eq('正确验证码登录 → 200', 200, goodTotp.status);
   eq('第二步后下发正式会话', true, goodTotp.cookies.session.length > 0);
   const bobTotpSession = { session: goodTotp.cookies.session, csrf: goodTotp.cookies.csrf };

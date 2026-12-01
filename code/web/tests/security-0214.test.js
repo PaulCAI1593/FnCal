@@ -209,7 +209,7 @@ describe('0.2.14 P0-1：自签 SAN 预填与主机不匹配提示', () => {
         certificate: {
           source: null,
           san: [],
-          suggestedSans: ['localhost', 'fncal-host', '127.0.0.1', '192.168.1.20'],
+          suggestedSans: ['localhost', 'fncal-host', '127.0.0.1', '192.0.2.20'],
         },
       }),
       accounts: [makeAccount()],
@@ -217,7 +217,7 @@ describe('0.2.14 P0-1：自签 SAN 预填与主机不匹配提示', () => {
     openHandle = openSecuritySettingsDialog({ user: { id: 'acc-1', role: 'admin' } });
     await flushTwice();
     const cert = sectionByTitle(document.querySelector('.security-modal'), t('security.section.cert'));
-    expect(cert.querySelector('input[type="text"]').value).toBe('localhost fncal-host 127.0.0.1 192.168.1.20');
+    expect(cert.querySelector('input[type="text"]').value).toBe('localhost fncal-host 127.0.0.1 192.0.2.20');
   });
 
   it('当前访问地址不在 SAN 里时显示中文警告', async () => {
@@ -227,7 +227,7 @@ describe('0.2.14 P0-1：自签 SAN 预填与主机不匹配提示', () => {
         certificate: {
           source: 'self-signed',
           cn: 'fncal.local',
-          san: ['192.168.1.20'],
+          san: ['192.0.2.20'],
           notBefore: Date.now() - 86400000,
           notAfter: Date.now() + 86400000,
           hostChecked: 'fncal.local',

@@ -16,13 +16,15 @@
  */
 
 import { el, clear } from './dom.js';
+import { numberInput, guardNumberInput } from './number-field.js';
+import { switchField } from './switch-field.js';
 import { enhanceSelect } from './select-listbox.js';
 import { icon } from './icons.js';
 import { toast } from './toast.js';
-import { friendlyError } from './error-text.js';
 import { mountDialog } from './recurrence-dialog.js';
 import { t } from '../i18n/index.js';
 import { colorHex } from './colors.js';
+import { TRASH_RETENTION_FALLBACK_DAYS } from './trash-retention.js';
 import {
   getAiSettings,
   updateAiSettings,
@@ -52,7 +54,7 @@ export {
 export const PERM_LEVELS = ['hidden', 'read', 'write'];
 
 /**
- * 0.8.47（任务书 §三·b）：订阅日历对 AI 只能「只读 / 不可见」。
+ * 0.9.4（S6 · 并入 0.8.47 §三·b）：订阅日历对 AI 只能「只读 / 不可见」。
  * 矩阵按日历算可选项，避免把「读写」摆出来再靠保存时归一。
  */
 export function matrixLevelsFor(calendar) {
@@ -72,14 +74,34 @@ export const FUTURE_DAYS_LIMITS = Object.freeze({ min: 0 });
 /* ---- 纯函数（测试直接断言） ---- */
 
 /**
- * MCP 连接地址（规范 §2.1）：`https://<host>/mcp`。
- * 实例可能以 http 访问，但 MCP 客户端要求 HTTPS，规范写死 https 前缀，这里照字面执行。
+ * MCP 连接地址（规范 §2.1，0.9.9 修正）：`<当前协议>://<host>[:port]/mcp`。
+ * 内网实例只讲明文 HTTP，写死 https 会让用户照抄的地址 TLS 握手失败；
+ * 规则：有 http 保 http、有 https 保 https、无协议默认 https，只取 host 与端口。
  */
 export function mcpAddress(origin) {
   const raw = typeof origin === 'string' ? origin.trim() : '';
-  const matched = /^(?:https?:)?\/\/([^/?#]+)/i.exec(raw);
-  if (matched) return `https://${matched[1]}/mcp`;
+  const matched = /^(?:(https?):)?\/\/([^/?#]+)/i.exec(raw);
+  if (matched) {
+    const scheme = matched[1] ? matched[1].toLowerCase() : 'https';
+    return `${scheme}://${matched[2]}/mcp`;
+  }
   return 'https://<NAS 地址>:<端口>/mcp';
+}
+
+/**
+ * 占位符协议的唯一来源（0.9.9 P3）：跟随当前页面的 `location.protocol`。
+ * 拿不到 location（SSR / 测试环境）时默认 https，不抛错。
+ */
+export function placeholderScheme(protocol) {
+  const value = protocol === undefined
+    ? (typeof location !== 'undefined' && location ? location.protocol : '')
+    : protocol;
+  return String(value).toLowerCase() === 'http:' ? 'http' : 'https';
+}
+
+/** 配置片段与技能 Prompt 共用的地址占位符；两处都从这里取，不许各写一套。 */
+export function mcpPlaceholderUrl() {
+  return `${placeholderScheme()}://<你的地址>/mcp`;
 }
 
 /**
@@ -88,17 +110,27 @@ export function mcpAddress(origin) {
  * 0.3.3（用户）：「不要包含我自部署的地址」→ 片段里的 url 用占位符，不写当前 origin；
  * 真实地址仍在上面那行只读地址里显示与复制。
  */
+export function mcpConfigJson(url) {
+  return JSON.stringify({
+    mcpServers: {
+      fncal: {
+        type: 'http',
+        url,
+        headers: { Authorization: 'Bearer <你的令牌>' },
+      },
+    },
+  }, null, 2);
+}
+
 /* 0.8.43（用户：「MCP 配置片段的下面也给一下skill的配置prompt」）。
-   第 18 条：技能包独立发版——以后技能包升版只改这一个常量，网页其它处不写死版本号。
-   0.8.46 热修属于 0.8.x：技能包仍指 0.8 系列最后一版（0.8.40），其工具集与
-   本包一致（不含附件三工具），不与 0.9.x 的 0.9.3 包混用。 */
-const SKILL_TAG = 'mcp-skill-v0.8.40';
-const SKILL_FILE = 'FnCal-MCP-Skill-0.8.40.zip';
+   第 18 条：技能包独立发版——以后技能包升版只改这一个常量，网页其它处不写死版本号。 */
+const SKILL_TAG = 'mcp-skill-v0.9.29';
+const SKILL_FILE = 'FnCal-MCP-Skill-0.9.29.zip';
 const SKILL_SKILL_MD = 'skills/fncal-mcp/SKILL.md';
 // 0.8.43（用户 2026-11-19：「默认用gitee的网址吧」）：主地址走 Gitee，GitHub 留作备用。
 // 注意两个用户不同名：Gitee 是 Paul1593，GitHub 是 PaulCAI1593。
 export const SKILL_PACKAGE = Object.freeze({
-  version: '0.8.40',
+  version: '0.9.29',
   giteeSkillMd: `https://gitee.com/Paul1593/FnCal/raw/main/${SKILL_SKILL_MD}`,
   giteeDownload: `https://gitee.com/Paul1593/FnCal/releases/download/${SKILL_TAG}/${SKILL_FILE}`,
   githubSkillMd: `https://raw.githubusercontent.com/PaulCAI1593/FnCal/main/${SKILL_SKILL_MD}`,
@@ -112,22 +144,10 @@ export function mcpSkillPrompt() {
     '请帮我配置 FnCal 技能：',
     `1. 读取技能说明：${p.giteeSkillMd}`,
     `2. 安装技能包：${p.giteeDownload}`,
-    '3. 按上面的 MCP 配置连接 FnCal：地址 https://<你的地址>/mcp，请求头 Authorization: Bearer <你的令牌>。',
+    `3. 按上面的 MCP 配置连接 FnCal：地址 ${mcpPlaceholderUrl()}，请求头 Authorization: Bearer <你的令牌>。`,
     '4. 连上后调用 list_calendars，把你能看到的日历列给我。',
     `（Gitee 打不开时改用 GitHub：${p.githubSkillMd} 与 ${p.githubDownload}）`,
   ].join('\n');
-}
-
-export function mcpConfigJson(url) {
-  return JSON.stringify({
-    mcpServers: {
-      fncal: {
-        type: 'http',
-        url,
-        headers: { Authorization: 'Bearer <你的令牌>' },
-      },
-    },
-  }, null, 2);
 }
 
 /** 档位文案（只做显示）。 */
@@ -175,22 +195,7 @@ export function windowDaysLabel(days) {
 /* ---- 通用控件 ---- */
 
 function switchControl({ checked, disabled, ariaLabel, onChange }) {
-  const input = el('input', {
-    type: 'checkbox',
-    role: 'switch',
-    checked: Boolean(checked),
-    disabled: Boolean(disabled),
-    'aria-label': ariaLabel,
-    on: { change: () => onChange(input.checked) },
-  });
-  return {
-    input,
-    node: el('span', { class: 'switch' }, [
-      input,
-      el('span', { class: 'switch__track' }),
-      el('span', { class: 'switch__thumb' }),
-    ]),
-  };
+  return switchField({ checked, ariaLabel, disabled, onChange });
 }
 
 /**
@@ -290,7 +295,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     editor: null,
     token: null,
     /** 0.4.13（M4 §3、M21 §3）：回收站小节的数据（条目数、保留期、加载/失败态）。 */
-    trash: { items: [], count: 0, retentionDays: 7, loading: false, loaded: false, error: false, saving: false },
+    trash: { items: [], count: 0, retentionDays: TRASH_RETENTION_FALLBACK_DAYS, loading: false, loaded: false, error: false, saving: false },
   };
   let loaded = false;
 
@@ -304,8 +309,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     return (found && (found.displayName || found.name)) || id || '';
   };
 
-  const serviceBody = el('div', { class: 'ai-section__body' });
-  const credsSection = el('section', { class: 'ai-section ai-section--creds' });
+  const serviceBody = el('div', {});
+  const credsSection = el('section', { class: 'settings__section settings__section--creds' });
   /**
    * 0.4.14（M4 §2 硬规则 1、M21 第 3 版 §2.4）：回收站设置是全局的，但入口只放在
    * 删除方式为「回收站」的凭据编辑器里；AI 页底部不再有独立回收站块。
@@ -322,8 +327,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
   }, [
     // 0.6.6（用户）：页签已写「AI」，页内大标题「AI 接入」与页签语义重复，删除。
     // 删后页面第一块直接是「服务」卡片；settings.ai.title 保留（别处可能引用）。
-    el('section', { class: 'ai-section ai-section--service' }, [
-      el('h3', { class: 'ai-section__title', text: t('settings.ai.service') }),
+    el('section', { class: 'settings__section settings__section--service' }, [
+      el('h3', { class: 'settings__section-title', text: t('settings.ai.service') }),
       serviceBody,
     ]),
     credsSection,
@@ -399,7 +404,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
 
     /* 0.3.2（用户）：「MCP连接，也显示json设置」——给一份可直接粘进客户端的片段。
        0.3.3（用户）：「并且不要包含我自部署的地址」→ 片段里写占位符，不写真实 origin。 */
-    const configText = mcpConfigJson('https://<你的地址>/mcp');
+    const configText = mcpConfigJson(mcpPlaceholderUrl());
     const configPre = el('pre', { class: 'ai-mcp-json', tabindex: '0', 'aria-label': t('settings.ai.mcpJson') }, [
       el('code', { text: configText }),
     ]);
@@ -517,7 +522,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       el('div', { class: 'settings__control settings__control--inline' }, [enhanceSelect(select)?.wrapper || select, countHint]),
     ]);
     const clearBtn = el('button', {
-      class: 'btn btn--danger ai-trash__clear',
+      class: 'btn btn--danger-outline ai-trash__clear',
       type: 'button',
       disabled: !isAdmin || trash.loading || trash.error || trash.saving || trash.count <= 0,
       'aria-disabled': String(trash.count <= 0),
@@ -551,7 +556,9 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       const payload = await listAiTrash();
       state.trash.items = (payload && payload.items) || [];
       state.trash.count = Number(payload && payload.count) || state.trash.items.length;
-      if (payload && Number(payload.retentionDays)) state.trash.retentionDays = Number(payload.retentionDays);
+      // 0.9.4（S6 · E3）：保留期以服务端为准；字段缺失或非法（<=0）才回退常量。
+      const serverRetention = Number(payload && payload.retentionDays);
+      state.trash.retentionDays = serverRetention > 0 ? serverRetention : TRASH_RETENTION_FALLBACK_DAYS;
     } catch {
       state.trash.error = true;
     } finally {
@@ -574,7 +581,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       if (state.trash.count < before) text += ` · ${t('settings.ai.trash.retentionPruned')}`;
       toast(text, { variant: 'success' });
     } catch (err) {
-      toast(friendlyError(err, 'settings.ai.loadFailed'), { variant: 'danger' });
+      toast((err && err.message) || t('settings.ai.loadFailed'), { variant: 'danger' });
     } finally {
       state.trash.saving = false;
       renderTrashBlock();
@@ -595,7 +602,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
           toast(t('settings.ai.trash.toastCleared'), { variant: 'success' });
           await loadTrash();
         } catch (err) {
-          toast(friendlyError(err, 'settings.ai.trash.failed'), { variant: 'danger' });
+          toast((err && err.message) || t('settings.ai.trash.failed'), { variant: 'danger' });
         }
       },
     });
@@ -667,6 +674,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     tagDeleteMode: 'proposal',
     // 0.4.13（M4 §4）：AI 端批准开关，默认关。旧凭据没有该字段时按 false 处理。
     agentApproval: false,
+    // 0.9.1（任务书 §三·五 C.4）：附件开关，默认开（旧凭据缺字段按 true，升级后不会突然读不到）。
+    allowAttachments: true,
     // 0.4.22（M4-0.4.22 S1）：审批页 PIN。pin 只是草稿值，pinSet 来自服务端，不回显哈希。
     pin: '',
     pinSet: false,
@@ -707,6 +716,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       tagWriteMode: credential && credential.tagWriteMode === 'direct' ? 'direct' : 'proposal',
       tagDeleteMode: credential && credential.tagDeleteMode === 'direct' ? 'direct' : 'proposal',
       agentApproval: Boolean(credential && credential.agentApproval === true),
+      // 0.9.1（C.4）：缺字段按开启处理。
+      allowAttachments: !(credential && credential.allowAttachments === false),
       // 0.4.22（S1）：只拿到「是否已设置」，PIN 哈希与明文都不会下发。
       pin: '',
       pinSet: Boolean(credential && credential.pinSet === true),
@@ -778,8 +789,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
   }
 
   function renderCredsHeading() {
-    const head = el('div', { class: 'ai-section__head' }, [
-      el('h3', { class: 'ai-section__title', text: t('settings.ai.credentials') }),
+    const head = el('div', { class: 'settings__section-head' }, [
+      el('h3', { class: 'settings__section-title', text: t('settings.ai.credentials') }),
       el('button', {
         class: 'btn btn--ghost ai-new-cred',
         type: 'button',
@@ -793,11 +804,11 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
 
   function renderCredList() {
     const serviceOn = Boolean(state.settings && state.settings.enabled);
-    const body = el('div', { class: 'ai-section__body' });
+    const body = el('div', {});
     clear(credsSection);
     credsSection.append(
       renderCredsHeading(),
-      // 0.6.5（用户 m01273）：AI 凭据的权限与 CalDAV 专用密码是两套，先说明再列凭据。
+      // 0.6.5（用户）：AI 凭据的权限与 CalDAV 专用密码是两套，先说明再列凭据。
       el('p', { class: 'permission-hint', text: t('settings.ai.credentials.independentHint') }),
       body,
     );
@@ -898,7 +909,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
           toast(t('settings.ai.toast.deleted'), { variant: 'success' });
           await loadCredentials();
         } catch (err) {
-          toast(friendlyError(err, 'settings.ai.loadFailed'), { variant: 'danger' });
+          toast((err && err.message) || t('settings.ai.loadFailed'), { variant: 'danger' });
         }
       },
     });
@@ -922,7 +933,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     });
 
     const title = el('h3', {
-      class: 'ai-section__title ai-editor__title',
+      class: 'settings__section-title ai-editor__title',
       text: editor.mode === 'create' ? t('settings.ai.editor.newTitle') : (draft.label || t('settings.ai.edit')),
     });
 
@@ -962,7 +973,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       on: {
         click: () => {
           for (const [calendarId, entry] of matrixRows) {
-            // 0.8.47（§三·b）：订阅日历只有「只读 / 不可见」，批量设「读写」时落到只读。
+            // 0.9.4（S6 · 并入 0.8.47 §三·b）：订阅日历只有「只读 / 不可见」，批量设「读写」时落到只读。
             const next = entry.subscription && level === 'write' ? 'read' : level;
             draft.grants[calendarId] = next;
             entry.group.setValue(next);
@@ -983,7 +994,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
 
     const matrixRowsEl = el('div', { class: 'ai-matrix__rows' });
     for (const calendar of calendars()) {
-      // 0.8.47（任务书 §三·b）：订阅日历对 AI 只能「只读 / 不可见」。
+      // 0.9.4（S6 · 并入 0.8.47 §三·b）：订阅日历对 AI 只能「只读 / 不可见」。
       const isSubscription = Boolean(calendar.subscriptionUrl || calendar.isSubscription);
       if (isSubscription && draft.grants[calendar.id] === 'write') draft.grants[calendar.id] = 'read';
       const levels = matrixLevelsFor(calendar);
@@ -1197,9 +1208,28 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
 
     refreshModeAvailability();
 
+    /* 0.9.1（任务书 §三·五 C.4）：凭据级「附件」开关，默认开。
+       关闭后 list_attachments / get_attachment / create_attachment_upload_link
+       统一回 attachment_forbidden（用户 2026-11-20「凭证下可以设置附件开关」）。 */
+    const attachSwitch = switchControl({
+      checked: draft.allowAttachments !== false,
+      ariaLabel: t('settings.ai.credential.attachments'),
+      onChange: (next) => {
+        draft.allowAttachments = next;
+        refreshSave();
+      },
+    });
+    const attachRow = el('div', { class: 'settings__row ai-switch-row', 'data-mode': 'allowAttachments' }, [
+      el('span', { class: 'settings__label', text: t('settings.ai.credential.attachments') }),
+      el('div', { class: 'settings__control' }, [attachSwitch.node]),
+    ]);
+    const attachHint = el('p', { class: 'ai-hint', text: t('settings.ai.credential.attachmentsHint') });
+
     const operationBlock = block('settings.ai.editor.block.operation', 'settings.ai.editor.block.operationHint', [
       writeRow,
       deleteRow,
+      attachRow,
+      attachHint,
       modeNotes,
     ]);
 
@@ -1338,10 +1368,11 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     /* 时间窗（规范 §2.3；0.3.3 用户：「过去日期和未来日期可以无限制」） */
     const buildWindowSide = ({ key, labelKey, limits, ariaKey }) => {
       const unlimited = draft.timeWindow[key] === null;
-      const input = el('input', {
-        class: 'input ai-window__input',
-        type: 'number',
+      const input = numberInput({
+        class: 'input input--number ai-window__input',
         min: String(limits.min),
+        max: limits.max === undefined ? undefined : String(limits.max),
+        step: '1',
         value: unlimited ? '' : String(draft.timeWindow[key]),
         disabled: unlimited,
         'aria-label': t(ariaKey),
@@ -1359,6 +1390,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
           },
         },
       });
+      guardNumberInput(input, { min: limits.min, max: limits.max ?? Infinity });
       const unlimitedInput = el('input', {
         type: 'checkbox',
         class: 'ai-window__unlimited',
@@ -1430,7 +1462,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
 
     /* 0.4.23（M4 §S12 ⑧）：删除凭据置底、危险色。 */
     const deleteCredBtn = el('button', {
-      class: 'btn btn--danger ai-editor__delete',
+      class: 'btn btn--danger-outline ai-editor__delete',
       type: 'button',
       text: t('settings.ai.editor.block.deleteBtn'),
       on: { click: () => requestEditorDelete() },
@@ -1439,7 +1471,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
 
     const errorLine = el('p', { class: 'ai-editor__error', role: 'alert', text: editor.error || '' });
     /**
-     * 0.6.5（总监 m01026）：名称合法 + 有改动才可保存。
+ * 0.6.5：名称合法 + 有改动才可保存。
      * 新建态不要求改动（打开就是为了新建），编辑态与关闭时的放弃确认共用 editorDirty()。
      */
     function canSave() {
@@ -1552,6 +1584,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
         tagWriteMode: draft.tagWriteMode,
         tagDeleteMode: draft.tagDeleteMode,
         agentApproval: effectiveApproval,
+        // 0.9.1（C.4）：附件开关按凭据存，脏判定与保存都带上。
+        allowAttachments: draft.allowAttachments !== false,
       };
       if (effectiveApproval && draft.pin) payload.pin = draft.pin;
       else if (editor.mode === 'edit' && (draft.clearPin || !effectiveApproval)) payload.clearPin = true;
@@ -1623,7 +1657,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
             renderCreds();
           } catch (err) {
             current.saving = false;
-            current.error = friendlyError(err, 'settings.ai.loadFailed');
+            current.error = (err && err.message) || t('settings.ai.loadFailed');
             renderCreds();
           }
         },
@@ -1659,6 +1693,8 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       tagWriteMode: draft.tagWriteMode,
       tagDeleteMode: draft.tagDeleteMode,
       agentApproval: effectiveApproval,
+      // 0.9.1（C.4）：附件开关按凭据存。
+      allowAttachments: draft.allowAttachments !== false,
     };
     // 0.4.22：只在有值时带 pin；编辑态点过「清除」或代办批准不生效时清 PIN。
     if (effectiveApproval && draft.pin) payload.pin = draft.pin;
@@ -1687,7 +1723,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       renderCreds();
     } catch (err) {
       editor.saving = false;
-      editor.error = friendlyError(err, 'settings.ai.loadFailed');
+      editor.error = (err && err.message) || t('settings.ai.loadFailed');
       renderCreds();
     }
   }

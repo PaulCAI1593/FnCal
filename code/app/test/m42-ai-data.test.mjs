@@ -187,7 +187,7 @@ eq('脏值仍回默认', '[7,90]',
 eq('负数夹到 0', '[0,0]',
   JSON.stringify((() => { const w = grantsMod.normalizeCredentialLimits({ timeWindow: { pastDays: -5, futureDays: -1 } }).timeWindow; return [w.pastDays, w.futureDays]; })()));
 
-/* ------------------------------------------- 评审意见：摘要只认当前日历 */
+/* ------------------------------------------- 复核意见：摘要只认当前日历 */
 eq('grantsSummary 传空数组 → 全 0（不拿 grants 键兜底）', '0/0/0',
   (() => { const s = grantsMod.grantsSummary(cred2, []); return `${s.read}/${s.write}/${s.hidden}`; })());
 const staleGrantsCred = { grants: { default: 'read', ghost: 'read', tasks: 'write' } };
@@ -196,7 +196,7 @@ eq('grantsSummary 只统计传入日历（ghost 不计入）', '1/0/0',
 eq('grantsSummary 传入的当前日历里未授权 = hidden', '0/0/1',
   (() => { const s = grantsMod.grantsSummary(staleGrantsCred, ['new-cal']); return `${s.read}/${s.write}/${s.hidden}`; })());
 
-/* ------------------------------------------- 评审意见：缺 expiresAt = 已过期 */
+/* ------------------------------------------- 复核意见：缺 expiresAt = 已过期 */
 eq('proposalIsExpired 缺 expiresAt → 视为已过期', true, grantsMod.proposalIsExpired({ status: 'pending' }, FIXED));
 eq('proposalEffectiveStatus 缺 expiresAt 的 pending → expired', 'expired',
   grantsMod.proposalEffectiveStatus({ status: 'pending' }, FIXED));

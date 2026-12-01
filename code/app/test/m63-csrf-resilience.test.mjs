@@ -15,7 +15,7 @@
 //   6. 令牌换代后旧值 403 -> 取会话拿新值 -> 200
 //   7. 失败写 app.log 的 csrf-failed 事件，四条布尔齐全，正文无 43 位令牌串
 //
-// 运行（cwd 必须是 projects/FnCal/code）：node app/test/m63-csrf-resilience.test.mjs
+// 运行（cwd 必须是 仓库根）：node app/test/m63-csrf-resilience.test.mjs
 
 import fs from 'node:fs';
 import path from 'node:path';

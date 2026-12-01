@@ -87,7 +87,7 @@ describe('0.4.11 · 提案面板顶部不透出', () => {
   });
 
   it('吸顶头部自带顶部留白、不透明背景、top: 0：吸顶后贴住面板内沿', () => {
-    const head = ruleBody(CALENDAR, '.proposals-panel .ai-section__head');
+    const head = ruleBody(CALENDAR, '.proposals-panel .settings__section-head');
     expect(head).toContain('position: sticky');
     expect(head).toContain('top: 0');
     expect(head).toContain('z-index: 1');
@@ -99,7 +99,7 @@ describe('0.4.11 · 提案面板顶部不透出', () => {
 
   it('视觉留白守恒：头部 12px + 浮层 0 = 原 12px（--sp-3 = 12px）', () => {
     expect(TOKENS).toMatch(/--sp-3:\s*12px/);
-    expect(ruleBody(CALENDAR, '.proposals-panel .ai-section__head')).toContain('padding-top: var(--sp-3)');
+    expect(ruleBody(CALENDAR, '.proposals-panel .settings__section-head')).toContain('padding-top: var(--sp-3)');
     expect(ruleBody(LAYOUT, '.popover--proposals')).toContain('padding-top: 0');
   });
 
@@ -122,8 +122,8 @@ describe('0.4.11 · 提案面板顶部不透出', () => {
     document.body.append(panel.node);
     await panel.load();
     expect(panel.node.classList.contains('proposals-panel')).toBe(true);
-    expect(panel.node.firstElementChild.className).toBe('ai-section__head');
-    expect(panel.node.querySelector('.ai-section__body')).not.toBe(null);
+    expect(panel.node.firstElementChild.className).toBe('settings__section-head');
+    expect(panel.node.querySelector('.settings__section > div:not([class])')).not.toBe(null);
     panel.destroy();
   });
 });

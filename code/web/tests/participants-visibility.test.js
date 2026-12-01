@@ -11,6 +11,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { createEventModal } from '../src/js/modal.js';
 import { toICS, parseICS } from '../src/js/ics.js';
 import { DEFAULT_SETTINGS, normalizeEvent } from '../src/js/store.js';
+import { flushView } from './view-flush.js';
 
 function makeStore({ calendar, saveEvent } = {}) {
   const settings = { ...DEFAULT_SETTINGS };
@@ -105,12 +106,14 @@ describe('个人日历隐藏「参与者」字段', () => {
     expect(saved.organizer).toEqual({ email: 'me@x.com' });
   });
 
-  it('详情卡片：无参与者时不显示参与者区块，有参与者时仍显示', () => {
+  it('详情卡片：无参与者时不显示参与者区块，有参与者时仍显示', async () => {
     modal = createEventModal({ store: makeStore(), user: { email: 'me@x.com' } });
-    modal.openView(normalizeEvent({ ...eventWithGuests(), guests: [] }));
+    await modal.openView(normalizeEvent({ ...eventWithGuests(), guests: [] }));
+    await flushView();
     expect(document.querySelector('.modal--view').textContent).not.toContain('参与者');
     modal.close();
-    modal.openView(normalizeEvent(eventWithGuests()));
+    await modal.openView(normalizeEvent(eventWithGuests()));
+    await flushView();
     expect(document.querySelector('.modal--view').textContent).toContain('参与者');
   });
 });

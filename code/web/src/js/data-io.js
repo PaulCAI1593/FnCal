@@ -374,7 +374,7 @@ export function openImportDialog({ store, file = null } = {}) {
     style: { display: 'none' },
   });
   const optionButtons = calendars.map((cal) => {
-    const dot = el('span', { class: 'chip__dot', style: { background: colorHex(cal.color) } });
+    const dot = el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } });
     const name = el('span', { class: 'io-cal-picker__name', text: cal.displayName });
     const btn = el('button', {
       type: 'button',
@@ -481,7 +481,7 @@ export function openImportDialog({ store, file = null } = {}) {
         parsed = null;
       }
       if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
-        testOut.textContent = t('io.subscribe.urlInvalid');
+        testOut.textContent = t('calendar.subscription.urlInvalid');
         testOut.dataset.variant = 'danger';
         testOut.style.display = '';
         urlInput.focus();
@@ -580,7 +580,7 @@ export function openImportDialog({ store, file = null } = {}) {
         parsed = null;
       }
       if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
-        hint.textContent = t('io.subscribe.urlInvalid');
+        hint.textContent = t('calendar.subscription.urlInvalid');
         hint.dataset.variant = 'danger';
         hint.style.display = '';
         urlInput.focus();

@@ -143,52 +143,52 @@ eq('security.json 已写入磁盘', true, fs.existsSync(fileOf('security.json'))
 if (process.platform !== 'win32') eq('security.json 权限 0600', true, (fs.statSync(fileOf('security.json')).mode & 0o777) === 0o600);
 
 // ---------------------------------------------------------------- B. 白名单
-eq('isValidCidr IPv4 /24', true, isValidCidr('192.168.1.0/24'));
-eq('isValidCidr IPv4 单地址', true, isValidCidr('10.0.0.5/32'));
+eq('isValidCidr IPv4 /24', true, isValidCidr('192.0.2.0/24'));
+eq('isValidCidr IPv4 单地址', true, isValidCidr('192.0.2.5/32'));
 eq('isValidCidr IPv6', true, isValidCidr('fe80::/10'));
 eq('isValidCidr 非法', false, isValidCidr('192.168.1.0/33'));
 eq('isValidCidr 文本非法', false, isValidCidr('abc'));
-eq('cidrMatches 内网命中', true, cidrMatches(parseCidr('192.168.1.0/24'), '192.168.1.77'));
-eq('cidrMatches 外网不命中', false, cidrMatches(parseCidr('192.168.1.0/24'), '192.168.2.77'));
+eq('cidrMatches 内网命中', true, cidrMatches(parseCidr('192.0.2.0/24'), '192.0.2.77'));
+eq('cidrMatches 外网不命中', false, cidrMatches(parseCidr('192.0.2.0/24'), '198.51.100.77'));
 eq('matchWhitelist 空表返回 null（由调用方放行）', null, matchWhitelist('8.8.8.8', []));
-eq('matchWhitelist 命中返回条目 CIDR', '192.168.1.0/24', (matchWhitelist('192.168.1.9', [{ cidr: '192.168.1.0/24', note: '' }]) || {}).cidr);
-eq('matchWhitelist 未命中返回 null', null, matchWhitelist('8.8.8.8', [{ cidr: '192.168.1.0/24', note: '' }]));
-eq('matchWhitelist 本身不管回环', null, matchWhitelist('127.0.0.1', [{ cidr: '192.168.1.0/24', note: '' }]));
+eq('matchWhitelist 命中返回条目 CIDR', '192.0.2.0/24', (matchWhitelist('192.0.2.9', [{ cidr: '192.0.2.0/24', note: '' }]) || {}).cidr);
+eq('matchWhitelist 未命中返回 null', null, matchWhitelist('8.8.8.8', [{ cidr: '192.0.2.0/24', note: '' }]));
+eq('matchWhitelist 本身不管回环', null, matchWhitelist('127.0.0.1', [{ cidr: '192.0.2.0/24', note: '' }]));
 eq('isLoopbackIp 127.0.0.1', true, isLoopbackIp('127.0.0.1'));
 eq('isLoopbackIp ::1', true, isLoopbackIp('::1'));
 
 // ---------------------------------------------------------------- C. 锁定
 const lock = createLockout({ maxFailures: 5, lockMinutes: 15 });
 const baseNow = 1770000000000;
-for (let i = 0; i < 4; i += 1) lock.recordFailure({ username: 'alice', ip: '10.0.0.1', now: baseNow });
-eq('4 次失败尚未锁定', false, lock.check({ username: 'alice', ip: '10.0.0.1', now: baseNow }).locked);
-lock.recordFailure({ username: 'alice', ip: '10.0.0.1', now: baseNow });
-const lockedAccount = lock.check({ username: 'alice', ip: '10.0.0.1', now: baseNow });
+for (let i = 0; i < 4; i += 1) lock.recordFailure({ username: 'alice', ip: '192.0.2.1', now: baseNow });
+eq('4 次失败尚未锁定', false, lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow }).locked);
+lock.recordFailure({ username: 'alice', ip: '192.0.2.1', now: baseNow });
+const lockedAccount = lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow });
 eq('第 5 次失败后锁定', true, lockedAccount.locked);
 eq('锁定维度为账号', 'account', lockedAccount.dimension);
 eq('剩余锁定秒数为正', true, lockedAccount.retryAfterSeconds > 0 && lockedAccount.retryAfterSeconds <= 900);
-eq('锁定后换 IP 仍按账号锁', true, lock.check({ username: 'alice', ip: '10.0.0.2', now: baseNow }).locked);
-eq('锁定 15 分钟后自动解锁', false, lock.check({ username: 'alice', ip: '10.0.0.1', now: baseNow + 15 * 60 * 1000 + 1000 }).locked);
-lock.recordSuccess({ username: 'alice', ip: '10.0.0.1' });
-eq('成功登录清空账号计数', false, lock.check({ username: 'alice', ip: '10.0.0.1', now: baseNow }).locked);
+eq('锁定后换 IP 仍按账号锁', true, lock.check({ username: 'alice', ip: '192.0.2.2', now: baseNow }).locked);
+eq('锁定 15 分钟后自动解锁', false, lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow + 15 * 60 * 1000 + 1000 }).locked);
+lock.recordSuccess({ username: 'alice', ip: '192.0.2.1' });
+eq('成功登录清空账号计数', false, lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow }).locked);
 
 // IP 维度：同一 IP 用不同用户名连续失败。
 const ipLock = createLockout({ maxFailures: 5, lockMinutes: 15 });
-for (let i = 0; i < 5; i += 1) ipLock.recordFailure({ username: `user${i}`, ip: '10.9.9.9', now: baseNow });
-const ipVerdict = ipLock.check({ username: 'someone', ip: '10.9.9.9', now: baseNow });
+for (let i = 0; i < 5; i += 1) ipLock.recordFailure({ username: `user${i}`, ip: '198.51.100.9', now: baseNow });
+const ipVerdict = ipLock.check({ username: 'someone', ip: '198.51.100.9', now: baseNow });
 eq('同一 IP 多账号失败 → IP 维度锁定', 'ip', ipVerdict.dimension);
-eq('IP 锁定后其他 IP 不受影响', false, ipLock.check({ username: 'someone', ip: '10.9.9.8', now: baseNow }).locked);
-ipLock.unlock({ ip: '10.9.9.9' });
-eq('手动解锁 IP 后放行', false, ipLock.check({ username: 'someone', ip: '10.9.9.9', now: baseNow }).locked);
+eq('IP 锁定后其他 IP 不受影响', false, ipLock.check({ username: 'someone', ip: '198.51.100.8', now: baseNow }).locked);
+ipLock.unlock({ ip: '198.51.100.9' });
+eq('手动解锁 IP 后放行', false, ipLock.check({ username: 'someone', ip: '198.51.100.9', now: baseNow }).locked);
 eq('snapshot 含锁定账号/地址结构', true, Array.isArray(ipLock.snapshot(baseNow).accounts) && Array.isArray(ipLock.snapshot(baseNow).addresses));
 
 // ---------------------------------------------------------------- D. 证书
-const selfSigned = generateSelfSignedCertificate({ hostNames: defaultHostNames(['10.0.0.5']), days: 825 });
+const selfSigned = generateSelfSignedCertificate({ hostNames: defaultHostNames(['192.0.2.5']), days: 825 });
 const certInfo = readCertificate(selfSigned.certPem);
 eq('自签 CN = localhost', 'localhost', certInfo.cn);
 eq('自签标记 selfSigned', true, certInfo.selfSigned);
 eq('自签 SAN 含 127.0.0.1', true, certInfo.san.includes('127.0.0.1'));
-eq('自签 SAN 含 10.0.0.5', true, certInfo.san.includes('10.0.0.5'));
+eq('自签 SAN 含 192.0.2.5', true, certInfo.san.includes('192.0.2.5'));
 eq('证书剩余天数 > 0', true, certificateDaysLeft(certInfo.notAfter) > 0);
 const bundleOk = validateCertificateBundle({ certPem: selfSigned.certPem, keyPem: selfSigned.keyPem });
 eq('证书/私钥配对校验通过', true, bundleOk.ok);
@@ -211,7 +211,7 @@ const auditFile = fileOf('audit.log');
 const audit = createAuditLog({ file: auditFile });
 audit.write({ type: 'security', event: 'security-setting-changed', key: 'https.hsts', value: true, actor: 'admin' });
 audit.write({ type: 'security', event: 'totp-begin', password: 'should-not-leak', secret: 'JBSWY3DPEHPK3PXP', token: 'tkn', hash: 'sha256:aa:bb', keyPem: 'PRIVATE', actor: 'admin' });
-audit.write({ type: 'auth', event: 'login-failure', username: 'bob', remoteAddress: '10.0.0.9' });
+audit.write({ type: 'auth', event: 'login-failure', username: 'bob', remoteAddress: '192.0.2.9' });
 const recent = await audit.readRecent({ limit: 10 });
 eq('审计读取到 3 条', 3, recent.length);
 const serialized = JSON.stringify(recent);
@@ -280,10 +280,10 @@ security.setHttpsListening({ listening: true, port: 5243 });
 await security.updateSettings({ https: { allowHttp: true } }, { actor: 'admin' });
 eq('打开纯 HTTP 回退后 cookie Secure = false', false, security.cookieSecure());
 eq('白名单开启后非白名单 IP 被拒', false, await (async () => {
-  await security.updateSettings({ whitelist: { enabled: true, entries: ['192.168.1.0/24'] } }, { actor: 'admin' });
+  await security.updateSettings({ whitelist: { enabled: true, entries: ['192.0.2.0/24'] } }, { actor: 'admin' });
   return security.ipAllowed('8.8.8.8');
 })());
-eq('白名单开启后白名单 IP 放行', true, security.ipAllowed('192.168.1.20'));
+eq('白名单开启后白名单 IP 放行', true, security.ipAllowed('192.0.2.20'));
 eq('白名单开启后回环放行', true, security.ipAllowed('127.0.0.1'));
 await security.updateSettings({ whitelist: { enabled: false, entries: [] } }, { actor: 'admin' });
 

@@ -149,7 +149,7 @@ describe('0.2.24 I1 年视图端头：圆角由内联样式定死，类只作兜
     expect(s21.tr).toBe('0px');
     expect(s21.br).toBe('0px');
     expect(s21.tl).toBe('0px');
-    // 0.2.28（K2）：8/20 是事件真首（左侧 plain）→ 整圆头；用户 m00430「端头是圆形啊起止日」
+    // 0.2.28（K2）：8/20 是事件真首（左侧 plain）→ 整圆头；用户 「端头是圆形啊起止日」
     const s20 = radiiOf(barOf(aug, 20));
     expect(s20.tl).toBe('var(--year-round, calc(var(--year-fill) / 2))');
     expect(s20.bl).toBe('var(--year-round, calc(var(--year-fill) / 2))');
@@ -212,7 +212,7 @@ describe('0.2.24 I1 年视图端头：圆角由内联样式定死，类只作兜
     expect(b22.style.right).toMatch(/^calc\(/);
     expect(b22.style.right).toBe(b25.style.right);
     // 圆角：断口 = 3px 小圆角；真首末 = 半圆头（`--year-fill/2`）
-    // （用户 m00430「端头是圆形啊起止日，但不是换行处」——两类端头各归各的形态）
+    // （用户 「端头是圆形啊起止日，但不是换行处」——两类端头各归各的形态）
     expect(b16.style.borderTopLeftRadius).toBe('3px');
     expect(b16.style.borderBottomLeftRadius).toBe('3px');
     expect(b12.style.borderTopLeftRadius).toBe('var(--year-round, calc(var(--year-fill) / 2))');

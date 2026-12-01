@@ -1,7 +1,7 @@
 /**
  * 0.6.3（B）：周 / 四日 / 日视图事件卡片「按可用高度分行」。
  *
- * 口径（总监 m01078）：有空间就换行，优先级名称 → 时间 → 地点，先保证每项至少一行；
+ * 口径：有空间就换行，优先级名称 → 时间 → 地点，先保证每项至少一行；
  * 分到 0 行的字段不生成节点；行数由 JS 写 `--tevent-lines-*`，CSS 用 line-clamp 截断。
  *
  * 覆盖：
@@ -95,7 +95,7 @@ describe('0.6.3 · 事件卡片按高度分行（分配函数）', () => {
     expect(alloc).toMatchObject({ title: 1, time: 1, loc: 1, short: false });
   });
 
-  // 0.7.19（总监 m01577）：名称上限由 3 行放宽到 6 行、地点固定 1 行；行数按真实块高自然算。
+  // 0.7.19：名称上限由 3 行放宽到 6 行、地点固定 1 行；行数按真实块高自然算。
   it('68 / 90 / 120 px：剩余行补名称，名称上限 6 行，地点固定 1 行', () => {
     expect(allocateTeventLines(68, M, true)).toMatchObject({ title: 2, time: 1, loc: 1 });
     expect(allocateTeventLines(90, M, true)).toMatchObject({ title: 3, time: 1, loc: 1 });
@@ -157,7 +157,7 @@ describe('0.6.3 · 事件卡片按高度分行（DOM）', () => {
     expect(block.dataset.hasLoc).toBe('0');
   });
 
-  // 0.7.19（总监 m01577）：104px 块预算 4 行名称 + 1 行地点（名称上限 6、地点固定 1）。
+  // 0.7.19：104px 块预算 4 行名称 + 1 行地点（名称上限 6、地点固定 1）。
   it('长块（120 分钟 104px）：名称到 4 行、地点 1 行，变量与上限一致', () => {
     const [block] = renderBlocks(makeEvent({ start: at(10), end: at(12), location: 'A 座 12F' }));
     expect(block.style.height).toBe('104px');

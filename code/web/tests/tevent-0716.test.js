@@ -123,7 +123,7 @@ describe('0.7.16 · 时间可占两行（allocateTeventLines opts.timeLines）',
 });
 
 describe('0.7.16 · 两行可行性（timeTextLineCount）', () => {
-  // 0.7.17（总监 m01561）：区间分隔符改半角 `-`、两侧无空格；折行档的断点仍是
+  // 0.7.17：区间分隔符改半角 `-`、两侧无空格；折行档的断点仍是
   // `HH:MM-` 之后的那个空格（`timegrid.js` 的 `wrapText = `${startText}- ${endText}``）。
   // 10px 等宽数字实测：`18:30-` 31px、`19:00` 28px、空格 3px。
   const measure = (w) => ({ '18:30-': 31, '19:00': 28, ' ': 3 })[w] ?? 0;
@@ -157,12 +157,12 @@ describe('0.7.16 · applyTeventTimeFit（0.7.17 定稿：按块高分行、时�
     const measure = (s) => ({ '10:00-11:00': 63, '10:00': 28, ' ': 3, '测': 12 })[s] ?? 8;
     applyTeventTimeFit(root, { measure });
 
-    // 0.7.17（总监 m01931）：时间不再折两行；区间 63px 放不下、开始时间 28px 放得下。
+    // 0.7.17：时间不再折两行；区间 63px 放不下、开始时间 28px 放得下。
     expect(block.classList.contains('is-time-wrap')).toBe(false);
     expect(block.dataset.teventTier).toBe('M-start');
     expect(block.querySelector('.tevent__time').textContent).toBe('10:00');
-    // 0.7.20（总监 m02349）：地点只在可用行数 L ≥ 4 出现。52px 块 L=3，地点不占行。
-    // 0.7.21（总监 m02738）：名称只拿它需要的行数——短名称 1 行就够。
+    // 0.7.20：地点只在可用行数 L ≥ 4 出现。52px 块 L=3，地点不占行。
+    // 0.7.21：名称只拿它需要的行数——短名称 1 行就够。
     expect(block.dataset.hasLoc).toBe('0');
     expect(block.querySelector('.tevent__loc')).toBeNull();
     expect(block.dataset.teventNameLines).toBe('1');
@@ -197,7 +197,7 @@ describe('0.7.16 · applyTeventTimeFit（0.7.17 定稿：按块高分行、时�
     const measure = (s) => ({ '09:00-09:30': 63, '09:00': 28, ' ': 3, '测': 12 })[s] ?? 8;
     applyTeventTimeFit(root, { measure });
 
-    // 0.7.17（总监 m02031）：单行块由宽到窄降四档，名称是唯一会被让掉的；
+    // 0.7.17：单行块由宽到窄降四档，名称是唯一会被让掉的；
     // 40px 下 区间 63 / 开始+名称 48 都放不下，开始时间 33 放得下 → `09:00`。
     expect(block.classList.contains('is-short')).toBe(true);
     expect(block.dataset.teventTier).toBe('S3');
@@ -271,7 +271,7 @@ describe('0.7.16 · 时间的唯一降级链（0.7.17 定稿：区间 → 开始
     expect(block.querySelector('.tevent__time').textContent).toBe('10:00');
   });
 
-  // 0.7.26（总监 2026-11-12 派单，用户「多行的时候时间至少保证一行；名称可以被省略
+  // 0.7.26（2026-11-12 派单，用户「多行的时候时间至少保证一行；名称可以被省略
   // 或隐藏，时间不能没有」）：多行块删除「整段省略时间」档，改为小时档 `M-hour`。
   it('连开始时间都放不下：降为 M-hour，只留小时，绝不整段省略（0.7.26）', () => {
     const block = run(20);
@@ -308,7 +308,7 @@ describe('0.7.16 · 时间的唯一降级链（0.7.17 定稿：区间 → 开始
     }
   });
 
-  // 0.7.26（总监 2026-11-12 派单）：多行块已无「藏时间」的档，只剩单行块 `S-name`。
+  // 0.7.26（2026-11-12 派单）：多行块已无「藏时间」的档，只剩单行块 `S-name`。
   it('单行档仍藏时间，多行块已无藏时间的 CSS 档（0.7.26）', () => {
     expect(views).toMatch(/\[data-tevent-tier='S-name'\]\s+\.tevent__time/);
     expect(views).not.toMatch(/\[data-tevent-tier='M-hidden'\]/);
@@ -319,7 +319,7 @@ describe('0.7.16 · 时间文案与样式口径（CSS）', () => {
   it('默认时间不折行，且不做省略号', () => {
     const rule = /\.tevent__time\s*\{([^}]*)\}/.exec(views);
     expect(rule[1]).toMatch(/white-space:\s*nowrap/);
-    // 0.7.17（m01134）：时间永不出现省略号，兜底改为 clip，出现裁切必须由上报发现。
+    // 0.7.17：时间永不出现省略号，兜底改为 clip，出现裁切必须由上报发现。
     expect(rule[1]).toMatch(/text-overflow:\s*clip/);
     expect(rule[1]).not.toMatch(/text-overflow:\s*ellipsis/);
   });

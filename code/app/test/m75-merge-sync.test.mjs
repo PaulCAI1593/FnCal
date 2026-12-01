@@ -183,6 +183,23 @@ try {
   const ctagAfter = (await dav(`${davBase}/default/`, { method: 'PROPFIND', session: admin, headers: { depth: '0', 'content-type': 'application/xml' }, body: '<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><CS:getctag xmlns:CS="http://calendarserver.org/ns/"/></D:prop></D:propfind>' })).text;
   ok('B17 任务日历变化会换合并集合 ctag', ctagBefore !== ctagAfter);
 
+  // 0.9.20：home Depth-1 的子响应必须与集合自身 Depth 0 同一口径——合并集合
+  // 同时宣告 VEVENT/VTODO，getctag 取合并 ctag（此前只按单个日历 meta 回 VEVENT）。
+  const childBlock = (xml, href) => (xml.split('<D:response>').find((part) => part.includes(`<D:href>${href}</D:href>`)) || '');
+  const ctagOfXml = (xml) => {
+    const hit = /<CS:getctag>([^<]+)<\/CS:getctag>/.exec(xml);
+    return hit ? hit[1] : '';
+  };
+  const homeDetail = await dav(`${davBase}/`, {
+    method: 'PROPFIND', session: admin,
+    headers: { depth: '1', 'content-type': 'application/xml' },
+    body: '<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><C:supported-calendar-component-set xmlns:C="urn:ietf:params:xml:ns:caldav"/><CS:getctag xmlns:CS="http://calendarserver.org/ns/"/></D:prop></D:propfind>',
+  });
+  const mergedChild = childBlock(homeDetail.text, `${davBase}/default/`);
+  ok('B18 home Depth-1 合并子集合宣告 VEVENT', mergedChild.includes('name="VEVENT"'));
+  ok('B19 home Depth-1 合并子集合宣告 VTODO', mergedChild.includes('name="VTODO"'));
+  eq('B20 home Depth-1 子集合 getctag 等于自身 Depth 0', ctagOfXml(ctagAfter), ctagOfXml(mergedChild));
+
   // C：关闭合并。
   const disable = await api('/api/v1/kv/cal:settings', {
     method: 'PUT',
@@ -196,6 +213,13 @@ try {
   ok('C3 关闭后任务日历重新出现', homeAfter.text.includes(`${davBase}/tasks/`));
   const tasksNow = await api('/api/v1/kv?pattern=cal:tasks:task:*', { session: admin });
   ok('C4 关闭不删数据（探测任务仍在）', (tasksNow.body.items || []).some((item) => String(item.key).includes('ctag-probe')));
+  const homePlain = await dav(`${davBase}/`, {
+    method: 'PROPFIND', session: admin,
+    headers: { depth: '1', 'content-type': 'application/xml' },
+    body: '<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><C:supported-calendar-component-set xmlns:C="urn:ietf:params:xml:ns:caldav"/></D:prop></D:propfind>',
+  });
+  const plainChild = childBlock(homePlain.text, `${davBase}/default/`);
+  ok('C5 反向：关闭合并后 home Depth-1 的 default 只宣告 VEVENT', plainChild.includes('name="VEVENT"') && !plainChild.includes('name="VTODO"'));
 } finally {
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(TMP, { recursive: true, force: true });

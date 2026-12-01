@@ -245,7 +245,7 @@ export function renderAgenda(ctx) {
           );
         }
         nodes.push(
-          // 0.7.18（总监：日程列表点「今天」定位）：给每一天挂 `data-day` 与
+          // 0.7.18（：日程列表点「今天」定位）：给每一天挂 `data-day` 与
           // `agenda__day--today`，点「今天」后按它找落点；段号用当天 0 点的毫秒。
           el(
             'div',
@@ -510,7 +510,7 @@ export function renderAgenda(ctx) {
 }
 
 /**
- * 0.7.18（总监：日程列表点「今天」定位）：把日程列表滚到今天那一段，并让日期头
+ * 0.7.18（：日程列表点「今天」定位）：把日程列表滚到今天那一段，并让日期头
  * 闪一下。返回 `'scrolled'` / `'no-today'` / `'none'`。
  *
  * 落点：把「今天」那一段的顶边对齐滚动容器顶边。日期头是 `.agenda__date`
@@ -554,10 +554,10 @@ function defaultTime(day) {
  *  "12 AM-4 AM" on the next, and no row ever prints a date (the date column
  *  already says which day it is). The end's real date and time live in
  *  rowTimeRangeFull, which is what the row's aria-label reads.
- *  0.7.17（总监 m01561）：区间分隔符统一为半角 `-`、两侧无空格。
- *  0.8.25（用户 m01149 / m01150，总监 m03090）：桌面档与手机档统一按日界截断。 */
+ * 0.7.17：区间分隔符统一为半角 `-`、两侧无空格。
+ * 0.8.25（用户 /）：桌面档与手机档统一按日界截断。 */
 export function rowTimeRange(start, end, dayStart, hour12) {
-  // 0.8.25（用户 m01149 / m01150，总监 m03090）：桌面档与手机档同一口径——跨过
+  // 0.8.25（用户 /）：桌面档与手机档同一口径——跨过
   // 本行午夜时结束按日界截到 00:00，可见时间列永不出现日期（日期由日期列表达）。
   const opts = { hour12 };
   const nextMidnight = addDays(new Date(dayStart), 1).getTime();
@@ -566,7 +566,7 @@ export function rowTimeRange(start, end, dayStart, hour12) {
 }
 
 /** 读屏用的真实完整区间：跨天时保留结束日期。可见文本截到 00:00，但读屏不能
- *  因此少念真实结束时间（0.8.25，总监 m03090）。 */
+ * 因此少念真实结束时间（0.8.25）。 */
 export function rowTimeRangeFull(start, end, dayStart, hour12) {
   const opts = { hour12 };
   const nextMidnight = addDays(new Date(dayStart), 1).getTime();
@@ -590,10 +590,10 @@ function isCompactAgenda() {
  * 开始片段自带结尾的「-」，结束时刻在第二片段（都已按日界截断，不带日期）。
  * 时间列只有 68px（≤360），12 小时制「上午10:00-上午11:00」会在「上午」中间
  * 断行；短格式单行放得下，放不下时靠 flex-wrap **整段**换到第二行，不会在词内断开。
- * 0.7.17（总监 m01561）：分隔符随全局改半角 `-`。
+ * 0.7.17：分隔符随全局改半角 `-`。
  */
 function compactRangeParts(displayStart, displayEnd) {
-  // 0.8.21（总监 m02540，用户 m01007）：手机时间列只显示当天可见的小时段，
+  // 0.8.21（，用户）：手机时间列只显示当天可见的小时段，
   // 跨夜在日界截到 00:00，绝不出现「7月2日」这类日期——日期由日期列表达。
   return {
     start: `${formatTimeShort24(new Date(displayStart))}-`,
@@ -614,7 +614,7 @@ function coveredDays(event) {
   return Math.max(1, diffCalendarDays(first, last) + 1);
 }
 
-/** 0.8.21（总监 m02593）：手机时间列 44px 用的紧凑标注文案（「第2/3天」）。 */
+/** 0.8.21：手机时间列 44px 用的紧凑标注文案（「第2/3天」）。 */
 export function compactDayPartText(event, dayStart) {
   const total = coveredDays(event);
   if (total < 2) return '';
@@ -638,7 +638,7 @@ function buildRow(event, dayStart, ctx) {
   // still says when the thing actually finishes. On its first day this is just
   // event.start, so nothing changes there.
   const shownStart = Math.max(event.start, dayStart);
-  // 0.8.25（用户 m01149 / m01150，总监 m03090）：整天都在事件内的中间日没有小时段可写，
+  // 0.8.25（用户 /）：整天都在事件内的中间日没有小时段可写，
   // 桌面档与手机档一样只写「全天」（`00:00-00:00` 会误导）。
   const nextMidnight = addDays(new Date(dayStart), 1).getTime();
   const middleDay = !event.allDay && event.start < dayStart && event.end > nextMidnight;
@@ -652,11 +652,11 @@ function buildRow(event, dayStart, ctx) {
     : rowTimeRangeFull(shownStart, event.end, dayStart, hour12);
   // 0.2.9（用户 13）：跨天事件在覆盖的每一天都标出「第几天 / 共几天」。
   const dayPart = dayPartText(event, dayStart);
-  // 0.8.21（用户 m01014，总监 m02593）：可见的时间列只有 44px，`（第 2/3 天）` 放不下，
+  // 0.8.21（用户）：可见的时间列只有 44px，`（第 2/3 天）` 放不下，
   // 改紧凑文案「第2/3天」（CSS 9px）；读屏仍读 `dayPart` 的完整文案。
   const dayPartCompact = dayPart ? compactDayPartText(event, dayStart) : '';
 
-  // 0.7.21（总监 m02610，用户「电脑端不要这么放；手机端宽度不够才是放在这里」）：
+  // 0.7.21（，用户「电脑端不要这么放；手机端宽度不够才是放在这里」）：
   // 标注渲染两份、由 CSS 按 520px 断点二选一显示——宽屏回名称行右侧（
   // `.agenda__event-daypart--name`，与 0.7.17 之前一致），窄屏才进时间列排在
   // 时间文字下面（`.agenda__event-daypart--time`），左缘与时间文字对齐。
@@ -672,7 +672,7 @@ function buildRow(event, dayStart, ctx) {
     ? el('span', { class: 'agenda__event-daypart agenda__event-daypart--name', text: dayPart, 'aria-hidden': 'true' })
     : null;
 
-  // 0.2.38（用户 m01831「日程视图，名称下面加一行小字地址」）：地址单独一行，
+  // 0.2.38（用户 「日程视图，名称下面加一行小字地址」）：地址单独一行，
   // 只在该事件有地址时渲染；读屏也跟着念出来。
   const location = String(event.location || '').trim();
 
@@ -697,7 +697,7 @@ function buildRow(event, dayStart, ctx) {
   const rowTag = tagForRecord(event);
   // 0.7.1（K.4）：标题首字素是该标签 emoji 时拆出 emoji，名称只放剩余部分。
   const rowParts = splitTagTitle(rowTag, event.title || t('agenda.event.untitled'));
-  // 0.7.17（总监 m00284 B，真因 ③「emoji 节点占位后名称区缩进」）：emoji 不再占一个
+  // 0.7.17（B，真因 ③「emoji 节点占位后名称区缩进」）：emoji 不再占一个
   // 独立网格列。此前标题从 emoji 右侧起排，名称折行后第二行沿用该缩进（约一个字符
   // 宽），看起来像行首多了空格。现改为标题自身的 `::before` 内联 emoji（`data-tag-emoji`），
   // 第 1 行「emoji 名称」、第 2 行起于同一左沿（顶格），clamp 仍按 2 行。
@@ -707,8 +707,8 @@ function buildRow(event, dayStart, ctx) {
     text: rowParts.label,
   });
   mainChildren.push(titleNode);
-  // 0.7.17（总监 m00333，覆盖 m00259 A）：跨天行的「（第 n/m 天）」在窄屏进时间列。
-  // 0.7.21（总监 m02610）：宽屏那份回到名称行右侧，两份都由 CSS 按 520px 断点切换。
+  // 0.7.17（，覆盖 A）：跨天行的「（第 n/m 天）」在窄屏进时间列。
+  // 0.7.21：宽屏那份回到名称行右侧，两份都由 CSS 按 520px 断点切换。
   if (dayPartNameNode) mainChildren.push(dayPartNameNode);
   if (location) mainChildren.push(el('span', { class: 'agenda__event-location', text: location }));
   // 0.7.0：带标签时网格多一列（标签 / 标题 / 时段），见 calendar.css 的 --tagged 规则。
@@ -717,10 +717,10 @@ function buildRow(event, dayStart, ctx) {
 
   // 0.5.9（F2）：手机档时间列改短格式区间；两个片段各自 nowrap（CSS），
   // 放不下时整段换行 → 开始一行、结束一行，不会在「上午/下午」中间断开。
-  // 0.7.21（总监 m02610）：两份标注节点在函数上方构造，这里只决定时间列结构。
+  // 0.7.21：两份标注节点在函数上方构造，这里只决定时间列结构。
   let timeNode;
   if (isCompactAgenda() && !event.allDay) {
-    // 0.8.21（用户 m00745 / m01007，总监 m02540）：手机档定时行改竖向——开始一行、
+    // 0.8.21（用户 /）：手机档定时行改竖向——开始一行、
     // 短竖线、结束一行，时间列 44px（≤360 为 36px），把 60px 让给名称与地点。
     // 跨夜按当天日界截：第一天 `22:00 / 00:00`，后续天 `00:00 / 04:00`；整天都在事件内
     // 的中间日没有小时段可写，只写「全天」单行、不加竖线（`00:00-00:00` 会误导）。
@@ -730,7 +730,7 @@ function buildRow(event, dayStart, ctx) {
     const displayStart = first ? event.start : dayStart;
     const displayEnd = last ? event.end : nextMidnight;
     if (middle) {
-      // 0.8.22（总监 m02747）：中间日与全天事件一样带一天标注——同一事件滚下来
+      // 0.8.22：中间日与全天事件一样带一天标注——同一事件滚下来
       // 第 1/2/4 天有标注、中间日没有，看起来像漏了。没有结束行，竖线（挂在
       // `--end::before`）自然不画。
       const middleChildren = [
@@ -744,7 +744,7 @@ function buildRow(event, dayStart, ctx) {
       );
     } else {
       const parts = compactRangeParts(displayStart, displayEnd);
-      // 0.8.24（用户 m01077「时间的竖线应该居中与:和:之间」）：开始行拆成
+      // 0.8.24（用户 「时间的竖线应该居中与:和:之间」）：开始行拆成
       // 「时 / : / 分」三段，短竖线挂在冒号 `::after` 上、正对冒号中心；结束行仍整段文本。
       const startText = parts.start.replace(/-$/, '');
       const colonAt = startText.indexOf(':');
@@ -756,7 +756,7 @@ function buildRow(event, dayStart, ctx) {
         ]),
         el('span', { class: 'agenda__event-time-end', text: parts.end }),
       ];
-      // 0.8.21（总监 m02593）：跨天标注留在时间列，排在结束行下面（紧凑文案、9px）。
+      // 0.8.21：跨天标注留在时间列，排在结束行下面（紧凑文案、9px）。
       if (dayPartNode) compactChildren.push(dayPartNode);
       timeNode = el(
         'span',

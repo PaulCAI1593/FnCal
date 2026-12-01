@@ -447,7 +447,7 @@ try {
     },
   };
   const fakeReq = { method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } };
-  await stubRest.handleRead(fakeReq, fakeRes, new URL('http://x/api/widget/v1/summary'));
+  await stubRest.handleRead(fakeReq, fakeRes, new URL('http://example.com/api/widget/v1/summary'));
   const stubBody = JSON.parse(response.text);
   eq('桩：500 条上限', 500, stubBody.events.length);
   eq('桩：truncated', true, stubBody.truncated);
@@ -495,7 +495,7 @@ try {
     end(payload) {
       orphanResponse.text = payload ? String(payload) : '';
     },
-  }, new URL('http://x/api/widget/v1/summary'));
+  }, new URL('http://example.com/api/widget/v1/summary'));
   const orphanStubBody = JSON.parse(orphanResponse.text);
   eq('情形5b 悬空分组：摘要 200', 200, orphanResponse.status);
   const orphanStubRow = (orphanStubBody.events || [])[0] || {};

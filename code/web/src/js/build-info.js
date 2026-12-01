@@ -19,7 +19,7 @@ export function getFrontendFingerprint() {
 /**
  * 0.2.24（I3）：前端自己的**版本号**（构建期由 stamp-version.mjs 写进
  * `<meta name="fncal-version">`）。设置页页脚显示的就是它——旧资源就显示旧版本，
- * 一行字既不加新行（用户 m00780「不要这行」指指纹行）又能自证前端新旧。
+ * 一行字既不加新行（用户 「不要这行」指指纹行）又能自证前端新旧。
  * 取不到（开发服务器/旧包）返回空串，页脚退回只写「FnCal」。
  */
 export function getFrontendVersion() {

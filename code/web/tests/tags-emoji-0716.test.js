@@ -2,7 +2,7 @@
  * 0.7.16 · chip 里重复 emoji（用户：周视图全天行一个 chip 出现 `🌂 🌂 ›`）
  *
  * 根因两层：写路径改标签 emoji 时没有重写标题里的旧前缀，渲染层又只剥「等于标签
- * emoji」的首字素。规则（总监 m00477，**标签优先**）：
+ * emoji」的首字素。规则（，**标签优先**）：
  * - 标签有 emoji → chip 用标签的 emoji；标题首字素是任何 emoji 时剥掉，名称取剩余；
  * - 标签没有 emoji → 标题自带 emoji 时保留它；
  * - 任何情况下 chip 内 emoji ≤ 1 个；
@@ -165,7 +165,7 @@ describe('0.7.16 · 四条渲染路径各一条（标题旧 emoji 与标签 emoj
     const row = node.querySelector('.agenda__event');
     expect(row).toBeTruthy();
     const main = row.querySelector('.agenda__event-main');
-    // 0.7.17（总监 m00284 B）：emoji 不再作为独立节点渲染，改为标题的
+    // 0.7.17（B）：emoji 不再作为独立节点渲染，改为标题的
     // `::before` 内联（`data-tag-emoji`）。因此：
     //   - 文本层（main.textContent）不再含 emoji，行内 emoji 计数为 0；
     //   - 视觉上仍有且只有 1 个 emoji，取值在 `data-tag-emoji`。
@@ -201,7 +201,7 @@ describe('0.7.16 · 四条渲染路径各一条（标题旧 emoji 与标签 emoj
 });
 
 describe('0.7.17 · 日程行标题内联 emoji（折行第二行顶格）', () => {
-  // 总监 m00284 B：名称折行后第二行行首不得有空白。真因是 emoji 曾占一个独立网格
+  // B：名称折行后第二行行首不得有空白。真因是 emoji 曾占一个独立网格
   // 列，标题从 emoji 右侧起排（390/360/320 实测缩进 15.6px），第二行沿用该缩进。
   // jsdom 不做排版，所以这里断言结构前提，像素对齐由真实渲染页
   // build-tmp/agenda-0717-shots/agenda-wrap.html 给出。

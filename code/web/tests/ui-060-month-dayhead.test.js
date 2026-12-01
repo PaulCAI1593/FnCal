@@ -160,7 +160,7 @@ afterEach(() => {
 
 describe('0.5.10 S1：≤520 农历与日号同一行；节日只留名字', () => {
   it('holidayDisplayName：去掉尾部「节」，但「春节」这类单字节日保留全名', () => {
-    // 0.5.10（总监裁决 4）：只有去掉后仍是完整词（≥2 字）才去。
+    // 0.5.10（裁决 4）：只有去掉后仍是完整词（≥2 字）才去。
     expect(holidayDisplayName('国庆节')).toBe('国庆');
     expect(holidayDisplayName('清明节')).toBe('清明');
     expect(holidayDisplayName('劳动节')).toBe('劳动');
@@ -231,7 +231,7 @@ describe('0.5.10 S1：≤520 农历与日号同一行；节日只留名字', () 
     expect(block).toMatch(/\.month__dayhead \{[\s\S]*?flex-wrap: nowrap/);
     expect(block).toMatch(/\.month__dayhead \{[\s\S]*?width: 100%/);
     expect(block).toMatch(/\.month__holiday-icon \{[\s\S]*?display: none/);
-    // 0.7.8（最终口径 m04435，用户「不用省略，当中还空着，调整一下位置就可以了」）：
+    // 0.7.8（最终口径，用户「不用省略，当中还空着，调整一下位置就可以了」）：
     // 节日名保持完整（clip 兜底，不省略）；空间由「今天」胶囊内收 + month.js 负外边距吸收。
     expect(block).toMatch(/\.month__holiday-name \{[\s\S]*?text-overflow: clip/);
     expect(block).toMatch(/\.month__holiday-name \{[\s\S]*?white-space: nowrap/);
@@ -247,7 +247,7 @@ describe('0.5.10 S1：≤520 农历与日号同一行；节日只留名字', () 
     expect(block).not.toMatch(/--holiday-scale/);
     expect(block).not.toMatch(/--lunar-scale/);
     // 0.5.18（W3）：承载盒宽度由 JS 写成「自然宽 × scale」。
-    // 0.7.8（最终口径 m04435）：农历/节日名不省略也不收缩，日号胶囊 flex: none 不压缩；
+    // 0.7.8（最终口径）：农历/节日名不省略也不收缩，日号胶囊 flex: none 不压缩；
     // 两个承载盒保持 0 0 auto（不收缩、不放大），间距由「今天」胶囊内收与负外边距吸收。
     expect(block).toMatch(/\.month__holiday \{[\s\S]*?flex: 0 0 auto/);
     expect(block).toMatch(/\.month__lunar--inline \{[\s\S]*?flex: 0 0 auto/);

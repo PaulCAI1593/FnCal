@@ -589,3 +589,86 @@ describe('time field — 0.7.7 面板底部时长（结束时间）', () => {
     expect(field.el.querySelector('.time-field__foot').textContent).toBe('距开始 30 分钟');
   });
 });
+
+describe('time field — 0.9.30 R59 悬停不改状态、不出现 NaN', () => {
+  const foot = (field) => field.el.querySelector('.time-field__foot');
+  const hover = (node) => node.dispatchEvent(new Event('pointermove', { bubbles: true }));
+
+  function mountEnd(start, endDate, value) {
+    const field = createTimeField({
+      label: 'End time',
+      hour12: false,
+      spanFrom: () => ({ start, endDate }),
+    });
+    document.body.append(field.el);
+    field.value = value;
+    fire(field.input, 'focus');
+    return field;
+  }
+
+  it('悬停小时行与分钟档后，底行仍是数字（不是 NaN 分钟）', () => {
+    const field = mountEnd({ date: '2026-07-14', time: '09:00' }, '2026-07-14', '10:30');
+    expect(foot(field).textContent).toBe('距开始 1 小时 30 分钟');
+
+    // 悬停小时只换小时，分钟保留原高亮档（10:30 的 30 分）→ 11:30。
+    const hourRow = field.el.querySelector('[data-col="hour"][data-hour="11"]');
+    hover(hourRow);
+    expect(foot(field).textContent).toBe('距开始 2 小时 30 分钟');
+    expect(foot(field).textContent.includes('NaN')).toBe(false);
+
+    // 悬停分钟换分钟档，小时保留 11 → 11:15。
+    const minuteRow = field.el.querySelector('[data-col="minute"][data-minute="15"]');
+    hover(minuteRow);
+    expect(foot(field).textContent).toBe('距开始 2 小时 15 分钟');
+    expect(foot(field).textContent.includes('NaN')).toBe(false);
+    expect(foot(field).hidden).toBe(false);
+  });
+
+  it('悬停不改两列的 scrollTop（reveal:false 真生效）', () => {
+    const field = mountEnd({ date: '2026-07-14', time: '09:00' }, '2026-07-14', '10:30');
+    field.hourCol.scrollTop = 12;
+    field.minuteCol.scrollTop = 7;
+
+    hover(field.el.querySelector('[data-col="hour"][data-hour="3"]'));
+    hover(field.el.querySelector('[data-col="minute"][data-minute="5"]'));
+    hover(field.el.querySelector('[data-col="hour"][data-hour="21"]'));
+
+    expect(field.hourCol.scrollTop).toBe(12);
+    expect(field.minuteCol.scrollTop).toBe(7);
+  });
+
+  it('悬停不触发 change/input，也不改输入框文字', () => {
+    const field = mountEnd({ date: '2026-07-14', time: '09:00' }, '2026-07-14', '10:30');
+    const onChange = vi.fn();
+    const onInput = vi.fn();
+    field.input.addEventListener('change', onChange);
+    field.input.addEventListener('input', onInput);
+
+    hover(field.el.querySelector('[data-col="hour"][data-hour="8"]'));
+    hover(field.el.querySelector('[data-col="minute"][data-minute="45"]'));
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onInput).not.toHaveBeenCalled();
+    expect(field.input.value).toBe('10:30');
+  });
+
+  it('_sel 被写成非有限数时回退到字段时间，不参与算术', () => {
+    const field = mountEnd({ date: '2026-07-14', time: '09:00' }, '2026-07-14', '10:30');
+    field._sel = { hour: 10, minute: undefined };
+    field.refreshSpan();
+    expect(foot(field).textContent).toBe('距开始 1 小时 30 分钟');
+    expect(foot(field).textContent.includes('NaN')).toBe(false);
+  });
+
+  it('spanFrom 非法（开始时间读不出）时底行隐藏、文字为空', () => {
+    const field = mountEnd({ date: '2026-07-14', time: '--' }, '2026-07-14', '10:30');
+    expect(foot(field).hidden).toBe(true);
+    expect(foot(field).textContent).toBe('');
+  });
+
+  it('formatDuration 对非有限值不产出文字', () => {
+    expect(formatDuration(Number.NaN)).toBe('');
+    expect(formatDuration(Number.POSITIVE_INFINITY)).toBe('');
+    expect(formatDuration(45)).toBe('45 分钟');
+  });
+});

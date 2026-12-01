@@ -170,7 +170,7 @@ describe('C1 年视图：胶囊首/末端圆头与单日圆同直径、同圆心
     expect(bar).toContain('left: calc(50% - max(28%, 8px))');
     expect(bar).toContain('right: calc(50% - max(28%, 8px))');
     expect(bar).toContain('height: var(--year-fill)');
-    // 0.2.28（K2）：默认（真首末）仍是半圆头（`--year-fill/2`）——用户 m00430「端头是圆形啊起止日」
+    // 0.2.28（K2）：默认（真首末）仍是半圆头（`--year-fill/2`）——用户 「端头是圆形啊起止日」
     expect(bar).toContain('border-radius: var(--year-round, calc(var(--year-fill) / 2))');
     // 0.2.17 的断口/相接口径不被降级（B7 保留）；0.2.27 K1：断口 = 内缩 + 3px 小圆角
     expect(rule(viewsCss, '.year__bar--break-left')).toContain('calc(50% - max(28%, 8px))');
@@ -590,10 +590,15 @@ describe('C6 事件编辑弹窗：农历日期控件', () => {
     // 开关加回「全天」行上方，它与弹层两段式共用 setLunarMode，状态不分叉。
     const lunarToggle = document.querySelector('.modal-scrim input[aria-label="农历"]');
     expect(lunarToggle).toBeTruthy();
-    expect(lunarToggle.closest('.field').nextElementSibling.textContent).toContain('全天');
+    const lunarToggleRow = lunarToggle.closest('.field, .inline-field');
+    // 0.8.42：农历行与「全天」行之间只隔它自己的 status 提示行。
+    expect(lunarToggleRow.nextElementSibling.getAttribute('role')).toBe('status');
+    expect(lunarToggleRow.nextElementSibling.nextElementSibling.textContent).toContain('全天');
     expect(modalJs).toContain('setLunarMode');
     expect(modalJs).not.toContain('editor__date-mode');
-    expect(modalJs).toContain("import { closeDatePopover, openDatePopover }");
+    // 0.9.25（R24）：日期字段并入 date-field.js，弹层由共用件打开。
+    expect(modalJs).toContain("from './date-field.js'");
+    expect(modalJs).toContain('createDateFieldButton(');
     const labels = [...document.querySelectorAll('.modal-scrim .field__label')].map(
       (n) => n.textContent,
     );

@@ -517,7 +517,7 @@ describe('C8 日程视图「（第 n/m 天）」', () => {
       now: cursor,
       actions: VIEW_ACTIONS,
     });
-    // 0.8.21（总监 m02593）：时间列那份（≤520px 显示）用紧凑文案，名称行那份（>520px
+    // 0.8.21：时间列那份（≤520px 显示）用紧凑文案，名称行那份（>520px
     // 显示）仍用完整文案；顺序按天对得上。
     const timeParts = [...node.querySelectorAll('.agenda__event-daypart--time')].map((n) => n.textContent);
     const nameParts = [...node.querySelectorAll('.agenda__event-daypart--name')].map((n) => n.textContent);
@@ -550,8 +550,10 @@ describe('C10 顶栏搜索：折叠胶囊 + 固定宽度槽位', () => {
     // 0.2.20（E21）：槽位改为「可让步」的唯一顶栏项（右侧工具区固定不缩）
     expect(bar).toContain('flex: 0 1 auto');
     // 标题：可省略且吃满导航区，右界 = 槽位左界
+    // 0.9.12（P8-1，0.9.8 显示审计 1280-15-search）：让步顺序反转——导航区与标题
+    // 不再收缩（flex-shrink: 0），搜索槽位先让；这里随之改断言，省略号仍是兜底。
     const nav = rule(layoutCss, '.header__nav');
-    expect(nav).toContain('flex: 1 1 auto');
+    expect(nav).toContain('flex: 1 0 auto');
     const title = rule(layoutCss, '.header__title');
     expect(title).toContain('text-overflow: ellipsis');
     expect(title).toContain('overflow: hidden');

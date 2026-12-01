@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createEventModal } from '../src/js/modal.js';
 import { DEFAULT_SETTINGS } from '../src/js/store.js';
+import { flushView } from './view-flush.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const zhCN = readFileSync(path.join(HERE, '../src/i18n/zh-CN.js'), 'utf8');
@@ -61,8 +62,9 @@ describe('⑰ 事件详情显示所属日历', () => {
     document.body.innerHTML = '';
   });
 
-  it('事件详情：日历色点 + 日历名，位置在标题下、时间上', () => {
-    modal.openView({ ...event(), title: '评审会', calendarId: 'work', color: 'red' });
+  it('事件详情：日历色点 + 日历名，位置在标题下、时间上', async () => {
+    await modal.openView({ ...event(), title: '评审会', calendarId: 'work', color: 'red' });
+    await flushView();
     const row = $('.view__row--calendar');
     expect(row).toBeTruthy();
     // 点色 = 日历色（#334455），不是事件色（red/#e5484d 之类）
@@ -79,18 +81,20 @@ describe('⑰ 事件详情显示所属日历', () => {
     expect(row.getAttribute('aria-label')).toBe('日历：工作');
   });
 
-  it('改事件所属日历后重开详情显示新日历', () => {
-    modal.openView(event());
+  it('改事件所属日历后重开详情显示新日历', async () => {
+    await modal.openView(event());
+    await flushView();
     expect($('.view__row--calendar .view__cal-name').textContent).toBe('工作');
     modal.close();
-    modal.openView(event({ calendarId: 'home' }));
+    await modal.openView(event({ calendarId: 'home' }));
+    await flushView();
     const row = $('.view__row--calendar');
     expect(row.querySelector('.view__cal-name').textContent).toBe('我的日历');
     expect(bgOf(row.querySelector('.view__cal-dot'))).toMatch(/088657|8, 134, 87/i);
   });
 
-  it('任务详情显示「任务」日历（老任务没有 calendarId 时退回系统 tasks 日历）', () => {
-    modal.openView({
+  it('任务详情显示「任务」日历（老任务没有 calendarId 时退回系统 tasks 日历）', async () => {
+    await modal.openView({
       id: 't1',
       title: '交报表',
       isTask: true,
@@ -100,13 +104,15 @@ describe('⑰ 事件详情显示所属日历', () => {
       color: 'pink',
       reminders: [],
     });
+    await flushView();
     expect($('.view__row--calendar .view__cal-name').textContent).toBe('任务');
   });
 
-  // 0.7.2 起（m01416 用户）：文案改成「所属日历缺失」，并给出修复入口提示；
+  // 0.7.2 起（用户）：文案改成「所属日历缺失」，并给出修复入口提示；
   // 仍然不空白、不报错，色点照旧。
-  it('日历被删 / 找不到 → 显示「所属日历缺失」，不空白也不报错', () => {
-    modal.openView(event({ calendarId: 'gone' }));
+  it('日历被删 / 找不到 → 显示「所属日历缺失」，不空白也不报错', async () => {
+    await modal.openView(event({ calendarId: 'gone' }));
+    await flushView();
     const row = $('.view__row--calendar');
     expect(row.querySelector('.view__cal-name').textContent).toBe('所属日历缺失');
     expect(row.querySelector('.view__cal-dot')).toBeTruthy();

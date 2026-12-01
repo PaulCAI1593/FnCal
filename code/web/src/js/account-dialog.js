@@ -12,9 +12,13 @@
  * 快捷键清单 0.6.15 起在头像菜单（`shortcuts-dialog.js`），不再是设置页签。
  */
 import { el } from './dom.js';
+import { numberInput, guardNumberInput } from './number-field.js';
+import { switchField, switchToggle } from './switch-field.js';
 import { enhanceSelect } from './select-listbox.js';
 import { icon } from './icons.js';
+import { createProbeButton } from './probe-button.js';
 import { toast } from './toast.js';
+// 0.8.53（F.9）：后端错误统一走 friendlyError——中文原因透传，英文一律不外露。
 import { friendlyError } from './error-text.js';
 import { mountDialog } from './recurrence-dialog.js';
 import { changePassword, logoutAll, updateProfile, ApiError, getCalDavSyncStatus, fixCalDavDavAccess } from './api-client.js';
@@ -24,6 +28,11 @@ import { openCalendarSettings } from './calendar-dialog.js';
 // 0.7.0：设置第 2 页签「标签」（一般 → 标签 → CalDAV → AI）。
 import { createTagsPage } from './tags-settings.js';
 import { openDataCheckDialog } from './data-check.js';
+// 0.9.1（E）：附件存放位置（应用文件夹 / NAS 附件库）与文件夹选择。
+import { openFolderBrowser } from './folder-browser.js';
+import { getAttachmentMigrationStatus, getAttachmentUsage, getInstanceAttachmentSettings, listFolderRoots, migrateAttachments, putInstanceAttachmentSettings, testAttachmentStorage } from './api-client.js';
+// 0.9.2（任务书 §三）：设置 → 高级 → 备份（按用户，所有登录用户可用）。
+import { createBackupSection } from './backup-settings.js';
 // 0.3.0（P4）：设置 → 「AI」页签（设计侧真源 design/M8-AI接入设置页-规范.md）。
 // 0.6.13（首包拆分）：AI 页约 67 KB 源码，改为切到该页签时才 `import()`，
 // 主包不再包含它；加载期间用静态骨架占位，失败给提示 + 重试（不白屏）。
@@ -47,7 +56,7 @@ function field(labelText, input, hintText = '') {
   return el('div', { class: 'field' }, [
     el('label', { class: 'field__label', text: labelText }),
     input,
-    hintText ? el('p', { class: 'field__hint', text: hintText }) : null,
+    hintText ? el('p', { class: 'settings__hint', text: hintText }) : null,
   ]);
 }
 
@@ -122,7 +131,16 @@ export function openAccountDialog({
    *  它的暂存数由 `aiPage.pendingCount()` 提供；`aiPendingCount` 在 aiPage 建好后接上。
    */
   const pendingSettings = {};
+  /**
+   * 0.9.9（P1）：高级页的实例级附件设置也走「暂存 → 应用 → 取消」。
+   * 只暂存值型字段；选目录、测试连接、立即备份、恢复等动作按钮保持即时。
+   * 基线由 `applyInstance()` 在读到服务端值后刷新。
+   */
+  const pendingInstance = {};
+  let instanceBaseline = {};
   let aiPendingCount = () => 0;
+  /** 0.9.12（P9）：备份节的暂存数由 `backupSection.pendingCount()` 提供，建好后接上。 */
+  let backupPendingCount = () => 0;
   // 0.6.13：AI 页懒加载句柄。`null` 表示还没载入；`aiLoadPromise` 保证只 import 一次。
   let aiPage = null;
   let aiLoadPromise = null;
@@ -172,7 +190,7 @@ export function openAccountDialog({
   }
 
   function pendingCount() {
-    return pending.size + Object.keys(pendingSettings).length + aiPendingCount();
+    return pending.size + Object.keys(pendingSettings).length + Object.keys(pendingInstance).length + aiPendingCount() + backupPendingCount();
   }
 
   function refreshApplyState() {
@@ -186,21 +204,6 @@ export function openAccountDialog({
     stageSettings(patch);
   }
 
-  function switchToggle(checked, ariaLabel, onChange) {
-    const input = el('input', {
-      type: 'checkbox',
-      role: 'switch',
-      checked,
-      'aria-label': ariaLabel,
-      on: { change: () => onChange(input.checked) },
-    });
-    return el('span', { class: 'switch' }, [
-      input,
-      el('span', { class: 'switch__track' }),
-      el('span', { class: 'switch__thumb' }),
-    ]);
-  }
-
   /* ---- 一般页 ---- */
 
   function buildDefaultCalendarSelect() {
@@ -212,6 +215,8 @@ export function openAccountDialog({
         value: cal.id,
         text: cal.displayName,
         selected: cal.id === settings.defaultCalendarId,
+        // 0.9.38 R67：给自绘 listbox 的色点用；「上次使用」项不带，故无留白。
+        dataset: { color: cal.colorHex || colorHex(cal.color) },
       }));
     });
     select.addEventListener('change', () => saveSetting({ defaultCalendarId: select.value }));
@@ -305,6 +310,716 @@ export function openAccountDialog({
   ]);
   weekModeRow.hidden = !settings.showWeekNumbers;
 
+  // 0.9.1（F.4C，用户 2026-11-20）：附件设置搬到「高级」页签，而且是**实例级**设置——
+  // 全机器一个存放位置 + 一套应用内限额，只有管理员能改，普通用户只读。
+  // 数据一律走 GET|PUT /api/v1/instance/attachment-settings，不再进 saveSetting 暂存。
+  const attachmentStorageHint = t('settings.attachmentStorage.hint');
+  // 0.9.16 B8（口径 §B8 目标 2）：授权自诊断。只读 `/folders/roots` 的现有字段，
+  // 不新增请求参数；读不到就显示「权限检测不可用」，不假装已授权。
+  const folderAuthState = el('p', { class: 'settings__hint' });
+  // 0.9.19 O2（口径 §O2）：授权行最后一次判定（ok / unknown / disabled / legacy-*）。
+  // 「测试可写」按它决定要不要再写一条，避免同一页出现两条权限提示。
+  let fnosPermissionState = 'unknown';
+  const instanceAttachment = {
+    storage: 'app',
+    root: '',
+    eventLimitMB: 40,
+    // 0.9.30 R56（用户 2026-11-26）：日程总量上限可以关掉，关掉即该维度不限；默认开。
+    eventLimitEnabled: true,
+    fileLimitMB: 20,
+    fileLimitEnabled: true,
+    minMB: 1,
+    maxMB: 10240,
+    // 0.9.6 §一·2：每用户软配额（实例级，默认关闭、默认 5 GB）。
+    userQuotaEnabled: false,
+    userQuotaGB: 5,
+    userQuotaMinGB: 0.001,
+    userQuotaMaxGB: 10240,
+    canEdit: false,
+    loaded: false,
+  };
+  const adminOnlyHint = el('p', { class: 'settings__hint', text: t('settings.advanced.adminOnly'), hidden: true });
+  const instanceState = el('p', { class: 'settings__hint' });
+
+  /* 0.9.6 §一·2：附件页签顶部的只读用量行。字节一律按「正本」算——硬链接不重复计，
+     关联文件夹（linked）不在 FnCal 里，不进任何一项。 */
+  const attachmentUsage = { totalBytes: 0, attachmentBytes: 0, thumbnailBytes: 0, quota: null, loaded: false };
+  const attachmentUsageText = el('p', { class: 'settings__hint attachment-usage__text', role: 'status' });
+  const attachmentUsageWarn = el('p', { class: 'settings__quota-warn', role: 'status', hidden: true });
+  const attachmentUsageState = el('p', { class: 'settings__hint', hidden: true });
+
+  /** 字节按人话显示：≥1 GB 用 GB（1 位小数），否则用 MB（1 位小数）。 */
+  function sizeText(bytes) {
+    const value = Math.max(0, Number(bytes) || 0);
+    if (value >= 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function renderAttachmentUsage() {
+    attachmentUsageText.textContent = t('settings.attachment.usage.summary', {
+      total: sizeText(attachmentUsage.totalBytes),
+      attachments: sizeText(attachmentUsage.attachmentBytes),
+      thumbnails: sizeText(attachmentUsage.thumbnailBytes),
+    });
+    const quota = attachmentUsage.quota;
+    if (quota && quota.enabled) {
+      attachmentUsageWarn.textContent = quota.warn && quota.warning
+        ? quota.warning
+        : t('settings.attachment.userQuota.usageHint', { quota: `${quota.gb} GB`, percent: quota.percent });
+      attachmentUsageWarn.hidden = false;
+      attachmentUsageWarn.dataset.state = quota.warn ? 'danger' : 'ok';
+    } else {
+      attachmentUsageWarn.hidden = true;
+      attachmentUsageWarn.textContent = '';
+      delete attachmentUsageWarn.dataset.state;
+    }
+  }
+
+  async function loadAttachmentUsage() {
+    try {
+      const result = await getAttachmentUsage();
+      const usage = result && result.usage ? result.usage : null;
+      if (!usage) throw new Error('empty');
+      attachmentUsage.totalBytes = Number(usage.totalBytes) || 0;
+      attachmentUsage.attachmentBytes = Number(usage.attachmentBytes) || 0;
+      attachmentUsage.thumbnailBytes = Number(usage.thumbnailBytes) || 0;
+      attachmentUsage.quota = usage.quota || null;
+      attachmentUsage.loaded = true;
+      attachmentUsageState.hidden = true;
+      renderAttachmentUsage();
+    } catch (err) {
+      attachmentUsageState.hidden = false;
+      attachmentUsageState.dataset.state = 'danger';
+      attachmentUsageState.textContent = friendlyError(err, 'settings.attachment.usage.loadFailed');
+    }
+  }
+
+  const attachmentUsageRow = el('div', { class: 'settings__row settings__row--split attachment-usage' }, [
+    // B6（0.9.16）：这行显示本机用量，标题走「附件用量」；配额行在末尾自己用 userQuota。
+    el('span', { class: 'settings__label', text: t('settings.attachment.usage.title') }),
+    el('div', { class: 'settings__control settings__control--inline' }, [
+      attachmentUsageText,
+      attachmentUsageWarn,
+      attachmentUsageState,
+      el('p', { class: 'settings__hint', text: t('settings.attachment.usage.linkedHint') }),
+    ]),
+  ]);
+
+  const attachmentRootValue = el('input', {
+    class: 'input',
+    type: 'text',
+    readonly: true,
+    'aria-label': t('settings.attachmentStorage'),
+  });
+  const attachmentRootPick = el('button', {
+    class: 'btn',
+    type: 'button',
+    text: t('settings.attachmentStorage.pick'),
+    on: {
+      click: () =>
+        openFolderBrowser({
+          mode: 'pick',
+          title: t('settings.attachmentStorage.pick'),
+          onPick: (picked) => {
+            instanceAttachment.root = picked;
+            instanceAttachment.storage = 'library';
+            syncInstanceControls();
+            renderAttachmentStorage();
+            stageInstance({ attachmentStorage: 'library', attachmentRoot: picked });
+          },
+        }),
+    },
+  });
+  // 0.9.26 R26：三态「测试写入」按钮抽成共用件（probe-button.js），备份位置也用同一份。
+  const attachmentRootTest = createProbeButton({
+    label: t('settings.attachmentStorage.test'),
+    busyLabel: t('settings.attachmentStorage.testBusy'),
+    okLabel: t('settings.attachmentStorage.testWritable'),
+    failLabel: t('settings.attachmentStorage.testUnusable'),
+    disabled: !instanceAttachment.canEdit,
+    run: async () => {
+      const target = instanceAttachment.root;
+      // 没选路径时不动按钮状态，直接退回默认文字。
+      if (!target) return { skip: true };
+      const result = await testAttachmentStorage(target);
+      // 只按写入探测判：ACL 读不到（degraded）也照常给结论，不再清空并 return。
+      return { ok: Boolean(result && result.writable) };
+    },
+    onFail: (message) => {
+      if (message) toast(message);
+    },
+  });
+  // 0.9.16 B9（口径 §B9，用户 m00175/m00176「这边不留空」）：原先是
+  // `.settings__row settings__row--split` + 空 `settings__label` 占位，空标签
+  // 占住标签列，值列被推到右边，NAS 行左侧留一大片空白。这里改成纯值列容器，
+  // 直接在 `settings__stack` 里铺满；分段控件、输入框、提示同一左缘。
+  const attachmentRootRow = el('div', { class: 'attachment-root' }, [
+    el('div', { class: 'folder-field__row' }, [attachmentRootValue, attachmentRootPick]),
+    el('p', { class: 'settings__hint', text: t('settings.attachmentStorage.restartHint') }),
+    el('p', { class: 'settings__hint', text: t('settings.attachmentStorage.aiHint') }),
+  ]);
+  // 0.9.18 N6（口径 §2 N6）：把已存在的附件整体搬到当前存放位置。
+  // 按钮常显（普通用户也能搬自己的附件），不放 attachmentRootRow 里面——
+  // 那一行在「应用文件夹」态是隐藏的，而应用→NAS 也要能点。
+  const attachmentMigrateBtn = el('button', {
+    class: 'btn',
+    type: 'button',
+    text: t('settings.attachmentMigrate'),
+    // 迁移按会话身份搬的是「自己的附件」，普通用户也能用；见下方 syncInstanceControls。
+    'data-per-user': '1',
+  });
+  const attachmentMigrateState = el('p', { class: 'settings__hint' });
+  // 0.9.19 O3：旧日期布局已不再读取；有残留时只给统计，不提供迁移或删除入口。
+  const attachmentLegacyHint = el('p', { class: 'settings__hint' });
+  attachmentLegacyHint.hidden = true;
+  // 0.9.26 R30（用户 2026-11-26 截图：「测试写入的按钮放在和迁移附件一行的位置，均分一行」）：
+  // 「测试写入」原在路径行做第三个控件，把输入框挤到只剩一小截。这里挪到「迁移附件」
+  // 同一行、两钮等宽均分；路径行只留只读路径框 + 「选择 NAS 文件夹」。
+  const attachmentActionsRow = el('div', { class: 'folder-field__row attachment-actions' }, [
+    attachmentMigrateBtn,
+    attachmentRootTest,
+  ]);
+  const attachmentMigrateRow = el('div', { class: 'attachment-migrate' }, [
+    attachmentActionsRow,
+    attachmentMigrateState,
+    attachmentLegacyHint,
+  ]);
+  let migrationPoll = null;
+  /** 目标位置的中文标签：库模式带 NAS 路径，应用模式就四个字。 */
+  function migrationTargetLabel() {
+    if (instanceAttachment.storage !== 'library') return t('settings.attachmentStorage.app');
+    const root = instanceAttachment.root ? ` ${instanceAttachment.root}` : '';
+    return `${t('settings.attachmentStorage.nas')}${root}`;
+  }
+  function setMigrationState(text, state) {
+    attachmentMigrateState.textContent = text || '';
+    if (state) attachmentMigrateState.dataset.state = state;
+    else delete attachmentMigrateState.dataset.state;
+  }
+  function setMigrating(running) {
+    attachmentMigrateBtn.disabled = Boolean(running);
+    if (running) attachmentMigrateBtn.setAttribute('aria-busy', 'true');
+    else attachmentMigrateBtn.removeAttribute('aria-busy');
+  }
+  /** 只处理「迁移中」：别的状态交给按钮点击后的回执，避免把结果冲掉。 */
+  async function refreshMigrationStatus() {
+    if (migrationPoll) {
+      clearTimeout(migrationPoll);
+      migrationPoll = null;
+    }
+    let status = null;
+    try {
+      status = await getAttachmentMigrationStatus();
+    } catch {
+      return; // 状态读不到不影响设置页其它项。
+    }
+    const legacy = status && status.legacy ? status.legacy : null;
+    const legacyDirs = legacy && Number(legacy.dirs) > 0 ? Number(legacy.dirs) : 0;
+    const legacyFiles = legacy && Number(legacy.files) > 0 ? Number(legacy.files) : 0;
+    if (legacyDirs || legacyFiles) {
+      attachmentLegacyHint.textContent = t('settings.attachmentMigrate.legacyHint', {
+        dirs: legacyDirs,
+        files: legacyFiles,
+      });
+      attachmentLegacyHint.hidden = false;
+    } else {
+      attachmentLegacyHint.hidden = true;
+    }
+    if (status && status.running) {
+      setMigrating(true);
+      setMigrationState(t('settings.attachmentMigrate.running'), 'running');
+      migrationPoll = setTimeout(() => void refreshMigrationStatus(), 3000);
+      return;
+    }
+    setMigrating(false);
+  }
+  async function runMigration() {
+    setMigrating(true);
+    setMigrationState(t('settings.attachmentMigrate.running'), 'running');
+    try {
+      const result = await migrateAttachments();
+      const message = result && typeof result.message === 'string' && result.message
+        ? result.message
+        : t('settings.attachmentMigrate.running');
+      setMigrationState(message, 'done');
+    } catch (err) {
+      // 服务端迁移失败的 message 已是中文（含「已回滚到原位置」），直接显示。
+      const reason = err && err.message ? err.message : t('error.network');
+      setMigrationState(t('settings.attachmentMigrate.failed', { reason }), 'fail');
+    } finally {
+      setMigrating(false);
+      void refreshMigrationStatus();
+    }
+  }
+  attachmentMigrateBtn.addEventListener('click', async () => {
+    if (attachmentMigrateBtn.disabled) return;
+    const { confirmAction } = await import('./proposals-panel.js');
+    confirmAction({
+      title: t('settings.attachmentMigrate.confirmTitle'),
+      text: t('settings.attachmentMigrate.confirmText', { target: migrationTargetLabel() }),
+      confirmLabel: t('settings.attachmentMigrate.confirm'),
+      cancelLabel: t('settings.ai.cancel'),
+      onConfirm: () => {
+        void runMigration();
+      },
+    });
+  });
+  const attachmentStorageSeg = segmented(
+    [
+      { value: 'app', label: t('settings.attachmentStorage.app') },
+      { value: 'library', label: t('settings.attachmentStorage.nas') },
+    ],
+    instanceAttachment.storage,
+    (value) => {
+      instanceAttachment.storage = value;
+      // 0.9.28 R36（用户 2026-11-26「改动之后改回去还是显示未应用」）：原本就是应用文件夹、
+      // 只是这次挑过 NAS 路径又切回来——路径没有落地，退回基线，否则会留下 1 项永远清不掉的
+      // 未应用计数。已保存过 NAS 路径（基线是 library）时仍按 N6 保留，迁移要用。
+      if (value === 'app' && instanceBaseline.attachmentStorage !== 'library') {
+        instanceAttachment.root = typeof instanceBaseline.attachmentRoot === 'string'
+          ? instanceBaseline.attachmentRoot
+          : '';
+      }
+      renderAttachmentStorage();
+      stageInstance({
+        attachmentStorage: value,
+        // 0.9.18 N6：切到「应用文件夹」时保留 NAS 路径。迁移要从这个路径找回
+        // 已存在 NAS 库里的附件；清空后切回来就不知道原位置，库→应用搬不动。
+        attachmentRoot: instanceAttachment.root,
+      });
+    },
+    t('settings.attachmentStorage'),
+  );
+  const attachmentStorageRow = settingRow(
+    t('settings.attachmentStorage'),
+    el('div', { class: 'settings__stack' }, [
+      attachmentStorageSeg,
+      attachmentRootRow,
+      // 0.9.22 R8：说明区只留这一段；.ics 导出并进 hint，rootHint 已并入 restartHint，
+      // 原来那两条 <p> 删除（6 条压到 3 条；第 3 条是 attachmentRootRow 里的 aiHint）。
+      el('p', { class: 'settings__hint', text: attachmentStorageHint }),
+      folderAuthState,
+      attachmentMigrateRow,
+    ]),
+  );
+  function renderAttachmentStorage() {
+    const library = instanceAttachment.storage === 'library';
+    attachmentRootRow.hidden = !library;
+    // 0.9.26 R30：测试写入测的是 NAS 路径，应用文件夹态没有可测目标，跟着一起隐藏。
+    attachmentRootTest.hidden = !library;
+    attachmentRootValue.value = instanceAttachment.root || t('settings.attachmentStorage.none');
+    const buttons = Array.from(attachmentStorageSeg.querySelectorAll('[role="radio"]'));
+    buttons.forEach((node, i) => node.setAttribute('aria-checked', String(i === (library ? 1 : 0))));
+  }
+
+  // 0.9.1（F.4，用户 2026-11-20）：应用内附件限额（实例级，只有管理员能改）。
+  // 0.9.20 A2：NAS 附件库与应用内共用同一套实例限额；关联文件夹只读预览，不受限。
+  const eventLimitInput = numberInput({
+    class: 'input input--number',
+    min: 1,
+    max: 10240,
+    step: 1,
+    value: instanceAttachment.eventLimitMB,
+    'aria-label': t('settings.attachment.eventLimit'),
+    // 越界提示与夹取在 commitLimits 里做（H4 口径），这里不重复守卫。
+    guard: false,
+  });
+  const fileLimitInput = numberInput({
+    class: 'input input--number',
+    min: 1,
+    max: 10240,
+    step: 1,
+    value: instanceAttachment.fileLimitMB,
+    'aria-label': t('settings.attachment.fileLimit'),
+    guard: false,
+  });
+  const fileLimitToggle = switchToggle(instanceAttachment.fileLimitEnabled, t('settings.attachment.fileLimitEnabled'), (on) => {
+    instanceAttachment.fileLimitEnabled = on;
+    syncInstanceControls();
+    stageInstance({ attachmentFileLimitEnabled: on });
+  });
+  // 0.9.30 R56（用户 2026-11-26）：「每个日程的附件总大小上限」补一枚开关，关掉 = 该维度不限。
+  const eventLimitToggle = switchToggle(instanceAttachment.eventLimitEnabled, t('settings.attachment.eventLimitToggle'), (on) => {
+    instanceAttachment.eventLimitEnabled = on;
+    syncInstanceControls();
+    stageInstance({ attachmentEventLimitEnabled: on });
+  });
+  const appLimitsState = el('p', { class: 'settings__hint' });
+  function showLimitState(message) {
+    appLimitsState.textContent = message || '';
+    if (message) appLimitsState.dataset.state = 'danger';
+    else delete appLimitsState.dataset.state;
+  }
+
+  /* 0.9.30 R56（用户 2026-11-26）：三行限额统一成「小标题｜开关｜数字框｜单位切换」四列。
+     单位切换只做显示与录入换算：底层一律按规范单位（日程总量与单文件 = MB，每用户配额 = GB）
+     暂存与判定，切换本身不产生改动，也不会改写已存的值。
+     用户定的验收：同一配置反复切换后保存值与服务端阈值不变，只有手动改数字才变。 */
+  const MB_PER_GB = 1024;
+  function roundLimit(value, digits) {
+    const factor = 10 ** digits;
+    const rounded = Math.round(Number(value) * factor) / factor;
+    return Number.isFinite(rounded) ? rounded : NaN;
+  }
+  /** 规范值 → 框里显示的值（MB 取整；GB 显示保留 2 位小数，用户 2026-11-26 定：40 MB 显示 0.04）。 */
+  function limitToDisplay(canonical, unit, baseUnit) {
+    const value = Number(canonical);
+    if (!Number.isFinite(value)) return '';
+    if (unit === baseUnit) return baseUnit === 'MB' ? Math.round(value) : roundLimit(value, 2);
+    return baseUnit === 'MB' ? roundLimit(value / MB_PER_GB, 2) : Math.round(value * MB_PER_GB);
+  }
+  /** 框里录入的值 → 规范值（MB 取整；GB 保留 3 位小数）。 */
+  function limitFromDisplay(raw, unit, baseUnit) {
+    if (raw === '' || raw === null || raw === undefined) return NaN;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return NaN;
+    if (unit === baseUnit) return baseUnit === 'MB' ? Math.round(value) : roundLimit(value, 3);
+    return baseUnit === 'MB' ? roundLimit(value * MB_PER_GB, 0) : roundLimit(value / MB_PER_GB, 3);
+  }
+  const LIMIT_UNITS = [
+    { value: 'MB', label: 'MB' },
+    { value: 'GB', label: 'GB' },
+  ];
+  /** 三行各自的显示单位（纯显示态，不进暂存 patch）。 */
+  const limitUnits = { event: 'MB', file: 'MB', quota: 'GB' };
+  const eventUnitSeg = unitSwitchOf('event', t('settings.attachment.unit.ariaLabel'));
+  const fileUnitSeg = unitSwitchOf('file', t('settings.attachment.unit.ariaLabel'));
+  const quotaUnitSeg = unitSwitchOf('quota', t('settings.attachment.unit.ariaLabel'));
+  const eventUnitText = el('span', { class: 'input-with-unit__unit' });
+  const fileUnitText = el('span', { class: 'input-with-unit__unit' });
+  const quotaUnitText = el('span', { class: 'input-with-unit__unit' });
+  function unitSwitchOf(row, ariaLabel) {
+    const group = segmented(LIMIT_UNITS, limitUnits[row], (unit) => {
+      limitUnits[row] = unit;
+      renderLimitValues();
+    }, ariaLabel);
+    Array.from(group.children).forEach((node, i) => {
+      node.dataset.unit = LIMIT_UNITS[i].value;
+    });
+    return group;
+  }
+  function syncUnitSwitch(group, unit) {
+    for (const node of Array.from(group.querySelectorAll('[role="radio"]'))) {
+      node.setAttribute('aria-checked', String(node.dataset.unit === unit));
+    }
+  }
+  /** 「小标题｜开关｜数字框｜单位切换」里小标题之后的三个槽位，三行共用同一套结构。 */
+  function limitLine(toggle, inputWrap, unitSwitch) {
+    return el('div', { class: 'settings__limit' }, [
+      el('div', { class: 'settings__limit-slot settings__limit-slot--toggle' }, [toggle]),
+      el('div', { class: 'settings__limit-slot settings__limit-slot--value' }, [inputWrap]),
+      el('div', { class: 'settings__limit-slot settings__limit-slot--unit' }, [unitSwitch]),
+    ]);
+  }
+  function limitValueField(input, unitText) {
+    return el('div', { class: 'input-with-unit' }, [input, unitText]);
+  }
+  /** 按当前单位把三个数字框、单位后缀、单位切换与浏览器 min/max 一起同步。 */
+  function renderLimitValues() {
+    const eventUnit = limitUnits.event;
+    const fileUnit = limitUnits.file;
+    const quotaUnit = limitUnits.quota;
+    const rangeOf = (baseUnit, unit) => {
+      const lo = baseUnit === 'MB' ? instanceAttachment.minMB : instanceAttachment.userQuotaMinGB;
+      const hi = baseUnit === 'MB' ? instanceAttachment.maxMB : instanceAttachment.userQuotaMaxGB;
+      if (unit === baseUnit) return [lo, hi];
+      return baseUnit === 'MB'
+        ? [roundLimit(lo / MB_PER_GB, 3), roundLimit(hi / MB_PER_GB, 3)]
+        : [Math.round(lo * MB_PER_GB), Math.round(hi * MB_PER_GB)];
+    };
+    const applyRange = (input, baseUnit, unit) => {
+      const [lo, hi] = rangeOf(baseUnit, unit);
+      input.setAttribute('min', String(lo));
+      input.setAttribute('max', String(hi));
+      input.setAttribute('step', baseUnit === unit && baseUnit === 'GB' ? '0.001' : '1');
+    };
+    eventLimitInput.value = limitToDisplay(instanceAttachment.eventLimitMB, eventUnit, 'MB');
+    fileLimitInput.value = limitToDisplay(instanceAttachment.fileLimitMB, fileUnit, 'MB');
+    userQuotaGBInput.value = limitToDisplay(instanceAttachment.userQuotaGB, quotaUnit, 'GB');
+    eventLimitInput.setAttribute('aria-label', `${t('settings.attachment.eventLimit')}（${eventUnit}）`);
+    fileLimitInput.setAttribute('aria-label', `${t('settings.attachment.fileLimit')}（${fileUnit}）`);
+    userQuotaGBInput.setAttribute('aria-label', `${t('settings.attachment.userQuota')}（${quotaUnit}）`);
+    applyRange(eventLimitInput, 'MB', eventUnit);
+    applyRange(fileLimitInput, 'MB', fileUnit);
+    applyRange(userQuotaGBInput, 'GB', quotaUnit);
+    eventUnitText.textContent = eventUnit;
+    fileUnitText.textContent = fileUnit;
+    quotaUnitText.textContent = quotaUnit;
+    syncUnitSwitch(eventUnitSeg, eventUnit);
+    syncUnitSwitch(fileUnitSeg, fileUnit);
+    syncUnitSwitch(quotaUnitSeg, quotaUnit);
+  }
+  /** 实例级设置里属于「值」的字段：与 `putInstanceAttachmentSettings` 的 patch 一一对应。 */
+  const INSTANCE_VALUE_KEYS = [
+    'attachmentStorage',
+    'attachmentRoot',
+    'attachmentEventLimitMB',
+    'attachmentEventLimitEnabled',
+    'attachmentFileLimitMB',
+    'attachmentFileLimitEnabled',
+    'attachmentUserQuotaEnabled',
+    'attachmentUserQuotaGB',
+  ];
+
+  function instanceValueOf(key) {
+    switch (key) {
+      case 'attachmentStorage': return instanceAttachment.storage;
+      case 'attachmentRoot': return instanceAttachment.root;
+      case 'attachmentEventLimitMB': return instanceAttachment.eventLimitMB;
+      case 'attachmentEventLimitEnabled': return instanceAttachment.eventLimitEnabled;
+      case 'attachmentFileLimitMB': return instanceAttachment.fileLimitMB;
+      case 'attachmentFileLimitEnabled': return instanceAttachment.fileLimitEnabled;
+      case 'attachmentUserQuotaEnabled': return instanceAttachment.userQuotaEnabled;
+      case 'attachmentUserQuotaGB': return instanceAttachment.userQuotaGB;
+      default: return undefined;
+    }
+  }
+
+  /**
+   * 0.9.9（P1，用户：「高级设置也需要点应用才能生效」）：只暂存，不写盘。
+   * 动作型按钮（选目录、测试连接、立即备份、恢复）不走这里。
+   */
+  function stageInstance(patch) {
+    if (!instanceAttachment.canEdit) return;
+    for (const [key, value] of Object.entries(patch)) {
+      if (sameValue(value, instanceBaseline[key])) delete pendingInstance[key];
+      else pendingInstance[key] = value;
+    }
+    refreshApplyState();
+  }
+
+  /** 丢弃未应用的实例级改动：控件与服务端基线对齐。 */
+  function discardInstanceStaged() {
+    if (!Object.keys(pendingInstance).length) return;
+    for (const key of Object.keys(pendingInstance)) delete pendingInstance[key];
+    const base = instanceBaseline;
+    instanceAttachment.storage = base.attachmentStorage === 'library' ? 'library' : 'app';
+    instanceAttachment.root = typeof base.attachmentRoot === 'string' ? base.attachmentRoot : '';
+    if (Number.isFinite(base.attachmentEventLimitMB)) instanceAttachment.eventLimitMB = base.attachmentEventLimitMB;
+    if (Number.isFinite(base.attachmentFileLimitMB)) instanceAttachment.fileLimitMB = base.attachmentFileLimitMB;
+    instanceAttachment.fileLimitEnabled = base.attachmentFileLimitEnabled !== false;
+    // 0.9.30 R56：日程总量开关也属于暂存值，丢弃时一起回到基线。
+    instanceAttachment.eventLimitEnabled = base.attachmentEventLimitEnabled !== false;
+    instanceAttachment.userQuotaEnabled = base.attachmentUserQuotaEnabled === true;
+    if (Number.isFinite(base.attachmentUserQuotaGB)) instanceAttachment.userQuotaGB = base.attachmentUserQuotaGB;
+    fileLimitToggle.querySelector('input').checked = instanceAttachment.fileLimitEnabled;
+    eventLimitToggle.querySelector('input').checked = instanceAttachment.eventLimitEnabled;
+    userQuotaToggle.querySelector('input').checked = instanceAttachment.userQuotaEnabled;
+    renderLimitValues();
+    syncInstanceControls();
+    renderAttachmentStorage();
+    showLimitState('');
+    refreshApplyState();
+  }
+  function clampLimit(value, fallback) {
+    const mb = Math.floor(Number(value));
+    if (!Number.isFinite(mb)) return fallback;
+    return Math.min(instanceAttachment.maxMB, Math.max(instanceAttachment.minMB, mb));
+  }
+  /** 0.9.11（H4）：输入值是否越出允许范围；空串与非法值走回退，不算越界。 */
+  function outOfLimitRange(raw) {
+    return Number.isFinite(raw) && (raw < instanceAttachment.minMB || raw > instanceAttachment.maxMB);
+  }
+  function commitLimits() {
+    if (!instanceAttachment.canEdit) return;
+    // 0.9.30 R56：先按当前显示单位换回规范 MB，再夹取、校验、暂存。
+    const rawEvent = limitFromDisplay(eventLimitInput.value, limitUnits.event, 'MB');
+    const rawFile = limitFromDisplay(fileLimitInput.value, limitUnits.file, 'MB');
+    const nextEvent = clampLimit(rawEvent, instanceAttachment.eventLimitMB);
+    const nextFile = clampLimit(rawFile, instanceAttachment.fileLimitMB);
+    // 日程总量上限关掉时该维度不限，单文件上限不再受总量约束。
+    if (instanceAttachment.eventLimitEnabled && instanceAttachment.fileLimitEnabled && nextFile > nextEvent) {
+      showLimitState(t('settings.attachment.limitInvalid'));
+      renderLimitValues();
+      return;
+    }
+    instanceAttachment.eventLimitMB = nextEvent;
+    instanceAttachment.fileLimitMB = nextFile;
+    renderLimitValues();
+    stageInstance({ attachmentEventLimitMB: nextEvent, attachmentFileLimitMB: nextFile });
+    // 夹取行为不变（仍夹到 minMB/maxMB）；只把「被改了」这件事说出来，并按当前单位显示。
+    const clampedText = (value, unit) => t('settings.attachment.limitClamped', {
+      value: `${limitToDisplay(value, unit, 'MB')} ${unit}`,
+    });
+    if (outOfLimitRange(rawEvent)) showLimitState(clampedText(nextEvent, limitUnits.event));
+    else if (outOfLimitRange(rawFile)) showLimitState(clampedText(nextFile, limitUnits.file));
+    else showLimitState('');
+  }
+  eventLimitInput.addEventListener('change', commitLimits);
+  fileLimitInput.addEventListener('change', commitLimits);
+  /* 0.9.6 §一·2：每用户软配额（实例级；管理员可改，普通用户只读）。 */
+  const userQuotaToggle = switchToggle(instanceAttachment.userQuotaEnabled, t('settings.attachment.userQuota.toggle'), (on) => {
+    instanceAttachment.userQuotaEnabled = on;
+    syncInstanceControls();
+    stageInstance({ attachmentUserQuotaEnabled: on });
+  });
+  const userQuotaGBInput = numberInput({
+    // 0.9.26 R30：与上面「每个日程」「每个文件」两个数字框同一套 class（原先多挂的
+    // `attachment-quota__gb` 只留作选择器钩子，本身不带任何样式）。
+    class: 'input input--number attachment-quota__gb',
+    min: 1,
+    max: 10240,
+    step: 1,
+    value: instanceAttachment.userQuotaGB,
+    // 0.9.28 R36：可见标签省掉（GB），单位改成框内后缀；读屏仍要带单位，这里拼全称。
+    'aria-label': `${t('settings.attachment.userQuota')}（${t('settings.attachment.userQuota.unit')}）`,
+    guard: false,
+  });
+  function commitUserQuotaGB() {
+    if (!instanceAttachment.canEdit) return;
+    // 0.9.30 R56：按当前显示单位换回规范 GB 再存；取值范围用服务端给的 min/max（此前写死 ≥1 GB）。
+    const gb = limitFromDisplay(userQuotaGBInput.value, limitUnits.quota, 'GB');
+    if (!Number.isFinite(gb) || gb < instanceAttachment.userQuotaMinGB || gb > instanceAttachment.userQuotaMaxGB) {
+      showLimitState(t('settings.attachment.limitInvalid'));
+      renderLimitValues();
+      return;
+    }
+    instanceAttachment.userQuotaGB = gb;
+    renderLimitValues();
+    stageInstance({ attachmentUserQuotaGB: gb });
+    showLimitState('');
+  }
+  userQuotaGBInput.addEventListener('change', commitUserQuotaGB);
+  // 「管理员可改、普通用户只读」只对管理员显示；普通用户看到这句话会被当成自己能改。
+  const userQuotaHint = el('p', { class: 'settings__hint', text: '' });
+
+  /* 0.9.30 R56（用户 2026-11-26）：三行各一条「小标题｜开关｜数字框｜单位切换」，
+     后三列按同一套 grid（.settings__limit）对齐；行标题不再带单位，单位由第四列切换。 */
+  const eventLimitRow = settingRow(
+    t('settings.attachment.eventLimit'),
+    limitLine(eventLimitToggle, limitValueField(eventLimitInput, eventUnitText), eventUnitSeg),
+  );
+  const fileLimitRow = settingRow(
+    t('settings.attachment.fileLimit'),
+    limitLine(fileLimitToggle, limitValueField(fileLimitInput, fileUnitText), fileUnitSeg),
+  );
+  /* 配额这一组仍带 `attachment-quota` 钩子：老用例按它找「开关 + GB 数字框」，
+     换成四列 grid 后钩子挂在这个容器上，结构不变、选择器不失效。 */
+  const userQuotaControl = limitLine(userQuotaToggle, limitValueField(userQuotaGBInput, quotaUnitText), quotaUnitSeg);
+  userQuotaControl.classList.add('attachment-quota');
+  const userQuotaRow = settingRow(t('settings.attachment.userQuota'), userQuotaControl);
+  /** 两条说明与校验提示放在三行之后：塞进行内会把四列挤歪。 */
+  const limitsHints = el('div', { class: 'settings__stack settings__limit-hints' }, [
+    el('p', { class: 'settings__hint', text: t('settings.attachment.limitsHint') }),
+    userQuotaHint,
+    appLimitsState,
+  ]);
+  const limitRows = [eventLimitRow, fileLimitRow, userQuotaRow];
+  renderLimitValues();
+
+  /** 把实例接口回包套进控件；`canEdit:false` 时整块置灰。 */
+  function applyInstance(values, canEdit) {
+    if (values && typeof values === 'object') {
+      instanceAttachment.storage = values.attachmentStorage === 'library' ? 'library' : 'app';
+      instanceAttachment.root = typeof values.attachmentRoot === 'string' ? values.attachmentRoot : '';
+      const eventMB = clampLimit(values.attachmentEventLimitMB, instanceAttachment.eventLimitMB);
+      const fileMB = clampLimit(values.attachmentFileLimitMB, instanceAttachment.fileLimitMB);
+      instanceAttachment.eventLimitMB = eventMB;
+      instanceAttachment.fileLimitMB = fileMB;
+      instanceAttachment.fileLimitEnabled = values.attachmentFileLimitEnabled !== false;
+      // 0.9.30 R56：旧配置没有这个字段，一律按「开」处理，行为不变。
+      instanceAttachment.eventLimitEnabled = values.attachmentEventLimitEnabled !== false;
+      if (Number.isFinite(Number(values.minMB))) instanceAttachment.minMB = Number(values.minMB);
+      if (Number.isFinite(Number(values.maxMB))) instanceAttachment.maxMB = Number(values.maxMB);
+      instanceAttachment.userQuotaEnabled = values.attachmentUserQuotaEnabled === true;
+      userQuotaHint.textContent = canEdit ? t('settings.attachment.userQuota.hint') : '';
+      const quotaGB = Number(values.attachmentUserQuotaGB);
+      if (Number.isFinite(quotaGB) && quotaGB > 0) instanceAttachment.userQuotaGB = quotaGB;
+      if (Number.isFinite(Number(values.userQuotaMinGB)) && Number(values.userQuotaMinGB) > 0) {
+        instanceAttachment.userQuotaMinGB = Number(values.userQuotaMinGB);
+      }
+      if (Number.isFinite(Number(values.userQuotaMaxGB)) && Number(values.userQuotaMaxGB) > 0) {
+        instanceAttachment.userQuotaMaxGB = Number(values.userQuotaMaxGB);
+      }
+    }
+    if (canEdit !== undefined) instanceAttachment.canEdit = Boolean(canEdit);
+    instanceAttachment.loaded = true;
+    fileLimitToggle.querySelector('input').checked = instanceAttachment.fileLimitEnabled;
+    eventLimitToggle.querySelector('input').checked = instanceAttachment.eventLimitEnabled;
+    userQuotaToggle.querySelector('input').checked = instanceAttachment.userQuotaEnabled;
+    renderLimitValues();
+    syncInstanceControls();
+    renderAttachmentStorage();
+    // 0.9.9（P1）：服务端值是暂存比较的基线；读回后清掉已落盘的暂存项。
+    instanceBaseline = {};
+    for (const key of INSTANCE_VALUE_KEYS) instanceBaseline[key] = instanceValueOf(key);
+    for (const key of Object.keys(pendingInstance)) {
+      if (sameValue(pendingInstance[key], instanceBaseline[key])) delete pendingInstance[key];
+    }
+  }
+  function syncInstanceControls() {
+    const canEdit = instanceAttachment.canEdit;
+    adminOnlyHint.hidden = canEdit;
+    for (const node of Array.from(attachmentStorageRow.querySelectorAll('input, button'))) {
+      // 0.9.18 N6：迁移按钮按用户生效，不跟实例级设置一起置灰。
+      if (node.dataset && node.dataset.perUser) continue;
+      node.disabled = !canEdit;
+    }
+    // 探测按钮自己记着「是否在测试中」，上面的批量置灰会覆盖它，收尾按共用件口径再同步一次。
+    attachmentRootTest.setDisabled(!canEdit);
+    for (const row of limitRows) {
+      for (const node of Array.from(row.querySelectorAll('input, button'))) node.disabled = !canEdit;
+    }
+    // 关掉某个维度的上限时只禁用那个数字框；开关本身与其余两项照旧。
+    if (canEdit) eventLimitInput.disabled = !instanceAttachment.eventLimitEnabled;
+    if (canEdit) fileLimitInput.disabled = !instanceAttachment.fileLimitEnabled;
+    // 配额关着时数字框不参与编辑，开了才可改。
+    if (canEdit) userQuotaGBInput.disabled = !instanceAttachment.userQuotaEnabled;
+  }
+  async function loadFolderAuthState() {
+    try {
+      const result = await listFolderRoots();
+      const permission = result && result.permission && typeof result.permission.state === 'string'
+        ? result.permission
+        : null;
+      const enabled = Boolean(result && result.authorisationEnabled);
+      const authorised = Array.isArray(result && result.authorised) ? result.authorised : [];
+      const effective = Array.isArray(result && result.roots) ? result.roots.length : 0;
+      if (permission && permission.state === 'unknown') {
+        // 0.9.25 R15：读不到 fnOS 的权限结果时不再上屏——结果只由「测试可写」按钮表达，
+        // 这行清空并隐藏（文案 key 保留，便于以后恢复）。
+        fnosPermissionState = 'unknown';
+        folderAuthState.textContent = '';
+        delete folderAuthState.dataset.state;
+        folderAuthState.hidden = true;
+        return;
+      }
+      folderAuthState.hidden = false;
+      if ((permission && permission.state === 'disabled') || (!permission && !enabled)) {
+        fnosPermissionState = 'disabled';
+        folderAuthState.textContent = t('settings.attachmentStorage.authDisabled');
+        folderAuthState.dataset.state = 'unknown';
+        return;
+      }
+      fnosPermissionState = permission ? 'ok' : 'legacy';
+      const line = t('settings.attachmentStorage.authEnabled', { count: authorised.length, effective });
+      folderAuthState.textContent = effective ? line : `${line} ${t('settings.attachmentStorage.authNarrowed')}`;
+      folderAuthState.dataset.state = effective ? 'ok' : 'warn';
+    } catch (err) {
+      fnosPermissionState = 'unknown';
+      folderAuthState.hidden = false;
+      folderAuthState.textContent = err && err.message ? err.message : t('settings.advanced.adminOnly');
+      folderAuthState.dataset.state = 'danger';
+    }
+  }
+
+  async function loadInstanceSettings() {
+    try {
+      const result = await getInstanceAttachmentSettings();
+      applyInstance(result && result.values ? result.values : null, result ? result.canEdit !== false : false);
+      instanceState.textContent = '';
+      delete instanceState.dataset.state;
+      // 用量是另一个接口（不跟设置一起失败），分开读。
+      void loadAttachmentUsage();
+    } catch (err) {
+      instanceState.textContent = err && err.message ? err.message : t('settings.advanced.adminOnly');
+      instanceState.dataset.state = 'danger';
+      // 读不到就按只读处理，避免普通用户在坏网络下误以为能改。
+      instanceAttachment.canEdit = false;
+      syncInstanceControls();
+    }
+  }
+
   const generalPage = el('div', { class: 'settings__page', role: 'tabpanel', 'aria-labelledby': 'settings-tab-general' }, [
     settingRow(
       t('settings.theme'),
@@ -355,7 +1070,7 @@ export function openAccountDialog({
     weekNumberRow,
     weekModeRow,
     settingRow(t('settings.defaultCalendar'), buildDefaultCalendarSelect()),
-    // 0.7.2（m01416 用户）：数据体检入口；弹窗负责列出「所属日历缺失」的记录并一键修复。
+    // 0.7.2（用户）：数据体检入口；弹窗负责列出「所属日历缺失」的记录并一键修复。
     settingRow(
       t('settings.data.check'),
       el('button', {
@@ -369,6 +1084,34 @@ export function openAccountDialog({
     // 日历色、可被事件级手动色覆盖，不再需要这个模式开关。
   ]);
 
+  // 0.9.2：备份节在附件节之后（顺序：附件 → 备份）。
+  // 0.9.12（P9）：备份节的值型设置也走暂存，计数进同一个「有 N 项未应用」。
+  const backupSection = createBackupSection({ onStagedChange: () => refreshApplyState() });
+  backupPendingCount = () => backupSection.pendingCount();
+
+  // 0.9.1（F.4C，用户 2026-11-20）：「一般」与「标签」之间加「高级」，附件设置整体搬进来。
+  // 0.9.9 P2：附件四行收进「附件」节（与备份节同一骨架：settings__section + h3 标题）。
+  const attachmentSection = el('section', { class: 'settings__section' }, [
+    el('h3', { class: 'settings__section-title', text: t('settings.advanced.title') }),
+    adminOnlyHint,
+    // 0.9.30 R55（用户 2026-11-26）：三节标题下各一行说明，附件这行写清谁能改、对谁生效。
+    // 放在 adminOnlyHint 之后：「仅管理员可修改」仍是本节第一条提示，管理员态它隐藏，本行紧贴标题。
+    el('p', { class: 'settings__hint', text: t('settings.advanced.attachHint') }),
+    attachmentUsageRow,
+    attachmentStorageRow,
+    eventLimitRow,
+    fileLimitRow,
+    userQuotaRow,
+    limitsHints,
+    instanceState,
+  ]);
+  const advancedPage = el(
+    'div',
+    { class: 'settings__page', role: 'tabpanel', 'aria-labelledby': 'settings-tab-advanced', hidden: true },
+    // 0.9.13（用户 2026-11-23 第 7 条）：三个顶层节固定为 附件 → 备份 → 恢复。
+    [attachmentSection, backupSection.node, backupSection.recoveryNode],
+  );
+
   /* ---- 日历页（表格，#6） ---- */
 
   const tableBody = el('div', { class: 'cal-table__body', role: 'table' });
@@ -377,7 +1120,7 @@ export function openAccountDialog({
   // 「有 N 项未应用」只在 N>0 显示；预留最小高度避免布局跳动。
   // 0.2.10（1-7）：提示与版本号同行（提示左、版本右），按钮紧随其下——不再用一条
   // 58px 高的常驻条占一行空白。「有 N 项未应用」仍只在 N>0 时出现。
-  // 0.5.22（用户 m00535/m00549）：「有 N 项未应用」独占页脚上方一行，N=0 时整行
+  // 0.5.22（用户）：「有 N 项未应用」独占页脚上方一行，N=0 时整行
   // 不渲染、不占高度；常驻句 settings.applyHint 不再渲染（key 保留，见 i18n）。
   const pendingCountEl = el('span', { class: 'settings__pending-count', hidden: true });
   const pendingRow = el('div', { class: 'settings__pending-row', hidden: true }, [pendingCountEl]);
@@ -480,6 +1223,7 @@ export function openAccountDialog({
     if (Object.keys(next).length) pending.set(calId, next);
     else pending.delete(calId);
     refreshApplyState();
+    updateCount();
   }
 
   function updateCount() {
@@ -534,7 +1278,7 @@ export function openAccountDialog({
     });
   }
 
-  // 0.8.48 冒烟：构建产物缺导出时，给出中文提示而不是把英文堆栈弹给用户。
+  // 0.8.50：store 缺导出时给中文提示，不把英文堆栈弹给用户。
   function requestSync(calendarId) {
     if (typeof store.syncCalendar === 'function') return store.syncCalendar(calendarId);
     console.error('store.syncCalendar 不可用：构建产物缺少导出，请刷新页面或重装应用');
@@ -581,9 +1325,11 @@ export function openAccountDialog({
 
   async function applyPending() {
     const settingsPatch = { ...pendingSettings };
+    const instancePatch = { ...pendingInstance };
     const hasSettings = Object.keys(settingsPatch).length > 0;
+    const hasInstance = Object.keys(instancePatch).length > 0;
     const hasAi = aiPendingCount() > 0;
-    if (!pending.size && !hasSettings && !hasAi) return;
+    if (!pending.size && !hasSettings && !hasInstance && !hasAi && backupPendingCount() === 0) return;
     const entries = [...pending.entries()];
     applyBtn.disabled = true;
     setApplyError('');
@@ -595,6 +1341,18 @@ export function openAccountDialog({
         for (const key of Object.keys(settingsPatch)) delete pendingSettings[key];
         Object.assign(settingsBaseline, settingsPatch);
       }
+      // 0.9.9（P1）：实例级附件设置一次提交；失败不清暂存，弹窗不关、可重试。
+      if (hasInstance) {
+        const result = await putInstanceAttachmentSettings(instancePatch);
+        applyInstance(
+          result && result.values ? result.values : null,
+          result ? result.canEdit !== false : instanceAttachment.canEdit,
+        );
+        for (const key of Object.keys(instancePatch)) delete pendingInstance[key];
+        showLimitState('');
+      }
+      // 0.9.12（P9）：备份节的值型设置（范围/目标/排程/保留份数/自动/加密）一次提交。
+      if (backupSection.pendingCount() > 0) await backupSection.applyStaged();
       for (const [calendarId, patch] of entries) {
         if (!Object.keys(patch).length) continue;
         await store.updateCalendar(calendarId, patch);
@@ -689,7 +1447,7 @@ export function openAccountDialog({
         'aria-selected': String(cal.id === selectedCalendarId),
       }, [
         el('span', { class: 'cal-table__cell cal-table__cell--name' }, [
-          el('span', { class: 'chip__dot', style: { background: cal.colorHex || colorHex(cal.color) } }),
+          el('span', { class: 'cal-select__dot', style: { background: cal.colorHex || colorHex(cal.color) } }),
           el('button', {
             class: 'cal-table__name',
             type: 'button',
@@ -763,7 +1521,7 @@ export function openAccountDialog({
     applyBtn.disabled = pendingCount() === 0 || Boolean(mergeErrorText());
   }
 
-  // 0.6.4（用户 m00800）：日历页签收进 CalDAV 页——表格整块搬到地址之前，
+  // 0.6.4（用户）：日历页签收进 CalDAV 页——表格整块搬到地址之前，
   // 不再单独占一枚页签；滚动交给 .settings__pages 一层（原页面内的第二层滚动撤掉）。
   const calendarBlock = el('div', { class: 'settings__cal-table' }, [
     // 0.2.10（1-6）：工具条常驻不滚动，右侧显示「共 N 个项目」；原来的底部
@@ -779,25 +1537,25 @@ export function openAccountDialog({
     ]),
     tableBody,
     // 0.2.10（批 1）：系统日历 CalDAV 权限的边界说明（「不可见」已禁用、「只读」可写）。
-    el('p', { class: 'account-hint cal-table__dav-hint', text: t('settings.davAccess.systemHint') }),
-    // 0.6.5（用户 m01273）：再补一句两套权限互相独立，紧跟在表格说明之后。
+    el('p', { class: 'settings__hint cal-table__dav-hint', text: t('settings.davAccess.systemHint') }),
+    // 0.6.5（用户）：再补一句两套权限互相独立，紧跟在表格说明之后。
     el('p', { class: 'permission-hint', text: t('settings.davAccess.independentHint') }),
   ]);
-
 
   /* ---- 0.8.48（用户）：任务合并同步 ---- */
   // 任务日历固定是系统「任务」，不做下拉；合并目标列该用户的全部事件日历。
   const mergeDraft = { enabled: false, taskCalendarId: '', calendarId: '', ...(settings.tasksMerge || {}) };
-  const mergeErrorEl = el('p', { class: 'account-hint account-hint--danger', hidden: true });
-  const mergeToggle = el('input', {
-    type: 'checkbox',
-    class: 'switch__input',
-    id: 'settings-merge-enabled',
+  const mergeErrorEl = el('p', { class: 'settings__hint account-hint--danger', hidden: true });
+  // 0.9.25（R24）：开关走全站唯一实现（switch-field.js），不再手写 track/thumb。
+  const mergeToggleField = switchField({
     checked: mergeDraft.enabled === true,
-    on: {
-      change: (e) => stageMerge({ enabled: e.target.checked }),
-    },
+    ariaLabel: t('settings.caldav.merge.toggle'),
+    id: 'settings-merge-enabled',
+    onChange: (checked) => stageMerge({ enabled: checked }),
   });
+  const mergeToggle = mergeToggleField.input;
+  // 外壳沿用原来的 span.switch（外层 label 已负责点击与 for 关联，避免 label 套 label）。
+  const mergeSwitch = el('span', { class: 'switch' }, [...mergeToggleField.node.childNodes]);
   const mergeSelect = el('select', {
     class: 'select settings__merge-select',
     'aria-label': t('settings.caldav.merge.calendar'),
@@ -805,15 +1563,18 @@ export function openAccountDialog({
   // 0.7.5：与其它下拉一致，换成全站自绘 listbox（取值/change 仍走原生控件）。
   const mergeSelectApi = enhanceSelect(mergeSelect);
   const mergeSelectBox = (mergeSelectApi && mergeSelectApi.wrapper) || mergeSelect;
-  const mergeTaskName = el('span', { class: 'settings__merge-task' });
+  // 0.9.25 R16：值列加 `settings__value`，与标签同基线（标签 padding-top 8 + 行高 20）。
+  const mergeTaskName = el('span', { class: 'settings__merge-task settings__value' });
+  // 0.9.22 R6：改用设置页统一网格（标签列 + 值列），与其它设置行同栏；
+  // 旧的 merge 专用行/标签两个类当时无样式，标签与控件各占一行（R6 修）。
   const mergeDetail = el('div', { class: 'settings__merge-detail' }, [
-    el('div', { class: 'settings__merge-row' }, [
-      el('span', { class: 'settings__merge-label', text: t('settings.caldav.merge.taskCalendar') }),
-      mergeTaskName,
+    el('div', { class: 'settings__row' }, [
+      el('span', { class: 'settings__label', text: t('settings.caldav.merge.taskCalendar') }),
+      el('div', { class: 'settings__control' }, [mergeTaskName]),
     ]),
-    el('div', { class: 'settings__merge-row' }, [
-      el('span', { class: 'settings__merge-label', text: t('settings.caldav.merge.calendar') }),
-      mergeSelectBox,
+    el('div', { class: 'settings__row' }, [
+      el('span', { class: 'settings__label', text: t('settings.caldav.merge.calendar') }),
+      el('div', { class: 'settings__control' }, [mergeSelectBox]),
     ]),
   ]);
 
@@ -833,6 +1594,8 @@ export function openAccountDialog({
         value: cal.id,
         text: cal.displayName || cal.id,
         selected: cal.id === wanted,
+        // 0.9.38 R67：合并到的日历下拉同样带色点。
+        dataset: { color: cal.colorHex || colorHex(cal.color) },
       }));
     }
     if (calendars.some((cal) => cal.id === wanted)) mergeDraft.calendarId = wanted;
@@ -877,18 +1640,16 @@ export function openAccountDialog({
 
   mergeSelect.addEventListener('change', () => stageMerge({ calendarId: mergeSelect.value }));
 
-  const mergeBlock = el('section', { class: 'account-section settings__merge' }, [
-    el('h3', { class: 'account-section__title', text: t('settings.caldav.merge.title') }),
-    el('label', { class: 'settings__merge-toggle', for: 'settings-merge-enabled' }, [
-      el('span', { class: 'switch' }, [
-        mergeToggle,
-        el('span', { class: 'switch__track', 'aria-hidden': 'true' }),
-        el('span', { class: 'switch__thumb', 'aria-hidden': 'true' }),
-      ]),
+  const mergeBlock = el('section', { class: 'settings__section settings__merge' }, [
+    el('h3', { class: 'settings__section-title', text: t('settings.caldav.merge.title') }),
+    // 0.9.14 §10：开关与文字同一行时套唯一写法 `settings__switch-row`
+    // （`settings__merge-toggle` 只留作 JS 钩子，样式不认它）。
+    el('label', { class: 'settings__merge-toggle settings__switch-row', for: 'settings-merge-enabled' }, [
+      mergeSwitch,
       el('span', { text: t('settings.caldav.merge.toggle') }),
     ]),
     mergeDetail,
-    el('p', { class: 'account-hint', text: t('settings.caldav.merge.hint') }),
+    el('p', { class: 'settings__hint', text: t('settings.caldav.merge.hint') }),
     mergeErrorEl,
   ]);
   refreshMergeOptions();
@@ -926,11 +1687,11 @@ export function openAccountDialog({
   });
 
   // 0.2.9（发布阻断）：设置 → CalDAV 账户页显示同步自检状态（读启动自愈结果 + 当前缺失）。
-  const syncStatusEl = el('p', { class: 'account-hint account-hint--sync', role: 'status' });
-  // 0.6.4（用户 m00800）：诊断包从 CalDAV 页撤掉，移到「我的安全 / 安全设置」① 页的
+  const syncStatusEl = el('p', { class: 'settings__hint account-hint--sync', role: 'status' });
+  // 0.6.4（用户）：诊断包从 CalDAV 页撤掉，移到「我的安全 / 安全设置」① 页的
   // 「诊断」组（`security-settings.js`）；这里不再有「导出诊断包」按钮与提示句。
   // 0.2.10（1-17）：默认日历 CalDAV 权限不是 rw 时的中文告警 + 「修复为可读写」按钮。
-  const davFixHintEl = el('p', { class: 'account-hint account-hint--warn', role: 'status', hidden: true });
+  const davFixHintEl = el('p', { class: 'settings__hint account-hint--warn', role: 'status', hidden: true });
   const davFixBtn = el('button', {
     class: 'btn btn--ghost',
     type: 'button',
@@ -987,18 +1748,18 @@ export function openAccountDialog({
   }
 
   const accountPage = el('div', { class: 'settings__page', role: 'tabpanel', 'aria-labelledby': 'settings-tab-account', hidden: true }, [
-    // 0.6.4（用户 m00800）：「日历」页签删除，原日历表格整块搬到 CalDAV 页最上面。
+    // 0.6.4（用户）：「日历」页签删除，原日历表格整块搬到 CalDAV 页最上面。
     calendarBlock,
     // 0.8.48（用户）：任务合并同步（表格之后、CalDAV 地址之前）。
     mergeBlock,
     // 0.2.2（⑦）：显示名 / 改密 / 登录状态已移到账号菜单的「账号与安全」对话框。
     // 0.6.4：页首头像与显示名小块删除（用户「头像不需要」），页内直接从日历设置开始。
-    el('section', { class: 'account-section' }, [
-      el('h3', { class: 'account-section__title', text: t('settings.caldavAddress') }),
+    el('section', { class: 'settings__section' }, [
+      el('h3', { class: 'settings__section-title', text: t('settings.caldavAddress') }),
       el('div', { class: 'settings__inline' }, [addressInput, copyBtn]),
-      el('p', { class: 'account-hint', text: t('settings.caldavHint') }),
+      el('p', { class: 'settings__hint', text: t('settings.caldavHint') }),
       // 0.2.3：地址下方固定一句 HTTPS 安全提示（12px、--text-3，无图标/弹窗）。
-      el('p', { class: 'account-hint account-hint--security', text: t('settings.footer.security') }),
+      el('p', { class: 'settings__hint account-hint--security', text: t('settings.footer.security') }),
       // 0.2.9（发布阻断）：同步自检状态（0.2.10 起为「共 N 个事件｜已同步 M｜未归属 K」）。
       syncStatusEl,
       // 0.2.10（1-17）：davAccess 告警 + 修复按钮（仅检测到非 rw 时显示）。
@@ -1084,12 +1845,18 @@ export function openAccountDialog({
   }
 
   const tagsView = createTagsPage({ store, toast });
+  void loadInstanceSettings();
+  void loadFolderAuthState();
+  // 0.9.18 N6：别的会话可能正在迁移；打开设置页先把「迁移中」状态接上。
+  void refreshMigrationStatus();
 
   const tabs = [
     { id: 'general', label: t('settings.tab.general'), page: generalPage },
+    // 0.9.1（F.4C，用户 2026-11-20）：附件设置搬进「高级」，位置固定在「一般」之后、「标签」之前。
+    { id: 'advanced', label: t('settings.tab.advanced'), page: advancedPage },
     // 0.7.0（用户）：标签独占第 2 页签，位置固定在「一般」之后、「CalDAV」之前。
     { id: 'tags', label: t('settings.tab.tags'), page: tagsView.page },
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV——页签由 5 枚回到 4 枚。
+    // 0.6.4（用户）：「日历」页签收进 CalDAV——页签由 5 枚回到 4 枚。
     { id: 'account', label: t('settings.tab.account'), page: accountPage },
     { id: 'ai', label: t('settings.tab.ai'), page: aiPageHost },
     // 0.6.2：桌面卡片改为跟随 App 登录态，不再单独发令牌 —— 设置里的「卡片」页签随之删除。
@@ -1122,13 +1889,14 @@ export function openAccountDialog({
       tabDef.page.id = `settings-page-${tabDef.id}`;
       tabButtons[i].setAttribute('aria-selected', String(active));
       tabButtons[i].tabIndex = active ? 0 : -1;
-      if (tabDef.id === 'account' && active) {
-        renderTable();
-        refreshMergeOptions();
-        renderMergeError();
-      }
+      if (tabDef.id === 'account' && active) renderTable();
       // 0.7.0：标签数量可能在别处（新建/删除日程）变过，每次切入重读一次。
       if (tabDef.id === 'tags' && active) void tagsView.refresh();
+      // 0.9.1（F.4C）：附件设置是实例级的，可能被别的管理员改过，每次切入重读。
+      if (tabDef.id === 'advanced' && active) {
+        void loadInstanceSettings();
+        backupSection.load();
+      }
       // AI 页每次切入都重新拉一次（服务开关/凭据/提案都可能被其它会话改过）。
       // 0.3.7：列表拉完再补一次红点计数——用户可能正好停在 AI 页看着队列，
       // 受理/驳回后这里也要跟着灭掉（ai-settings.js 里已经直接刷过一次）。
@@ -1145,7 +1913,13 @@ export function openAccountDialog({
         });
       }
     });
-    if (tabButtons[index]) tabButtons[index].focus();
+    if (tabButtons[index]) {
+      tabButtons[index].focus();
+      // 0.9.1（F.4C）：窄屏页签条横向滚动，选中项滚进可视区（桌面不滚）。
+      if (typeof tabButtons[index].scrollIntoView === 'function') {
+        tabButtons[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
   }
   tabbar.addEventListener('keydown', (e) => {
     const i = tabButtons.indexOf(document.activeElement);
@@ -1172,7 +1946,9 @@ export function openAccountDialog({
       if (dismiss) dismiss();
       if (discard) {
         if (aiPage) aiPage.discardStaged();
+        backupSection.discardStaged();
         pending.clear();
+        discardInstanceStaged();
         closeDialog();
       }
     };
@@ -1189,7 +1965,7 @@ export function openAccountDialog({
       el('div', { class: 'modal__foot' }, [
         el('div', { class: 'spacer' }),
         el('button', { class: 'btn', type: 'button', text: t('settings.keepEditing'), on: { click: () => finish(false) } }),
-        el('button', { class: 'btn btn--danger', type: 'button', text: t('settings.discardLeave'), on: { click: () => finish(true) } }),
+        el('button', { class: 'btn btn--danger-solid', type: 'button', text: t('settings.discardLeave'), on: { click: () => finish(true) } }),
       ]),
     ]);
     dismiss = mountDialog(confirmDialog);
@@ -1202,7 +1978,7 @@ export function openAccountDialog({
 
   // 0.2.24（I3）：页脚只留**一行**版本号，而且这行显示的是**前端自己的版本**
   // （构建期写进 index.html 的 `<meta name="fncal-version">`）——旧资源就显示旧版本，
-  // 一行字同时满足「不加新的指纹行」（用户 m00780「不要这行」）与版本自证。
+  // 一行字同时满足「不加新的指纹行」（用户 「不要这行」）与版本自证。
   // 后端 `/api/version` 仍会取一次，但只用来判断「是否需要刷新」：两边不一致就在
   // 这行后面补「· 需刷新」，刷新后自然消失；不弹窗、不加第二行。
   const versionEl = el('span', { class: 'settings__version' });
@@ -1252,9 +2028,9 @@ export function openAccountDialog({
     ]),
     el('div', { class: 'modal__body settings__body' }, [
       tabbar,
-      el('div', { class: 'settings__pages' }, [generalPage, tagsView.page, accountPage, aiPageHost]),
+      el('div', { class: 'settings__pages' }, [generalPage, advancedPage, tagsView.page, accountPage, aiPageHost]),
     ]),
-    // 0.5.22（用户 m00535 / m00549）：页脚收成「按钮行 + 左侧两行小块」。
+    // 0.5.22（用户）：页脚收成「按钮行 + 左侧两行小块」。
     // 上面一行只放「有 N 项未应用」（N=0 时整行不渲染）；按钮行左侧小块两行：
     // 「FnCal <版本>」/「开发者 PaulCAI1593 · 项目介绍」，总高 = 同一行按钮的实际渲染高
     // （精确指针 36px、触屏 44px），两行行高各取按钮高的一半；窄屏整块换到按钮上方。
@@ -1325,7 +2101,7 @@ export function openAccountSecurityDialog({ user, onSignOut, onSignOutAll, onNam
           toast(t('settings.toast.nameSaved'), { variant: 'success' });
           if (typeof onNameSaved === 'function') onNameSaved(name);
         } catch (err) {
-          toast(friendlyError(err, 'settings.error.nameFailed'), { variant: 'danger' });
+          toast((err && err.message) || t('settings.error.nameFailed'), { variant: 'danger' });
         } finally {
           saveNameBtn.disabled = false;
         }
@@ -1389,7 +2165,7 @@ export function openAccountSecurityDialog({ user, onSignOut, onSignOutAll, onNam
       toast(t('account.toast.passwordChanged'), { variant: 'success' });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) setStatus(t('account.error.old'), 'danger');
-      else setStatus(friendlyError(err, 'account.error.changeFailed'), 'danger');
+      else setStatus((err && err.message) || t('account.error.changeFailed'), 'danger');
     } finally {
       setBusy(false);
     }
@@ -1407,7 +2183,7 @@ export function openAccountSecurityDialog({ user, onSignOut, onSignOutAll, onNam
       closeDialog();
       if (typeof onSignOutAll === 'function') onSignOutAll();
     } catch (err) {
-      setStatus(friendlyError(err, 'account.error.signOutAllFailed'), 'danger');
+      setStatus((err && err.message) || t('account.error.signOutAllFailed'), 'danger');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1431,17 +2207,17 @@ export function openAccountSecurityDialog({ user, onSignOut, onSignOutAll, onNam
     ]),
     el('div', { class: 'modal__body settings__body' }, [
       // 0.6.4：页首头像 / 显示名小块删除（两处 `.settings__account` 都撤掉，DOM 里不再有）。
-      el('section', { class: 'account-section' }, [
-        el('h3', { class: 'account-section__title', text: t('settings.displayName') }),
+      el('section', { class: 'settings__section' }, [
+        el('h3', { class: 'settings__section-title', text: t('settings.displayName') }),
         el('div', { class: 'settings__inline' }, [displayNameInput, saveNameBtn]),
-        el('p', { class: 'account-hint', text: t('settings.displayNameHint') }),
+        el('p', { class: 'settings__hint', text: t('settings.displayNameHint') }),
       ]),
-      el('section', { class: 'account-section' }, [
-        el('h3', { class: 'account-section__title', text: t('account.section.password') }),
+      el('section', { class: 'settings__section' }, [
+        el('h3', { class: 'settings__section-title', text: t('account.section.password') }),
         passwordForm,
       ]),
-      el('section', { class: 'account-section' }, [
-        el('h3', { class: 'account-section__title', text: t('account.section.session') }),
+      el('section', { class: 'settings__section' }, [
+        el('h3', { class: 'settings__section-title', text: t('account.section.session') }),
         el('div', { class: 'account-actions' }, [
           el('button', {
             class: 'btn',
@@ -1457,7 +2233,7 @@ export function openAccountSecurityDialog({ user, onSignOut, onSignOutAll, onNam
             on: { click: () => void handleSignOutAll() },
           }),
         ]),
-        el('p', { class: 'account-hint', text: t('account.hint.signOutAll') }),
+        el('p', { class: 'settings__hint', text: t('account.hint.signOutAll') }),
       ]),
     ]),
   ]);

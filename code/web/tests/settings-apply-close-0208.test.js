@@ -99,9 +99,9 @@ describe('0.2.8 设置「应用」= 应用并关闭', () => {
     opened = open(store, { tab: 'account' });
     const row = [...document.querySelectorAll('.cal-table__row:not(.cal-table__row--head)')]
       .find((r) => r.textContent.includes('工作'));
-    const dav = row.querySelector('.cal-table__dav-select');
-    dav.value = 'ro';
-    dav.dispatchEvent(new Event('change', { bubbles: true }));
+    const checkbox = row.querySelector('.cal-table__dav-select');
+    checkbox.value = 'ro';
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
     expect(applyBtn().disabled).toBe(false);
 
@@ -182,7 +182,7 @@ describe('0.2.8 设置「应用」= 应用并关闭', () => {
 
   it('0.5.22：未应用计数独占上面一行（N=0 不占高），版本号与关于区进按钮行的左侧小块', () => {
     opened = open(store, { tab: 'account' });
-    // 0.5.22（用户 m00535/m00549）：结构由「提示与版本号同行」改为「计数行 + 按钮行两行小块」，
+    // 0.5.22（用户）：结构由「提示与版本号同行」改为「计数行 + 按钮行两行小块」，
     // 不是放宽断言——旧结构已按用户要求撤掉。
     const body = document.querySelector('.settings-modal .modal__body');
     const foot = document.querySelector('.settings__foot');

@@ -52,7 +52,7 @@ describe('0.8.18 不弹原生提示', () => {
     // 月视图 chip：标题 + 时间（全天走「全天」，定时走 formatTime），数组三段拼接。
     expect(month).toMatch(/'aria-label': \[[\s\S]{0,600}?formatTime\(shownStartDate/);
     const agenda = read('src/js/views/agenda.js');
-    // 0.8.25（总监 m03093）：读屏用真实完整区间，可见文本才按日界截到 00:00。
+    // 0.8.25：读屏用真实完整区间，可见文本才按日界截到 00:00。
     expect(agenda).toMatch(/'aria-label': \[[\s\S]{0,600}?\$\{ariaTimeText\}/);
     const timegrid = read('src/js/views/timegrid.js');
     expect(timegrid).toMatch(/'aria-label': \[[\s\S]{0,600}?formatTimeRange\(/);

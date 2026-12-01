@@ -158,7 +158,9 @@ const svgToken = store.put({ kind: 'svg', bytes: SVG_BYTES, year: 2026 }).token;
 try {
   /* ------------------------------------------------------------ 准备 */
 
-  eq('版本号已是 0.8.53', '0.8.53', VERSION);
+  // 0.9.4：不写死版本号——VERSION 必须与 fnos/manifest 的 version= 行一致。
+  const manifestVersion = fs.readFileSync(path.join(process.cwd(), 'fnos', 'manifest'), 'utf8').match(/^version=(.+)$/m)[1].trim();
+  eq('VERSION 与 fnos/manifest 一致', manifestVersion, VERSION);
 
   const admin = await login('admin', 'admin-pass-123');
   eq('管理员登录成功', 200, admin.status);

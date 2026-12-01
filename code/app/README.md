@@ -5,7 +5,7 @@ CalDAV 协议基线 49 断言）+ M3.2（账号、HMAC 会话、CSRF、登录限
 vendored ics/bcryptjs）+ M3.3（**按用户/日历分目录的文件存储：meta.json、sha256 ETag、
 ctag/sync-token、墓碑窗口、原子写+串行队列、路径与大小校验、损坏自愈**）+ M3.4（**按账号参数化的 DAV 路由、
 free-busy-query、PROPPATCH、calendar-data expand、能力声明与实际一致**）+ M3.5（**/api/v1/kv：
-puter.kv 形状的 REST 门面，事件/任务/设置分别映射到 VEVENT/VTODO/settings.json**）+ M3.6（**多账号隔离、
+键值 facade 形状的 REST 门面，事件/任务/设置分别映射到 VEVENT/VTODO/settings.json**）+ M3.6（**多账号隔离、
 管理员账号管理 REST、`config.json:uidDomain`**）+ M3.7（**同端口静态前端服务：SPA fallback、MIME/缓存策略、
 CSP/安全头、`/api/v1/auth/*`+`/api/v1/me`+`/api/v1/import`+`/api/v1/export`**）+ M3.9（**TZID + 生成的 VTIMEZONE、
 UTC `…Z`、KV↔ICS 全字段双向映射、S1–S8 往返 8/8**）。
@@ -70,7 +70,7 @@ app/
 ├── store/file-store.mjs  文件存储：per-user 日历、meta.json、sha256 ETag、ctag/sync-token、墓碑、队列
 ├── dav/handler.mjs       CalDAV 方法分发（49 断言基线 + 路径/大小校验）
 ├── api/index.mjs         REST 门面：health/version + auth + /api/v1/kv + /api/v1/admin 路由
-├── api/kv.mjs            puter.kv 形状的 KV facade（VEVENT/VTODO/settings/通用 KV）
+├── api/kv.mjs            键值 facade 形状的 KV facade（VEVENT/VTODO/settings/通用 KV）
 ├── api/admin.mjs         管理员账号管理（仅 Cookie+CSRF+admin，只回元数据）
 ├── api/data.mjs          /api/v1/import 与 /api/v1/export（原样存入/导出对象）
 ├── vendor/

@@ -17,7 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_CLEAR_PORT || 5299);
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR = path.join(appRoot, '.var-clear-test');
+const VAR = path.join(appRoot, '..', 'build-tmp', '.var-clear-test');
 const USER = 'caldav';
 const PASS = 'Clear-0203-Pass';
 

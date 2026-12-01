@@ -12,7 +12,7 @@
  *   ⑥ 只读凭据看不到任务写工具；越权日历与「不存在」同一段文字；提案模式在用户侧提案列表可见；
  *   ⑦ `list_calendars` 的 `type` 分 `calendar` / `vtodo`。
  *
- * 跑法（cwd 必须是 `projects/FnCal/code`）：
+ * 跑法（cwd 必须是 `仓库根`）：
  *   node app/test/m66-mcp-lunar-tasks.test.mjs
  */
 

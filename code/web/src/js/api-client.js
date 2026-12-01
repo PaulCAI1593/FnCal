@@ -789,7 +789,7 @@ export function listAiProposals({ status = 'pending' } = {}) {
 }
 
 /**
- * 0.3.7（用户 m00779）：待审批提案计数 —— 只回 `{ ok, pending, enabled }`。
+ * 0.3.7（用户）：待审批提案计数 —— 只回 `{ ok,pending,enabled }`。
  * 顶栏齿轮与「AI」页签的红点都用它，别在别处自己数 `listAiProposals()` 的条数：
  * 那份列表是给「提案队列」渲染用的，红点每 60 秒拉一次不该把正文一起搬过来。
  */
@@ -895,4 +895,289 @@ export function deleteTagGroup(id) {
  */
 export function applyTagsFromTitles(payload = {}) {
   return apiRequest(`${BASE}/tags/apply-from-titles`, { method: 'POST', body: payload });
+}
+/* ------------------------------------------------------------ 0.9.0 附件 */
+
+/** `GET/POST /api/v1/calendars/<calendarId>/events/<eventKey>/attachments` 的路径。 */
+export function attachmentEventPath(calendarId, eventKey) {
+  return `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventKey)}/attachments`;
+}
+
+/**
+ * 一个具体日程的附件列表。
+ * `eventKey` 是单次 `uid` 或系列某一次 `uid::<recurrenceId>`——附件永远挂在
+ * 某一次日程上，整系列的主记录不接受附件（服务端 400 attachment_needs_occurrence）。
+ */
+export function listAttachments(calendarId, eventKey, rel = '', options = {}) {
+  const base = attachmentEventPath(calendarId, eventKey);
+  const query = [];
+  if (rel) query.push(`rel=${encodeURIComponent(rel)}`);
+  // 0.9.14 任务 C（规格 1）：绑定文件夹一次列出全树，前端同屏分组。
+  if (options && options.recursive) query.push('recursive=1');
+  if (!query.length) return apiRequest(base);
+  const sep = base.includes('?') ? '&' : '?';
+  return apiRequest(`${base}${sep}${query.join('&')}`);
+}
+
+/**
+ * 上传一个附件。走原始二进制体（`apiRequest` 只会 JSON），所以这里自己 fetch：
+ * 文件名放 `X-FnCal-Filename`（URL 编码），类型放 `Content-Type`。
+ */
+export function uploadAttachment(calendarId, eventKey, file, options = {}) {
+  const name = file && typeof file.name === 'string' ? file.name : 'file';
+  // 0.9.2 §8.5.2：用 XHR 拿上传进度，并支持取消（AbortSignal）。
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+    const abortError = () =>
+      Object.assign(new Error(t('editor.attachmentCancelled')), {
+        name: 'AbortError',
+        code: 'upload_cancelled',
+        status: 499,
+      });
+    void (async () => {
+      if (options.signal && options.signal.aborted) {
+        finish(reject, abortError());
+        return;
+      }
+      if (!csrfToken) await ensureCsrfToken().catch(() => {});
+      if (settled) return;
+      if (options.signal && options.signal.aborted) {
+        finish(reject, abortError());
+        return;
+      }
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', withAppBase(attachmentEventPath(calendarId, eventKey)), true);
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.setRequestHeader('Content-Type', (file && file.type) || 'application/octet-stream');
+      xhr.setRequestHeader('X-FnCal-Filename', encodeURIComponent(name));
+      if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+      const onAbortSignal = () => {
+        try {
+          xhr.abort();
+        } catch {
+          /* 已经结束 */
+        }
+      };
+      if (options.signal) options.signal.addEventListener('abort', onAbortSignal, { once: true });
+      const cleanup = () => {
+        if (options.signal) options.signal.removeEventListener('abort', onAbortSignal);
+      };
+      xhr.upload.onprogress = (evt) => {
+        if (typeof options.onProgress !== 'function') return;
+        options.onProgress({
+          loaded: Number(evt.loaded) || 0,
+          total: evt.lengthComputable ? Number(evt.total) || 0 : Number(file && file.size) || 0,
+        });
+      };
+      xhr.onload = () => {
+        cleanup();
+        const payload = parseBodyText(xhr.responseText);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          finish(resolve, payload);
+          return;
+        }
+        if (xhr.status === 401) handleUnauthorized();
+        const message =
+          (payload && (payload.message || (payload.error && payload.error.message))) ||
+          t('error.network');
+        finish(reject, new ApiError(message, { status: xhr.status, code: payload && payload.code }));
+      };
+      xhr.onerror = () => {
+        cleanup();
+        finish(reject, new ApiError(t('error.network'), { status: 0, code: 'network' }));
+      };
+      xhr.onabort = () => {
+        cleanup();
+        finish(reject, abortError());
+      };
+      ETAG_CACHE.clear();
+      xhr.send(file);
+    })();
+  });
+}
+
+/**
+ * 0.9.18 N2（口径 §2 N2）：把 NAS 上的文件复制成这条日程的普通附件。
+ *
+ * 服务端只接受授权根内的文件路径，**复制不移动**（源文件留在原目录）；
+ * 复制出来的附件与设备上传的附件同构（app_/lib_ 前缀、可预览删除、进备份、占配额）。
+ * `paths` 上限 50；越过授权根 403 `folder_outside_root`。
+ *
+ * @param {string[]} paths 授权根内的绝对路径清单
+ */
+export function copyAttachmentsFromFolder(calendarId, eventKey, paths) {
+  const list = (Array.isArray(paths) ? paths : [])
+    .filter((p) => typeof p === 'string' && p)
+    .slice(0, 50);
+  return apiRequest(`${attachmentEventPath(calendarId, eventKey)}/from-folder`, {
+    method: 'POST',
+    body: { paths: list },
+  });
+}
+
+/**
+ * 0.9.18 N6（口径 §2 N6）：附件存放位置迁移。
+ *
+ * GET 读当前用户的迁移状态（`running/target/migrated/doneAt`）；
+ * POST 触发一次迁移：把当前用户在原位置的附件搬到当前存放位置，搬完才删源。
+ * 迁移中服务端对所有上传返回 409 `attachment_migrating`。
+ */
+export function getAttachmentMigrationStatus() {
+  return apiRequest('/api/v1/attachments/migrate');
+}
+
+export function migrateAttachments() {
+  return apiRequest('/api/v1/attachments/migrate', { method: 'POST', body: {} });
+}
+
+/** 极简 JSON 解析：上传回包失败时也可能是 HTML（网关错误）。 */
+function parseBodyText(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: String(text).slice(0, 200) };
+  }
+}
+
+/** 0.9.2：备份设置与操作（按会话身份，接口没有 userId 参数）。 */
+const BACKUP_BASE = '/api/v1/backup';
+
+export function getBackupSettings() {
+  return apiRequest(`${BACKUP_BASE}/settings`);
+}
+
+export function putBackupSettings(patch) {
+  return apiRequest(`${BACKUP_BASE}/settings`, { method: 'PUT', body: patch });
+}
+
+export function testBackupDestination(destination) {
+  return apiRequest(`${BACKUP_BASE}/test`, { method: 'POST', body: { destination } });
+}
+
+export function runBackup() {
+  return apiRequest(`${BACKUP_BASE}/run`, { method: 'POST', body: {} });
+}
+
+export function getBackupStatus() {
+  return apiRequest(`${BACKUP_BASE}/status`);
+}
+
+/** 0.9.34 R58：备份列表分页；默认 50 条，服务端上限 200。 */
+export function listBackupFiles({ limit = 50, offset = 0 } = {}) {
+  const query = `?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`;
+  return apiRequest(`${BACKUP_BASE}/list${query}`);
+}
+
+/** 0.9.6：加密包的备份口令走请求头（百分号编码），不进 URL 与日志。 */
+function passphraseHeaders(passphrase) {
+  const value = String(passphrase || '');
+  return value ? { 'X-FnCal-Backup-Passphrase': encodeURIComponent(value) } : {};
+}
+
+export function restoreBackupFile(name, { mode = 'merge', confirm = '', passphrase = '' } = {}) {
+  const query = `?file=${encodeURIComponent(name)}&mode=${mode}&confirm=${encodeURIComponent(confirm)}`;
+  return apiRequest(`${BACKUP_BASE}/restore${query}`, {
+    method: 'POST',
+    body: {},
+    headers: passphraseHeaders(passphrase),
+  });
+}
+
+/** 上传一个备份包恢复：原始二进制体（apiRequest 只发 JSON）。 */
+export async function restoreBackupUpload(file, { mode = 'merge', confirm = '', passphrase = '' } = {}) {
+  const headers = { Accept: 'application/json', 'Content-Type': 'application/gzip', ...passphraseHeaders(passphrase) };
+  if (!csrfToken) await ensureCsrfToken();
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+  let res;
+  try {
+    res = await fetch(
+      withAppBase(`${BACKUP_BASE}/restore?mode=${mode}&confirm=${encodeURIComponent(confirm)}`),
+      { method: 'POST', headers, body: file, credentials: 'same-origin' },
+    );
+  } catch {
+    throw new ApiError(t('error.network'), { status: 0, code: 'network' });
+  }
+  const payload = await parseBody(res);
+  if (!res.ok) {
+    const error = errorFromResponse(res, payload);
+    if (res.status === 401) handleUnauthorized();
+    throw error;
+  }
+  return payload;
+}
+
+/** 删除一条附件（按服务端 id）。 */
+export function deleteAttachment(id) {
+  return apiRequest(`/api/v1/attachments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/* ------------------------------------------------------ 0.9.1 NAS 文件夹 */
+
+/** 允许的根目录（只读浏览用；最多 3 个，由服务端校验）。 */
+export function listFolderRoots() {
+  return apiRequest('/api/v1/folders/roots');
+}
+
+/** 列一层目录；不给 path 时把允许的根目录当第一层。 */
+export function listFolder(path) {
+  const query = path ? `?path=${encodeURIComponent(path)}` : '';
+  return apiRequest(`/api/v1/folders/list${query}`);
+}
+
+/** 只读测试：能读、是不是目录、有多少条目（不写任何文件）。 */
+export function testFolder(path) {
+  return apiRequest('/api/v1/folders/test', { method: 'POST', body: { path } });
+}
+
+/** 写测试：给「附件存放位置」用（在目录里建一个临时探测文件再删）。 */
+export function testAttachmentStorage(path) {
+  return apiRequest('/api/v1/folders/test-storage', { method: 'POST', body: { path } });
+}
+
+/**
+ * 0.9.28 R38（用户）：其他用户的文件夹访问权限（仅管理员）。
+ * 回 `{ grants, users:[{id,username,displayName,role,paths}], roots:[{path,readable}], updatedAt, updatedBy }`。
+ */
+export function getFolderGrants() {
+  return apiRequest('/api/v1/folders/grants');
+}
+
+/** 给一个用户设置可访问目录（整体替换；空数组 = 收回全部）。 */
+export function putFolderGrants(userId, paths) {
+  return apiRequest('/api/v1/folders/grants', { method: 'PUT', body: { userId, paths } });
+}
+
+/** 实例级附件设置（0.9.1 F.4B/F.4C）：存放位置与应用内限额，普通用户只读。 */
+export function getInstanceAttachmentSettings() {
+  return apiRequest('/api/v1/instance/attachment-settings');
+}
+
+export function putInstanceAttachmentSettings(patch) {
+  return apiRequest('/api/v1/instance/attachment-settings', { method: 'PUT', body: patch });
+}
+
+/** 0.9.6 §一·2：本用户附件用量（附件 + 缩略图，按内容去重；`linked` 不计）。 */
+export function getAttachmentUsage() {
+  return apiRequest('/api/v1/attachments/usage');
+}
+
+/** 文件夹里一个文件的原始字节地址（`/raw` 支持 Range，视频靠它拖动）。 */
+export function folderFileUrl(path) {
+  return withAppBase(`/api/v1/folders/file?path=${encodeURIComponent(path)}`);
+}
+
+/** 附件的原始字节地址（Range 走这个；`attachmentUrl` 仍用于下载与图片）。 */
+export function attachmentRawUrl(id) {
+  return withAppBase(`/api/v1/attachments/${encodeURIComponent(id)}/raw`);
+}
+
+/** 预览/下载地址（同源绝对路径）。 */
+export function attachmentUrl(id) {
+  return withAppBase(`/api/v1/attachments/${encodeURIComponent(id)}`);
 }

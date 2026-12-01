@@ -156,20 +156,24 @@ describe('0.3.8 管理员对话框：骨架 / 错误 / 分区', () => {
     expect(modal().querySelector('.security-sections').hidden).toBe(false);
     expect(modal().querySelector('.modal__body').hasAttribute('aria-busy')).toBe(false);
     // 0.3.10（M13 §2.1）：4 个面板共 9 张卡（① 自己的两步验证 + 专用密码最前）；
-    // 0.6.1 插入「登录设备与接入」后为 10 张。
+    // 0.6.1 加入「登录设备与接入」后为 10 张；0.9.26（用户）专用密码紧跟两步验证；
+    // 0.9.26（R37）页签变 5 枚，② 其他用户单独承接其他账号的两步验证（卡片总数不变）。
+    // 0.9.26（R38）② 里再追加「文件夹访问权限」，卡片数 10 → 11。
     const titles = [...modal().querySelectorAll('.security-section__title')].map((n) => n.textContent);
+    expect(modal().querySelectorAll('[role="tab"]')).toHaveLength(5);
     expect(titles).toEqual([
       t('security.section.totp'),
-      t('security.section.devices'),
       t('security.section.dav'),
+      t('security.section.devices'),
+      t('security.section.otherTotp'),
+      t('security.section.folderGrants'),
       t('security.section.activity'),
       t('security.section.policy'),
       t('security.section.proxy'),
-      t('security.section.otherTotp'),
       t('security.section.https'),
       t('security.section.cert'),
       t('security.section.audit'),
-      // 0.6.4（用户 m00854）：④ 审计页多一组「系统诊断」。
+      // 0.6.4（用户）：⑤ 审计页多一组「系统诊断」。
       t('security.section.diag'),
     ]);
     // 全局「保存」死按钮已删除：footer 与正文都不再有 bare 保存按钮。
@@ -196,7 +200,8 @@ describe('0.3.8 管理员对话框：骨架 / 错误 / 分区', () => {
   });
 
   // 0.6.1：① 页新增「登录设备与接入」，2 块变 3 块——不是放宽断言。
-  it('「我的安全」：3 块（两步验证 + 登录设备与接入 + CalDAV 专用密码）且用 480px 窄对话框类名', async () => {
+  // 0.9.26（用户 2026-11-26）：专用密码紧跟两步验证，登录设备排最后。
+  it('「我的安全」：3 块（两步验证 + CalDAV 专用密码 + 登录设备与接入）且用 480px 窄对话框类名', async () => {
     openSelf();
     await flush();
     const m = modal();
@@ -204,8 +209,8 @@ describe('0.3.8 管理员对话框：骨架 / 错误 / 分区', () => {
     const titles = [...m.querySelectorAll('.security-section__title')].map((n) => n.textContent);
     expect(titles).toEqual([
       t('security.section.totp'),
-      t('security.section.devices'),
       t('security.section.dav'),
+      t('security.section.devices'),
     ]);
     expect(footButtons()).toEqual([t('security.action.close')]);
   });
@@ -249,7 +254,7 @@ describe('0.3.8 危险按钮与确认弹窗', () => {
     expect(cancel).toBeTruthy();
     expect(document.activeElement).toBe(cancel);
     // 确认键仍是实心红（M12 §3.1-6 保留）。
-    const confirmBtn = [...confirm.querySelectorAll('button')].find((b) => b.classList.contains('btn--danger'));
+    const confirmBtn = [...confirm.querySelectorAll('button')].find((b) => b.classList.contains('btn--danger-solid'));
     expect(confirmBtn).toBeTruthy();
   });
 

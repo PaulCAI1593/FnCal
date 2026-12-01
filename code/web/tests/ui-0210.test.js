@@ -612,7 +612,7 @@ describe('1-14 加载更多「到底」判定排除节假日', () => {
     const store = rangeStore([h, real]);
     const { node } = renderAgenda(ctxOf(store));
     document.body.append(node);
-    // 0.5.10（S6，总监 m00922）：0.2.15 D4 的「日程不列节假日」仍成立——列表里没有
+    // 0.5.10（S6）：0.2.15 D4 的「日程不列节假日」仍成立——列表里没有
     // 节日行；但节日全名改挂在当天的日期头（「周X · M月」下方），同一天只出现一次。
     // 旧断言「整段文本不含国庆节」是 D4 口径，已被 S6 取代。
     expect(node.querySelectorAll('.agenda__event--holiday')).toHaveLength(0);
@@ -699,20 +699,24 @@ describe('1-6 日历表格工具条与实时计数', () => {
     refreshCalendars: async () => [],
   };
 
-  it('计数在工具条右侧；0.8.47 起表格不再有「显示」列（可见性只在侧栏）', async () => {
+  it('计数在工具条右侧，按可见日历数实时变化', async () => {
     const opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store });
     [...opened.dialog.querySelectorAll('[role="tab"]')][1].click();
     const page = opened.dialog.querySelector('#settings-page-account');
     expect(page.querySelector('.cal-table__toolbar .cal-table__count').textContent).toBe('共 3 个项目');
-    // 「显示」列连同复选框一并删除，计数不再随表格操作变化。
-    expect(page.querySelector('.cal-table__checkbox')).toBe(null);
-    expect(page.querySelector('.cal-table__cell--check')).toBe(null);
-    expect(page.querySelector('.cal-table__cell--kind')).toBeTruthy();
+    // 0.8.47：可见性开关移到侧栏；表格计数按 store 的可见状态算。
+    // 把「工作」设为不可见，点工具条刷新重画 → 计数变 2。
+    const original = store.isCalendarVisible;
+    store.isCalendarVisible = (id) => id !== 'work';
+    page.querySelector('.cal-table__toolbar button[aria-label="刷新"]').click();
+    await flush();
+    expect(page.querySelector('.cal-table__toolbar .cal-table__count').textContent).toBe('共 2 个项目');
+    store.isCalendarVisible = original;
     opened.close();
   });
 
   it('工具条固定、整页统一滚动（CSS 结构）', () => {
-    // 0.6.4（用户 m00800）：「日历」页签收进 CalDAV 页，日历块不再自己开二层滚动，
+    // 0.6.4（用户）：「日历」页签收进 CalDAV 页，日历块不再自己开二层滚动，
     // 整页统一由 .settings__pages 滚。旧的 .settings__page--calendar 规则随之删除，
     // 这条按新结构改写，不是放宽。
     expect(calendarCss).not.toContain('.settings__page--calendar');
@@ -728,7 +732,7 @@ describe('0.5.22 页脚：未应用计数一行 + 按钮行左侧两行小块', 
     const opened = openAccountDialog({ user: { username: 'alice', role: 'user' }, store: null });
     const foot = opened.dialog.querySelector('.settings__foot');
     expect(foot).toBeTruthy();
-    // 0.5.22（用户 m00535 / m00549）：旧「提示与版本号同行、按钮在下一行」的结构已撤掉，
+    // 0.5.22（用户）：旧「提示与版本号同行、按钮在下一行」的结构已撤掉，
     // 改为「计数行 + 按钮行两行小块」——不是放宽断言。
     const pendingRow = foot.querySelector('.settings__pending-row');
     expect(pendingRow).toBeTruthy();

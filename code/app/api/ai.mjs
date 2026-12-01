@@ -23,7 +23,7 @@ const MAX_BODY_BYTES = 64 * 1024;
  * 提案快照的标题（0.3.6 缺陷 2）。
  *
  * 新提案落库时已经带 `title`；旧提案（0.3.6 之前）只存 `{etag, ics}`，这里从 ICS 的
- * 首个 VEVENT SUMMARY 兜底解析——用户侧提案队列看到的是「新建 · 周五评审」而不是空行。
+ * 首个 VEVENT SUMMARY 兜底解析——用户侧提案队列看到的是「新建 · 周五例会」而不是空行。
  * 解析失败返回空串，绝不让列表接口 500。
  */
 function proposalTitle(snapshot) {
@@ -390,7 +390,7 @@ export function createAiApi({ aiStore, auth, logger = null, audit = null, trash 
       });
     }
 
-    // 0.3.7（用户 m00779）：顶栏齿轮与「AI」页签的红点只显示「有 / 无」，不显示数字。
+    // 0.3.7（用户）：顶栏齿轮与「AI」页签的红点只显示「有 / 无」，不显示数字。
     // 这里只回两个数，绝不回提案正文——红点轮询（60s 一次）不该把队列内容反复搬给前端。
     // pending 的判定交给 ai-store.listProposals：它按 effective status 过滤并把过期写回，
     // 前端与这里都不许自己算过期（否则读一次和读两次的答案会不一样）。
@@ -414,9 +414,9 @@ export function createAiApi({ aiStore, auth, logger = null, audit = null, trash 
       const remoteAddress = (req.socket && req.socket.remoteAddress) || null;
       const actor = identity.account.username || identity.account.id;
       let batch;
+      // 回执要记「这条提案属于哪个凭据」，决策后提案已改状态，决策前先取一次。
+      const receiptCredentials = new Map();
       try {
-        // 回执要记「这条提案属于哪个凭据」，决策后提案已改状态，决策前先取一次。
-        const receiptCredentials = new Map();
         batch = await runProposalBatch({
           action,
           ids: body.ids,

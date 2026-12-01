@@ -465,7 +465,7 @@ let syncToken2 = '';
     r.status === 207 && n === 0);
 }
 {
-  const bad = 'http://caldav-spike/sync/deadbeefdeadbeef/999';
+  const bad = 'http://dav.example.com/sync/deadbeefdeadbeef/999';
   const r = await request('REPORT', `${homePath}${SYNC_CAL}/`, {
     body: syncReport(bad),
     headers: { Depth: '1' },

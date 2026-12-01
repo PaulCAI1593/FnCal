@@ -23,6 +23,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { sendJsonEtag } from '../lib/etag.mjs';
+import { currentContext } from '../lib/request-context.mjs';
 import {
   MAX_SUBSCRIPTIONS_PER_USER,
   SUBSCRIPTION_INTERVALS,
@@ -264,9 +265,13 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
         // 0.8.47：新建订阅默认对该用户所有凭据只读、CalDAV 默认只读。
         davAccess: 'ro',
       });
-      if (typeof onSubscriptionCreated === 'function' && req.fncalUserId) {
+      // 0.9.4：0.9 的 REST 路由把用户放在请求上下文（req.fncalUserId 是 0.8 的写法）。
+      const requesterId = (currentContext() && currentContext().userId) || req.fncalUserId || null;
+      if (typeof onSubscriptionCreated === 'function' && requesterId) {
         // 整理失败不影响建日历：只记日志。
-        await Promise.resolve(onSubscriptionCreated(req.fncalUserId, id)).catch(() => {});
+        await Promise.resolve(onSubscriptionCreated(requesterId, id)).catch((err) => {
+          logEvent('subscription-grant-failed', { calendarId: id, error: String((err && err.message) || err) });
+        });
       }
       logEvent('subscription-created', { calendarId: id });
     }
@@ -412,35 +417,6 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
     return json(res, 405, { ok: false, code: 'method_not_allowed' });
   }
 
-  async function handleSync(req, res, calendarId) {
-    if (req.method !== 'POST') return json(res, 405, { ok: false, code: 'method_not_allowed' });
-    if (!ID_RE.test(calendarId)) return json(res, 400, { ok: false, code: 'invalid_id' });
-    const meta = await store.readCalendarMeta(calendarId);
-    if (!meta || !meta.subscriptionUrl) {
-      return json(res, 409, { ok: false, code: 'not_a_subscription', message: '该日历不是订阅日历' });
-    }
-    const result = await subscriptions.sync({ store, calendarId, logger });
-    const view = publicCalendarView(await store.readCalendarMeta(calendarId));
-    if (!result.ok) {
-      return json(res, 502, {
-        ok: false,
-        code: result.code || 'subscription_sync_failed',
-        message: result.error || '同步失败',
-        calendar: view,
-      });
-    }
-    logEvent('subscription-synced-api', { calendarId, imported: result.imported, removed: result.removed });
-    return json(res, 200, {
-      ok: true,
-      imported: result.imported || 0,
-      removed: result.removed || 0,
-      notModified: Boolean(result.notModified),
-      lastSyncAt: result.lastSyncAt || view.lastSyncAt,
-      error: null,
-      calendar: view,
-    });
-  }
-
   async function handleRestore(req, res, calendarId) {
     if (req.method !== 'POST') return json(res, 405, { ok: false, code: 'method_not_allowed' });
     if (!ID_RE.test(calendarId)) return json(res, 400, { ok: false, code: 'invalid_id' });
@@ -470,6 +446,35 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
     }
     logEvent('calendar-cleared-api', { calendarId, cleared: uids.length });
     return json(res, 200, { ok: true, cleared: uids.length, uids });
+  }
+
+  async function handleSync(req, res, calendarId) {
+    if (req.method !== 'POST') return json(res, 405, { ok: false, code: 'method_not_allowed' });
+    if (!ID_RE.test(calendarId)) return json(res, 400, { ok: false, code: 'invalid_id' });
+    const meta = await store.readCalendarMeta(calendarId);
+    if (!meta || !meta.subscriptionUrl) {
+      return json(res, 409, { ok: false, code: 'not_a_subscription', message: '该日历不是订阅日历' });
+    }
+    const result = await subscriptions.sync({ store, calendarId, logger });
+    const view = publicCalendarView(await store.readCalendarMeta(calendarId));
+    if (!result.ok) {
+      return json(res, 502, {
+        ok: false,
+        code: result.code || 'subscription_sync_failed',
+        message: result.error || '同步失败',
+        calendar: view,
+      });
+    }
+    logEvent('subscription-synced-api', { calendarId, imported: result.imported, removed: result.removed });
+    return json(res, 200, {
+      ok: true,
+      imported: result.imported || 0,
+      removed: result.removed || 0,
+      notModified: Boolean(result.notModified),
+      lastSyncAt: result.lastSyncAt || view.lastSyncAt,
+      error: null,
+      calendar: view,
+    });
   }
 
   /**

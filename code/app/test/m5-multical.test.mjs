@@ -29,7 +29,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const VAR_DIR = `.var-m5-test${process.env.CALDAV_TEST_VAR_SUFFIX || ''}`;
 const USER = 'admin';
 const PASS = 'M5-Pass-123';
-const VAR = path.join(appRoot, VAR_DIR);
+const VAR = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
 
 const results = [];

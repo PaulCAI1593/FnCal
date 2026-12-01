@@ -108,7 +108,7 @@ async function startServer() {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, VAR_DIR),
+      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
       CALDAV_USER: USER,
       CALDAV_ADMIN_PASSWORD: PASS,
       CALDAV_TOMBSTONE_LIMIT: '2',
@@ -151,7 +151,7 @@ async function sync(cal, token) {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, VAR_DIR);
+  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await startServer();
 
@@ -343,6 +343,6 @@ async function main() {
 main().catch(async (err) => {
   console.error('FATAL', err);
   await stopServer();
-  await fs.rm(path.join(appRoot, VAR_DIR), { recursive: true, force: true }).catch(() => {});
+  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true }).catch(() => {});
   process.exit(2);
 });

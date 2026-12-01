@@ -12,7 +12,7 @@
  * 字体不换、emoji 不映射，渲染源仍是同一份 Noto（OFL 1.1）。
  *
  * 跑法：
- *   cd projects/FnCal/code/build-tmp/annual-080
+ *   cd code/build-tmp/annual-080
  *   $env:FNCAL_CANVAS_VENDOR='node_modules/@napi-rs/canvas/index.js'
  *   $env:FNCAL_EMOJI_SOURCE_FONT='fonts-raw/package/400Regular/NotoColorEmoji_400Regular.ttf'
  *   node ../../scripts/emoji-textures.mjs            # 生成到 code/app/assets/emoji/

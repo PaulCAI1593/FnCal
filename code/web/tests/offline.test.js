@@ -40,7 +40,7 @@ const DATA_MUTATORS = [
   'updateTagGroup',
   'deleteTagGroup',
   'reorderTags',
-  // 0.7.2（m01416）：数据体检的修复写事件/任务，与 offline.js 的名单保持一致。
+  // 0.7.2：数据体检的修复写事件/任务，与 offline.js 的名单保持一致。
   'repairCalendarIntegrity',
 ];
 
@@ -74,7 +74,7 @@ const READS = [
   'tagById',
   'tagCounts',
   'loadTags',
-  // 0.7.2（m01416）：数据体检只扫内存、不写盘，离线可看；修复动作在
+  // 0.7.2：数据体检只扫内存、不写盘，离线可看；修复动作在
   // offline.js 的 DATA_MUTATORS 里被拦下。
   'checkCalendarIntegrity',
   // 0.7.4（N）：下拉与标签页共用的分组视图只读注册表，不写盘。
@@ -213,7 +213,7 @@ describe('snapshot KV (offline-store.js)', () => {
       }),
       set: vi.fn(async (key, value) => {
         if (kv.offline) throw new Error('net');
-        // Mirrors puter.kv.set's two forms: (key, value) or a batch array.
+        // Mirrors the key-value facade set's two forms: (key, value) or a batch array.
         const items = Array.isArray(key) ? key : [{ key, value }];
         for (const it of items) backing.set(it.key, it.value);
         return true;
@@ -265,7 +265,7 @@ describe('snapshot KV (offline-store.js)', () => {
   });
 
   it('a possibly-truncated list merges into the snapshot instead of replacing it', async () => {
-    // puter.kv silently truncates big flat lists; store.js shards them, but
+    // the key-value facade silently truncates big flat lists; store.js shards them, but
     // the FLAT (cut) result reaches this wrapper first. Replacing the
     // namespace with it would poison the last good snapshot with a partial
     // calendar — permanently, if the shard fan-out then fails or the tab

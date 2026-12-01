@@ -114,6 +114,9 @@ export function formatTimeText(minutes, hour12 = true) {
  *  分钟" — the same wording for the screen reader, which would otherwise read
  *  abbreviated units letter by letter. */
 export function formatDuration(minutes, { long = false } = {}) {
+  // 0.9.30 R59：非有限值不产出文字。宁可让调用方隐藏这段说明，也不要把
+  // 「NaN 分钟」显示给用户。
+  if (!Number.isFinite(minutes)) return '';
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   const parts = [];
@@ -126,6 +129,8 @@ export function formatDuration(minutes, { long = false } = {}) {
  *  "2 天 3 小时" — days first once the span reaches one. */
 function formatSpan(ms) {
   const total = Math.max(0, Math.round(ms / 60_000));
+  // 0.9.30 R59：`ms` 不是有限数时整段说明不成立，交给调用方隐藏底行。
+  if (!Number.isFinite(total)) return '';
   const days = Math.floor(total / 1440);
   const rest = total % 1440;
   const parts = [];
@@ -139,7 +144,9 @@ function formatSpan(ms) {
 function dateAt(date, minutes) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date ?? '').trim());
   if (!m) return null;
-  if (minutes == null) return null;
+  // 0.9.30 R59：分钟数必须是有限数；NaN/Infinity 造成的「Invalid Date」
+  // 会在底行拼出 NaN，这里直接判为「还拼不出时间」。
+  if (minutes == null || !Number.isFinite(minutes)) return null;
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Math.floor(minutes / 60), minutes % 60, 0, 0);
 }
 
@@ -281,7 +288,10 @@ class TimeField extends EventTarget {
         dataset: { col: 'hour', hour: String(h) },
       });
       opt.addEventListener('click', () => this._chooseHour(h));
-      opt.addEventListener('pointermove', () => this._setActive('hour', h, { reveal: false }));
+      // 0.9.30 R59：`_setActive(active, { reveal })` 的第一个参数是
+      // `{ col, index }`。这里原来传的是 `'hour', h`，于是 `active.col` 为
+      // undefined、`_sel.minute` 被写成 undefined，底行算出「NaN 分钟」。
+      opt.addEventListener('pointermove', () => this._setActive({ col: 'hour', index: h }, { reveal: false }));
       this.hourOptions.push(opt);
       this.hourCol.append(opt);
     }
@@ -296,12 +306,12 @@ class TimeField extends EventTarget {
         text: pad2(minute),
       });
       opt.addEventListener('click', () => this._chooseMinute(minute));
-      opt.addEventListener('pointermove', () => this._setActive('minute', i, { reveal: false }));
+      opt.addEventListener('pointermove', () => this._setActive({ col: 'minute', index: i }, { reveal: false }));
       this.minuteOptions.push(opt);
       this.minuteCol.append(opt);
     }
     this.list.append(this.hourCol, this.minuteCol);
-    // 0.7.7（总监口径「时长提示保留，改成面板底部一行」）：结束时间才有这一行，
+    // 0.7.7（口径「时长提示保留，改成面板底部一行」）：结束时间才有这一行，
     // 随高亮实时更新；同一天里早于开始是「次日」，日期早于开始或完全相同时
     // 才是错误（红字）。
     this.cols = el('div', { class: 'time-field__cols' });
@@ -452,6 +462,9 @@ class TimeField extends EventTarget {
    *  keeps its own highlight (a time has an hour and a minute), and
    *  `aria-activedescendant` points at the row the keyboard is on. */
   _setActive(active, { reveal = true } = {}) {
+    // 0.9.30 R59：形状不对的调用一律忽略，不让 `_sel` 被写成 undefined。
+    if (active && (active.col !== 'hour' && active.col !== 'minute')) return;
+    if (active && !Number.isFinite(active.index)) return;
     this._active = active;
     if (!active) {
       this._sel = null;
@@ -482,7 +495,11 @@ class TimeField extends EventTarget {
   /** The time the list is offering as the end: the highlighted rows when the
    *  list is open, else the field's own time. */
   _candidateMinutes() {
-    if (this._sel) return this._sel.hour * 60 + this._sel.minute * this._step;
+    // 0.9.30 R59：`_sel` 的任一项不是有限数（以前 pointermove 传错参数会把
+    // `minute` 写成 undefined）就回退到字段自己的时间，绝不参与算术。
+    if (this._sel && Number.isFinite(this._sel.hour) && Number.isFinite(this._sel.minute)) {
+      return this._sel.hour * 60 + this._sel.minute * this._step;
+    }
     return this._baseMinutes();
   }
 
@@ -522,14 +539,18 @@ class TimeField extends EventTarget {
   _updateFoot() {
     if (!this.foot) return;
     const info = this._spanInfo();
-    this.foot.hidden = !info;
-    if (!info) {
+    // 0.9.30 R59：说明文字拼不出来（非有限时长）时与「没有信息」一样隐藏，
+    // 绝不把空串或 NaN 留在底行。
+    const text = info && typeof info.text === 'string' ? info.text : '';
+    const show = Boolean(info) && text !== '';
+    this.foot.hidden = !show;
+    if (!show) {
       this.foot.textContent = '';
       this.foot.classList.remove('time-field__foot--invalid');
       this.input.removeAttribute('aria-invalid');
       return;
     }
-    this.foot.textContent = info.text;
+    this.foot.textContent = text;
     this.foot.classList.toggle('time-field__foot--invalid', info.tone === 'invalid');
     if (info.tone === 'invalid') this.input.setAttribute('aria-invalid', 'true');
     else this.input.removeAttribute('aria-invalid');

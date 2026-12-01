@@ -14,10 +14,14 @@
  * 所有密钥/私钥/恢复码明文只在服务端创建响应里出现一次，页面不做持久保存。
  */
 import { el } from './dom.js';
+import { numberInput } from './number-field.js';
+import { switchField } from './switch-field.js';
 import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { mountDialog } from './recurrence-dialog.js';
 import { securitySkeleton } from './security-lazy.js';
+import { settingsFileField } from './file-field.js';
+import { friendlyError } from './error-text.js';
 import { t } from '../i18n/index.js';
 import {
   getSecuritySettings,
@@ -48,6 +52,8 @@ import {
   revokeAuthConnection,
   updateAiCredential,
   exportDiagnostics,
+  getFolderGrants,
+  putFolderGrants,
 } from './api-client.js';
 import { parseUserAgent } from './ua-parse.js';
 
@@ -70,36 +76,20 @@ function row(labelText, control, hintText = '') {
 
 function switchInput(checked) {
   // 0.3.11：去掉历史残留的 `switch__input` 类（base.css 无对应规则，命中靠 `.switch input`）。
-  const input = el('input', { type: 'checkbox', role: 'switch' });
-  input.checked = Boolean(checked);
-  return wrapSwitch(input);
-}
-
-function wrapSwitch(input) {
-  // 0.3.11：与 account-dialog.js `switchToggle()`（:169-182）结构一致——input 之后必须
-  // 依次是 `switch__track` 与真实滑块 `switch__thumb`。缺 thumb 时只剩纯色药丸，没有
-  // 白色圆点与 `translateX(16px)` 位移动画（base.css:388-405 用 `~` 兄弟选择器）。
-  const label = el('label', { class: 'switch' }, [
-    input,
-    el('span', { class: 'switch__track' }),
-    el('span', { class: 'switch__thumb' }),
-  ]);
-  // 调用方拿到的是 input，需要把它包进 .switch 才有点击区域；用 input.parentNode 无法在
-  // 创建时立刻判断，所以这里返回包装元素本身的行为：设置 input.__switch = label。
-  input.__switch = label;
+  const { input } = switchField({ checked });
+  input.__switch = input.parentNode;
   return input;
 }
 
-function numberInput(value, { min = 1, max = 100000, step = 1, width = '6.5em' } = {}) {
-  return el('input', {
-    class: 'input input--num',
-    type: 'number',
+function certNumberInput(value, { min = 1, max = 100000, step = 1, width = '6.5em' } = {}) {
+  const input = numberInput({
     value: String(value ?? ''),
     min: String(min),
     max: String(max),
     step: String(step),
     style: { width },
   });
+  return input;
 }
 
 function textInput(value = '', { placeholder = '', width = '18em', type = 'text' } = {}) {
@@ -183,9 +173,13 @@ function appPasswordCreateForm({ onConfirm, onCancel, primary = true }) {
   return { form, input };
 }
 
-function errorText(err, fallback) {
-  if (!err) return fallback;
-  const message = err.message || fallback;
+/**
+ * 0.9.4（S6 · E2）：错误文案统一走 friendlyError —— 英文错误不外露，中文后端原文透传。
+ * `fallbackKey` 是 i18n 键（不是已翻译文案），保留原有 `err.fields` 的中文后缀。
+ */
+function errorText(err, fallbackKey) {
+  const message = friendlyError(err, fallbackKey);
+  if (!err) return message;
   const fields = err.fields && typeof err.fields === 'object' ? Object.values(err.fields).filter(Boolean) : [];
   return fields.length ? `${message}（${fields.join('；')}）` : message;
 }
@@ -274,6 +268,115 @@ function totpSetupBox(setup) {
 /* 管理员：安全设置对话框                                              */
 /* ------------------------------------------------------------------ */
 
+/**
+ * 0.9.28 R38（用户 2026-11-26）：其他用户的文件夹访问权限。
+ *
+ * 口径：管理员在「其他用户 → 文件夹访问权限」里勾选某个账号可用的目录（选项就是
+ * 「允许的文件夹」，最多 3 个）。其他用户在编辑器里「选择 NAS 文件夹」「绑定文件夹」
+ * 只能用被勾选的目录；一个都没勾 = 看不到任何目录（不回退到全部授权目录）。
+ * 管理员自己不受此限制。绑定仍为只读；配额与只读口径不变。
+ *
+ * v1 界面用开关逐目录授予（≤3 个根，比弹层少两次点击）；授予项是允许根的子集，
+ * 服务端也允许子目录级授予，界面暂不提供。
+ */
+function sameFolderPath(a, b) {
+  const norm = (value) => String(value || '').replace(/[\\/]+$/, '').toLowerCase();
+  return norm(a) !== '' && norm(a) === norm(b);
+}
+
+function folderBaseName(pathText) {
+  const text = String(pathText || '');
+  const at = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+  const name = at >= 0 ? text.slice(at + 1) : text;
+  return name || text;
+}
+
+function buildFolderGrants() {
+  const host = el('div', { class: 'security-body' });
+  const status = el('p', { class: 'security-hint', hidden: true, role: 'status' });
+  const listHost = el('div', { class: 'security-accounts' });
+  host.append(status, listHost);
+
+  let roots = [];
+  let loading = false;
+
+  function setStatus(message) {
+    status.hidden = !message;
+    status.textContent = message || '';
+  }
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    setStatus('');
+    try {
+      const payload = await getFolderGrants();
+      roots = (Array.isArray(payload.roots) ? payload.roots : []).map((item) => String(item.path || item)).filter(Boolean);
+      const users = (Array.isArray(payload.users) ? payload.users : []).filter((item) => item.role !== 'admin');
+      if (!roots.length) {
+        listHost.replaceChildren(el('p', { class: 'security-hint', text: t('security.folderGrants.noRoots') }));
+        return;
+      }
+      if (!users.length) {
+        listHost.replaceChildren(el('p', { class: 'security-hint', text: t('security.folderGrants.noUsers') }));
+        return;
+      }
+      listHost.replaceChildren(...users.map((item) => userBlock(item)));
+    } catch (err) {
+      setStatus(errorText(err, 'security.folderGrants.loadFailed'));
+      listHost.replaceChildren();
+    } finally {
+      loading = false;
+    }
+  }
+
+  function userBlock(account) {
+    const name = account.displayName || account.username || '';
+    let granted = (Array.isArray(account.paths) ? account.paths : []).map(String);
+    const emptyHint = el('p', { class: 'security-hint', hidden: granted.length > 0, text: t('security.folderGrants.empty') });
+
+    const syncEmptyHint = () => {
+      emptyHint.hidden = granted.length > 0;
+    };
+
+    const rows = roots.map((rootPath) => {
+      const { input, node } = switchField({
+        checked: granted.some((item) => sameFolderPath(item, rootPath)),
+        ariaLabel: t('security.folderGrants.grantAria', { name, path: rootPath }),
+        onChange: (checked) => {
+          const next = granted.filter((item) => !sameFolderPath(item, rootPath));
+          if (checked) next.push(rootPath);
+          input.disabled = true;
+          void putFolderGrants(account.id, next)
+            .then(() => {
+              granted = next;
+              syncEmptyHint();
+              toast(t('security.folderGrants.saved', { name }), { variant: 'success' });
+            })
+            .catch((err) => {
+              // 保存失败：开关回到真实状态，别让界面替服务端撒谎。
+              input.checked = !checked;
+              toast(errorText(err, 'security.folderGrants.saveFailed'), { variant: 'danger' });
+            })
+            .finally(() => { input.disabled = false; });
+        },
+      });
+      return row(folderBaseName(rootPath), node, rootPath);
+    });
+
+    return el('div', { class: 'security-account' }, [
+      el('div', { class: 'security-account__head' }, [
+        el('span', { class: 'security-account__name', text: name }),
+        el('span', { class: 'security-account__meta', text: account.username || '' }),
+      ]),
+      ...rows,
+      emptyHint,
+    ]);
+  }
+
+  return { host, load };
+}
+
 export function openSecuritySettingsDialog({ user } = {}) {
   let closeDialog = () => {};
 
@@ -334,14 +437,19 @@ export function openSecuritySettingsDialog({ user } = {}) {
     onChange: () => { void refresh(); },
   });
 
+  // 0.9.28（R37，用户）：② 其他用户 = 别人的账号与授权（其他账号的两步验证；
+  // 「文件夹访问权限」随后并入这一页）。顺序：我的安全 → 其他用户 → 登录访问 → 加密证书 → 审计。
+  // short 只在 ≤360px 显示，完整文案永远在 aria-label 里。
   const TABS = [
-    { id: 'self', label: t('security.tabs.self') },
-    { id: 'login', label: t('security.tabs.login') },
-    { id: 'cert', label: t('security.tabs.cert') },
+    { id: 'self', label: t('security.tabs.self'), short: t('security.tabs.self.short') },
+    { id: 'other', label: t('security.tabs.other'), short: t('security.tabs.other.short') },
+    { id: 'login', label: t('security.tabs.login'), short: t('security.tabs.login.short') },
+    { id: 'cert', label: t('security.tabs.cert'), short: t('security.tabs.cert.short') },
     { id: 'audit', label: t('security.tabs.audit') },
   ];
   const panelHosts = {
     self: el('div', { class: 'security-tabpanel', role: 'tabpanel', id: 'sec-panel-self', 'aria-labelledby': 'sec-tab-self', tabindex: '0' }),
+    other: el('div', { class: 'security-tabpanel', role: 'tabpanel', id: 'sec-panel-other', 'aria-labelledby': 'sec-tab-other', tabindex: '0' }),
     login: el('div', { class: 'security-tabpanel', role: 'tabpanel', id: 'sec-panel-login', 'aria-labelledby': 'sec-tab-login', tabindex: '0' }),
     cert: el('div', { class: 'security-tabpanel', role: 'tabpanel', id: 'sec-panel-cert', 'aria-labelledby': 'sec-tab-cert', tabindex: '0' }),
     audit: el('div', { class: 'security-tabpanel', role: 'tabpanel', id: 'sec-panel-audit', 'aria-labelledby': 'sec-tab-audit', tabindex: '0' }),
@@ -351,7 +459,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
     role: 'tablist',
     'aria-label': t('security.tabs.label'),
   });
-  const tabButtons = TABS.map(({ id, label }) => {
+  const tabButtons = TABS.map(({ id, label, short }) => {
     const button = el('button', {
       type: 'button',
       role: 'tab',
@@ -359,9 +467,19 @@ export function openSecuritySettingsDialog({ user } = {}) {
       'aria-controls': `sec-panel-${id}`,
       'aria-selected': 'false',
       tabindex: '-1',
-      text: label,
+      // 窄屏可见文案会换成 2 字短档，按钮名固定用全称，读屏不受影响。
+      'aria-label': label,
       on: { click: () => selectTab(id) },
     });
+    if (short && short !== label) {
+      // 两个文字节点并存，窄屏由 CSS 切换；textContent 两份都有，比对文案请用 aria-label。
+      button.append(
+        el('span', { class: 'security-tabs__label-full', text: label }),
+        el('span', { class: 'security-tabs__label-short', text: short }),
+      );
+    } else {
+      button.textContent = label;
+    }
     tabList.append(button);
     return button;
   });
@@ -468,8 +586,8 @@ export function openSecuritySettingsDialog({ user } = {}) {
     const httpPortDisplay = el('span', { class: 'security-readonly' }, [
       el('code', { class: 'security-readonly__value', text: String(https.httpPort || 5280) }),
     ]);
-    const httpsPortInput = numberInput(https.httpsPort || 5243, { min: 1024, max: 65535 });
-    const maxAgeInput = numberInput(https.hstsMaxAge || 31536000, { min: 0, max: 63072000, step: 3600, width: '8em' });
+    const httpsPortInput = certNumberInput(https.httpsPort || 5243, { min: 1024, max: 65535 });
+    const maxAgeInput = certNumberInput(https.hstsMaxAge || 31536000, { min: 0, max: 63072000, step: 3600, width: '8em' });
 
     httpsBody.replaceChildren(
       row(t('security.https.enabled'), enabledSwitch.__switch, t('security.https.enabledHint')),
@@ -626,8 +744,25 @@ export function openSecuritySettingsDialog({ user } = {}) {
     const currentHost = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
     const prefill = suggested.length ? suggested.join(' ') : currentHost;
     const sansInput = textInput(prefill, { placeholder: t('security.cert.sansPlaceholder'), width: '100%' });
-    const certPemArea = el('textarea', { class: 'input security-pem', rows: '5', placeholder: '-----BEGIN CERTIFICATE-----' });
-    const keyPemArea = el('textarea', { class: 'input security-pem', rows: '5', placeholder: '-----BEGIN PRIVATE KEY-----' });
+    // 0.9.15 任务 E（裁定 ③）：textarea 挂 `.input` 属类语义错位，改 `.textarea`；
+    // 外观由 `.security-pem` 的 height/min-height 88px 兜住，与改前一致。
+    const certPemArea = el('textarea', { class: 'textarea security-pem', rows: '5', placeholder: '-----BEGIN CERTIFICATE-----' });
+    const keyPemArea = el('textarea', { class: 'textarea security-pem', rows: '5', placeholder: '-----BEGIN PRIVATE KEY-----' });
+    // 0.9.22 R5：证书选择改走共用自绘文件控件（原生 input 留在 tab 序列，视觉由按钮承担）。
+    const certFileField = settingsFileField({
+      accept: '.pem,.crt,.cer,.key',
+      buttonLabel: t('security.cert.chooseFile'),
+      emptyLabel: t('settings.advanced.backup.restore.upload.empty'),
+      clearLabel: t('settings.advanced.backup.restore.upload.clear'),
+    });
+    certFileField.input.addEventListener('change', async () => {
+      const file = certFileField.input.files && certFileField.input.files[0];
+      if (!file) return;
+      const text = await file.text();
+      if (/BEGIN CERTIFICATE/.test(text)) certPemArea.value = text;
+      else keyPemArea.value = text;
+      toast(t('security.toast.fileLoaded'), { variant: 'info' });
+    });
     // 当前访问地址没被现有证书覆盖时明确提示（否则用户会一直看到浏览器证书错误）。
     const hostMismatch = certificate && certificate.source && certificate.hostChecked && certificate.coversHost === false;
     certBody.replaceChildren(...compact([
@@ -663,21 +798,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
             })
           : null,
       ]),
-      row(t('security.cert.chooseFile'), el('input', {
-        class: 'input',
-        type: 'file',
-        accept: '.pem,.crt,.cer,.key',
-        on: {
-          change: async (ev) => {
-            const file = ev.target.files && ev.target.files[0];
-            if (!file) return;
-            const text = await file.text();
-            if (/BEGIN CERTIFICATE/.test(text)) certPemArea.value = text;
-            else keyPemArea.value = text;
-            toast(t('security.toast.fileLoaded'), { variant: 'info' });
-          },
-        },
-      }), t('security.cert.chooseFileHint')),
+      row(t('security.cert.chooseFile'), certFileField.node, t('security.cert.chooseFileHint')),
       el('div', { class: 'field' }, [
         el('label', { class: 'field__label', text: t('security.cert.pasteCert') }),
         certPemArea,
@@ -713,12 +834,12 @@ export function openSecuritySettingsDialog({ user } = {}) {
     const password = settings.password || {};
     const whitelist = settings.whitelist || {};
     // 0.6.14：会话默认值放宽为空闲 43200 分钟（30 天）、绝对 90 天，与服务端一致。
-    const idleInput = numberInput(session.idleMinutes || 43200, { min: 5, max: 43200, step: 5 });
-    const absoluteInput = numberInput(session.absoluteDays || 90, { min: 1, max: 365 });
+    const idleInput = certNumberInput(session.idleMinutes || 43200, { min: 5, max: 43200, step: 5 });
+    const absoluteInput = certNumberInput(session.absoluteDays || 90, { min: 1, max: 365 });
     const revokeSwitch = switchInput(session.revokeOnCredentialChange);
-    const maxFailuresInput = numberInput(lockout.maxFailures || 5, { min: 3, max: 20 });
-    const lockMinutesInput = numberInput(lockout.lockMinutes || 15, { min: 1, max: 1440, step: 5 });
-    const minLengthInput = numberInput(password.minLength || 8, { min: 6, max: 64 });
+    const maxFailuresInput = certNumberInput(lockout.maxFailures || 5, { min: 3, max: 20 });
+    const lockMinutesInput = certNumberInput(lockout.lockMinutes || 15, { min: 1, max: 1440, step: 5 });
+    const minLengthInput = certNumberInput(password.minLength || 8, { min: 6, max: 64 });
     const requireAlnumSwitch = switchInput(password.requireAlnum);
     const whitelistSwitch = switchInput(whitelist.enabled);
     const whitelistArea = el('textarea', {
@@ -877,7 +998,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
             ? appPasswordGuideBox(openCreateForm)
             : null,
         ]));
-      }).catch((err) => toast(errorText(err, t('security.error.load')), { variant: 'danger' }));
+      }).catch((err) => toast(errorText(err, 'security.error.load'), { variant: 'danger' }));
     }
 
     totpSwitch.addEventListener('change', () => {
@@ -984,7 +1105,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
             }
             await refresh();
           } catch (err) {
-            setError(errorText(err, t('security.error.save')));
+            setError(errorText(err, 'security.error.save'));
           } finally {
             confirmBtn.disabled = false;
           }
@@ -1013,7 +1134,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
           records.length ? null : el('p', { class: 'security-hint', text: t('security.audit.empty') }),
         ]));
       } catch (err) {
-        toast(errorText(err, t('security.error.load')), { variant: 'danger' });
+        toast(errorText(err, 'security.error.load'), { variant: 'danger' });
       }
     }
     auditBody.replaceChildren(
@@ -1054,7 +1175,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
       state.accounts = Array.isArray(payload.accounts) ? payload.accounts : [];
       state.error = '';
     } catch (err) {
-      state.error = errorText(err, t('security.error.load'));
+      state.error = errorText(err, 'security.error.load');
       // 首屏失败给「重试」；不自动重试，断网时不反复打后端。
       setError(state.error, { retry: true });
     } finally {
@@ -1070,6 +1191,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
       renderPolicy();
       renderAccounts();
       renderAudit();
+      void folderGrants.load();
     }
   }
 
@@ -1087,7 +1209,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
       await work();
       if (refreshAfter) await refresh();
     } catch (err) {
-      setError(errorText(err, t('security.error.save')));
+      setError(errorText(err, 'security.error.save'));
     } finally {
       if (button) {
         button.disabled = false;
@@ -1096,27 +1218,43 @@ export function openSecuritySettingsDialog({ user } = {}) {
     }
   }
 
-  // 0.3.10（M13 §2.1）：4 个面板预渲染，分组 = 「我会不会改、多久改一次」。
-  // ① 自己的安全（与「我的安全」同一套 section）；② 谁能进、怎么进；
-  // ③ 传输加密；④ 只读审计。statusBox 是跨页摘要，放页签上方全局可见（M13 §3.1）。
+  // 0.3.10（M13 §2.1）：面板预渲染，分组 = 「我会不会改、多久改一次」。
+  // 0.9.28（R37）：分 5 页。① 自己的安全（与「我的安全」同一套 section）；
+  // ② 别人的账号与授权（其他账号的两步验证；文件夹访问权限随后并入）；
+  // ③ 谁能进、怎么进；④ 传输加密；⑤ 只读审计。
+  // statusBox 是跨页摘要，放页签上方全局可见（M13 §3.1）。
   panelHosts.self.append(
     selfBlock.statusHost,
     selfBlock.guideHost,
     selfBlock.totpSection,
-    selfBlock.devicesSection,
+    // 0.9.26（用户 2026-11-26）：专用密码紧跟两步验证——开了两步验证 DAV 就必须用它，
+    // 两块连着放，用户不用往下翻。登录设备与 MCP 接入排在其后。
     selfBlock.davSection,
+    selfBlock.devicesSection,
+  );
+  // 0.9.28（R37）：这一块原先在「登录访问」面板末尾；用户要求归到「其他用户」。
+  // accountsBody / oneTimeHost 是预渲染节点，直接移动（append）而不是重建，
+  // 已填进 DOM 的账号列表与进行中的一次性验证都不会丢。
+  // 0.9.28（R38，用户）：其他用户的「文件夹访问权限」——管理员勾选后，该用户
+  // 在编辑器里「选择 NAS 文件夹」「绑定文件夹」只能看到并只能使用这些目录。
+  const folderGrants = buildFolderGrants();
+  panelHosts.other.append(
+    section(t('security.section.otherTotp'), [accountsBody, oneTimeHost]),
+    section(t('security.section.folderGrants'), [
+      el('p', { class: 'security-hint', text: t('security.folderGrants.hint') }),
+      folderGrants.host,
+    ]),
   );
   panelHosts.login.append(
     section(t('security.section.activity'), [activityBody]),
     section(t('security.section.policy'), [policyBody]),
     section(t('security.section.proxy'), [proxyBody]),
-    section(t('security.section.otherTotp'), [accountsBody, oneTimeHost]),
   );
   panelHosts.cert.append(
     section(t('security.section.https'), [httpsBody]),
     section(t('security.section.cert'), [certBody]),
   );
-  // 0.6.4（用户 m00854）：「诊断包」从设置 → CalDAV 页搬到管理员「安全设置」④ 审计页，
+  // 0.6.4（用户）：「诊断包」从设置 → CalDAV 页搬到管理员「安全设置」④ 审计页，
   // 作为系统诊断日志的导出入口（审计列表下方）。行为不变：同接口、同文件名、失败同 toast。
   // 普通用户「我的安全」没有审计页，不渲染这一组。
   const diagExportBtn = el('button', {
@@ -1161,6 +1299,7 @@ export function openSecuritySettingsDialog({ user } = {}) {
     statusBox,
     tabList,
     panelHosts.self,
+    panelHosts.other,
     panelHosts.login,
     panelHosts.cert,
     panelHosts.audit,
@@ -1264,7 +1403,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
           selfCreateHost.replaceChildren();
           loadAppPasswords();
         } catch (err) {
-          setError(errorText(err, t('security.error.save')));
+          setError(errorText(err, 'security.error.save'));
         }
       },
       onCancel: () => {
@@ -1296,14 +1435,14 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
                 toast(t('security.toast.appPasswordRevoked'), { variant: 'success' });
                 loadAppPasswords();
               } catch (err) {
-                setError(errorText(err, t('security.error.save')));
+                setError(errorText(err, 'security.error.save'));
               }
             } },
           }),
         ])),
         items.length ? null : el('p', { class: 'security-hint', text: t('security.dav.empty') }),
       ]));
-    }).catch((err) => setError(errorText(err, t('security.error.load'))));
+    }).catch((err) => setError(errorText(err, 'security.error.load')));
   }
 
   async function refreshSelf() {
@@ -1352,7 +1491,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
                   loadAppPasswords();
                   onChange();
                 } catch (err) {
-                  setError(errorText(err, t('security.error.save')));
+                  setError(errorText(err, 'security.error.save'));
                 }
               } },
             }),
@@ -1360,7 +1499,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
         );
         applyPrimary();
       } catch (err) {
-        setError(errorText(err, t('security.error.save')));
+        setError(errorText(err, 'security.error.save'));
       }
     } },
   });
@@ -1378,7 +1517,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
         renderStatus(false);
         onChange();
       } catch (err) {
-        setError(errorText(err, t('security.error.save')));
+        setError(errorText(err, 'security.error.save'));
       }
     }) },
   });
@@ -1401,12 +1540,12 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
           setupHost.append(secretBox({ title: t('security.totp.recoveryTitle'), items: result.recoveryCodes, hint: t('security.totp.recoveryHint') }));
         }
       } catch (err) {
-        setError(errorText(err, t('security.error.save')));
+        setError(errorText(err, 'security.error.save'));
       }
     }) },
   });
 
-  /* ---- 0.6.1（M5 §S3）／0.6.2：登录设备与接入（两组，中间一条浅分割线） ---- */
+  /* ---- 0.6.1（M5 §S3）／0.6.2：登录设备和 MCP 接入（两组，中间一条浅分割线） ---- */
   const devicesHost = el('div', { class: 'security-app-passwords' });
   const connectionsHost = el('div', { class: 'security-app-passwords' });
 
@@ -1465,7 +1604,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
             toast(t('security.devices.revoked'), { variant: 'success' });
             loadDevices();
           } catch (err) {
-            setError(errorText(err, t('security.error.save')));
+            setError(errorText(err, 'security.error.save'));
           }
         }) },
       })];
@@ -1506,7 +1645,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
         toast(t('security.connections.renamed'), { variant: 'success' });
         loadConnections();
       } catch (err) {
-        setError(errorText(err, t('security.connections.renameFailed')));
+        setError(errorText(err, 'security.connections.renameFailed'));
       } finally {
         saveBtn.disabled = false;
       }
@@ -1542,7 +1681,7 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
           toast(t('security.connections.revoked'), { variant: 'success' });
           loadConnections();
         } catch (err) {
-          setError(errorText(err, t('security.error.save')));
+          setError(errorText(err, 'security.error.save'));
         }
       }) },
     });
@@ -1578,7 +1717,14 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
     });
   }
 
-  const devicesSection = section(t('security.section.devices'), [
+  // 0.9.26（用户）：两块列表收进一个可滚动框——设备或接入再多，对话框也不会被撑长。
+  // tabindex=0 让键盘用户在框内翻页（滚动区必须能被 Tab 到达，WCAG 2.1.1）。
+  const devicesScroll = el('div', {
+    class: 'security-scroll',
+    tabindex: '0',
+    role: 'group',
+    'aria-label': t('security.section.devices'),
+  }, [
     groupTitle(t('security.devices.group')),
     el('p', { class: 'security-hint', text: t('security.devices.hint') }),
     devicesHost,
@@ -1590,13 +1736,15 @@ function buildSelfSecurity({ user, setError, onChange = () => {} }) {
     el('p', { class: 'permission-hint', text: t('security.connections.independentHint') }),
     connectionsHost,
   ]);
+
+  const devicesSection = section(t('security.section.devices'), [devicesScroll]);
   const totpSection = section(t('security.section.totp'), [
     el('div', { class: 'security-actions' }, [enableBtn, disableBtn, regenBtn]),
     setupHost,
   ]);
   const davSection = section(t('security.section.dav'), [
     el('p', { class: 'security-hint', text: t('security.dav.selfHint') }),
-    // 0.6.5（用户 m01273）：两套凭据的权限互不相通，先说明再列凭据列表。
+    // 0.6.5（用户）：两套凭据的权限互不相通，先说明再列凭据列表。
     el('p', { class: 'permission-hint', text: t('security.dav.independentHint') }),
     el('div', { class: 'security-actions' }, [createBtn]),
     selfCreateHost,
@@ -1645,8 +1793,9 @@ export function openMySecurityDialog({ user } = {}) {
       block.guideHost,
       errorEl,
       block.totpSection,
-      block.devicesSection,
+      // 0.9.26（用户 2026-11-26）：专用密码紧跟两步验证；登录设备与 MCP 接入排其后。
       block.davSection,
+      block.devicesSection,
     ]),
     el('div', { class: 'modal__foot' }, [
       el('div', { class: 'spacer' }),
@@ -1681,7 +1830,7 @@ export function confirmDialogThen(message, action, { title = t('security.confirm
     el('div', { class: 'modal__foot' }, [
       el('div', { class: 'spacer' }),
       cancelBtn,
-      el('button', { class: 'btn btn--danger', type: 'button', text: confirmLabel, on: { click: () => { void finish(true); } } }),
+      el('button', { class: 'btn btn--danger-solid', type: 'button', text: confirmLabel, on: { click: () => { void finish(true); } } }),
     ]),
   ]);
   dismiss = mountDialog(dialog);
