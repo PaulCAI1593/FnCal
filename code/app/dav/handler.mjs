@@ -26,6 +26,8 @@ import {
   matchesTimeRange,
   parseIcsDate,
   refreshLunarRdates,
+  taskFromIcs,
+  taskToIcs,
   uidOf,
 } from '../lib/ical.mjs';
 import {
@@ -37,6 +39,15 @@ import {
 } from '../lib/merge-sync.mjs';
 import { challengeHeaders, isMutatingMethod } from '../auth/index.mjs';
 import { currentContext } from '../lib/request-context.mjs';
+import { nextTaskDue, taskRepeats } from '../lib/task-repeat.mjs';
+import {
+  archivedOccurrenceIcs,
+  completionStamp,
+  isLegacyAdvance,
+  isUntouchedSuccessor,
+  nextOccurrenceRecord,
+  restoredOccurrenceRecord,
+} from '../lib/task-archive.mjs';
 
 const SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const RESOURCE_RE = /^[A-Za-z0-9._-]{1,128}\.ics$/i;
@@ -942,6 +953,43 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     return (await davAccessOf(calendarId)) === 'ro';
   }
 
+  /** 解析 VTODO；解析失败返回 null（保留旧有「直接落盘」的宽松行为）。 */
+  function parseVtodo(text) {
+    try {
+      const task = taskFromIcs(text);
+      return task && task.uid ? task : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function findTaskResourceByUid(calendarId, uid) {
+    if (!uid) return null;
+    const entries = await store.listEvents(calendarId);
+    for (const entry of entries) {
+      const object = await store.getEvent(calendarId, entry.file);
+      if (!object) continue;
+      const task = parseVtodo(object.content);
+      if (task && (task.uid || task.id) === uid) return { file: entry.file, object, task };
+    }
+    return null;
+  }
+
+  /**
+   * 为已完成的重复实例写入一条独立的归档 VTODO（新 UID / 新文件）。
+   * 原实例的 id / UID 留给下一期活跃任务，与网页 store 的完成迁移保持一致。
+   */
+  async function writeArchivedOccurrence(calendarId, existingTask, stamp, next) {
+    const ics = archivedOccurrenceIcs(existingTask, stamp, next);
+    const archived = parseVtodo(ics);
+    if (!archived) throw new Error('无法生成归档实例');
+    const bare = String(archived.uid || archived.id || '').replace(/@[^@]*$/, '');
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(bare)) throw new Error('归档实例 UID 非法');
+    const file = `${bare}.ics`;
+    const result = await store.putEvent(calendarId, file, ics);
+    return { file, archived, etag: result.etag };
+  }
+
   async function handlePut(req, res, target, bodyText) {
     if (target.kind !== 'event') {
       return send(res, 405, { Allow: ALLOW_HEADER }, 'PUT target must be an event resource\n');
@@ -1000,7 +1048,79 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       logAccess({ event: 'precondition-failed', file: target.file, status: failure.status, reason: failure.reason });
       return send(res, failure.status, { 'Content-Type': 'text/plain; charset=utf-8' }, `${failure.reason}\n`);
     }
-    const { etag } = await store.putEvent(writeCalendar, target.file, bodyText);
+    // 0.9.38：循环任务完成留痕。原 UID 继续作为下一期活跃任务，另写一条已完成
+    // 的历史 VTODO。三条 CalDAV 写入路径都在这里收口：
+    //   A. 标准客户端：PUT 原 UID 且 STATUS/PERCENT 标记完成；
+    //   B. 旧版 FnCal 桌面组件：原地把 DUE 推到下一期并写新的 X-FNCAL-LAST-COMPLETED；
+    //   C. 取消完成归档实例：恢复活动规则，并在自动后继未被编辑时一并移除。
+    // 非重复任务、最终一期（没有下一期）和普通编辑保持原样。
+    let putBody = bodyText;
+    let etag = null;
+    let archivedCreated = null;
+    const isVtodo = incomingComponent === 'VTODO' && existing;
+    if (isVtodo) {
+      const existingTask = parseVtodo(existing.content);
+      const incomingTask = parseVtodo(bodyText);
+      if (existingTask && incomingTask) {
+        const stamp = completionStamp(
+          Number.isFinite(incomingTask.completedAt) ? incomingTask.completedAt : Date.now(),
+        );
+        if (existingTask.archivedOccurrence && existingTask.done && !incomingTask.done) {
+          // C. 取消完成归档实例：还原原重复规则；自动后继未被推进或编辑时一并删掉。
+          const successor = await findTaskResourceByUid(writeCalendar, existingTask.nextOccurrenceId);
+          const removeSuccessor = Boolean(successor && isUntouchedSuccessor(existingTask, successor.task));
+          if (removeSuccessor) await store.deleteEvent(writeCalendar, successor.file);
+          const restored = restoredOccurrenceRecord(existingTask, stamp);
+          try {
+            ({ etag } = await store.putEvent(writeCalendar, target.file, taskToIcs(restored)));
+          } catch (err) {
+            if (removeSuccessor) {
+              await store.putEvent(writeCalendar, successor.file, successor.object.content).catch(() => {});
+            }
+            throw err;
+          }
+          putBody = null;
+        } else if (!existingTask.done && !existingTask.archivedOccurrence && taskRepeats(existingTask)) {
+          if (incomingTask.done) {
+            // A. 标准 CalDAV 完成：原 UID 重建为下一期待办，新 UID 保存原日期已完成历史。
+            const next = nextTaskDue(existingTask, stamp);
+            if (next == null) { /* 最终一期走下方普通写回，原地完成 */ }
+            else {
+            archivedCreated = await writeArchivedOccurrence(writeCalendar, existingTask, stamp, next);
+            const active = nextOccurrenceRecord(existingTask, stamp, next);
+            try {
+              ({ etag } = await store.putEvent(writeCalendar, target.file, taskToIcs(active)));
+            } catch (err) {
+              await store.deleteEvent(writeCalendar, archivedCreated.file).catch(() => {});
+              throw err;
+            }
+            putBody = null;
+            }
+          } else {
+            // B. 旧版桌面组件：客户端已经生成推进后的原 UID 资源，原样写入下一期，
+            //    另外补写原日期已完成历史，因此旧组件无需升级也能看到留痕。
+            //    推进日期与完成时刻都以旧客户端写入的 LAST-COMPLETED 为准；不能用
+            //    服务端当前时间，否则历史实例的 COMPLETED / completedAt 会偏晚，
+            //    农历任务也可能从错误的参考时间计算下一期。
+            const legacyStamp = completionStamp(incomingTask.lastCompleted);
+            const legacyNext = nextTaskDue(existingTask, legacyStamp);
+            if (legacyNext != null && isLegacyAdvance(existingTask, incomingTask, legacyNext)) {
+              const archive = await writeArchivedOccurrence(writeCalendar, existingTask, legacyStamp, legacyNext);
+              try {
+                ({ etag } = await store.putEvent(writeCalendar, target.file, bodyText));
+              } catch (err) {
+                await store.deleteEvent(writeCalendar, archive.file).catch(() => {});
+                throw err;
+              }
+              putBody = null;
+            }
+          }
+        }
+      }
+    }
+    if (putBody !== null) {
+      ({ etag } = await store.putEvent(writeCalendar, target.file, putBody));
+    }
     const uid = uidOf(bodyText);
     const nameUid = target.file.replace(/\.ics$/i, '');
     // 0.8.48：记一条路由，GET/DELETE 即使对象换了归属也能定位。

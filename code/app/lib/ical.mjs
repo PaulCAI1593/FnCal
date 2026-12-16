@@ -1520,6 +1520,14 @@ export function taskToIcs(task = {}) {
   body.push(`SUMMARY:${escapeIcsText(task.title || '')}`);
   if (task.notes) body.push(`DESCRIPTION:${escapeIcsText(task.notes)}`);
   body.push(`STATUS:${task.done ? 'COMPLETED' : (task.status ? String(task.status).toUpperCase() : 'NEEDS-ACTION')}`);
+  if (task.done) {
+    // 已完成任务补齐 CalDAV / RFC 5545 的完成进度与完成时刻。重复任务的归档实例
+    // 也走这里，普通任务恢复待办时下面不会再写这两个属性。
+    body.push(`PERCENT-COMPLETE:${Number.isFinite(task.percentComplete) ? Math.max(0, Math.min(100, Math.round(task.percentComplete))) : 100}`);
+    const completedAt = Number.isFinite(task.completedAt) ? task.completedAt
+      : (Number.isFinite(task.updatedAt) ? task.updatedAt : Date.now());
+    body.push(`COMPLETED:${utcDigits(completedAt)}`);
+  }
   if (allDay) {
     body.push(`DUE;VALUE=DATE:${task.dueDate || localDateDigits(due)}`);
     // The task model has no VTODO VTIMEZONE; DATE values stay floating.
@@ -1531,12 +1539,36 @@ export function taskToIcs(task = {}) {
   // 0.8.36：任务重复。公历写 RRULE；农历重复由 lunarPropertyLines 写
   // X-FNCAL-LUNAR-RULE + RDATE（锚点必须是到期时刻，不是开始时刻——VTODO 没有
   // DTSTART）。锚点与上次完成时间落在 X- 属性里，读回不丢。
-  if (!task.lunar && task.recurrence) {
+  // 已完成的历史实例是独立的 VTODO：保留原到期日，不再带活动 RRULE/RDATE，
+  // 原重复规则存到 X-FNCAL-ARCHIVED-*，恢复待办时再写回 RRULE。
+  const archivedOccurrence = task.archivedOccurrence === true;
+  if (!archivedOccurrence && !task.lunar && task.recurrence) {
     const rule = rruleText({ ...task, start: due, allDay });
     if (rule) body.push(`RRULE:${rule}`);
   }
   if (Number.isFinite(task.repeatAnchor)) body.push(`X-FNCAL-REPEAT-ANCHOR:${utcDigits(task.repeatAnchor)}`);
   if (Number.isFinite(task.lastCompleted)) body.push(`X-FNCAL-LAST-COMPLETED:${utcDigits(task.lastCompleted)}`);
+  if (archivedOccurrence) {
+    body.push('X-FNCAL-ARCHIVED-OCCURRENCE:1');
+    if (typeof task.nextOccurrenceId === 'string' && task.nextOccurrenceId) {
+      body.push(`X-FNCAL-NEXT-OCCURRENCE-ID:${escapeIcsText(task.nextOccurrenceId)}`);
+    }
+    if (Number.isFinite(task.nextOccurrenceAt)) body.push(`X-FNCAL-NEXT-OCCURRENCE-AT:${utcDigits(task.nextOccurrenceAt)}`);
+    if (task.archivedRecurrence) {
+      const archivedRule = rruleText({ ...task, recurrence: task.archivedRecurrence, start: due, allDay });
+      if (archivedRule) body.push(`X-FNCAL-ARCHIVED-RRULE:${archivedRule}`);
+    }
+    if (task.archivedLunarRule === LUNAR_RULE_YEARLY || task.archivedLunarRule === LUNAR_RULE_MONTHLY) {
+      body.push(`X-FNCAL-ARCHIVED-LUNAR-RULE:${task.archivedLunarRule}`);
+      const archivedInterval = Math.round(Number(task.archivedLunarInterval));
+      if (Number.isInteger(archivedInterval) && archivedInterval > 1) {
+        body.push(`X-FNCAL-ARCHIVED-LUNAR-INTERVAL:${Math.min(archivedInterval, 99)}`);
+      }
+      if (Number.isFinite(task.archivedLunarUntil)) {
+        body.push(`X-FNCAL-ARCHIVED-LUNAR-UNTIL:${Math.round(task.archivedLunarUntil)}`);
+      }
+    }
+  }
   if (task.reminders !== undefined) {
     body.push(...alarmLines({ ...task, alarms: [] }));
   }
@@ -1550,7 +1582,13 @@ export function taskToIcs(task = {}) {
   if (taskColor) body.push(`${COLOR_PROP}:${taskColor}`);
   if (Number.isFinite(task.createdAt)) body.push(`CREATED:${utcDigits(task.createdAt)}`);
   if (Number.isFinite(task.updatedAt)) body.push(`LAST-MODIFIED:${utcDigits(task.updatedAt)}`);
-  body.push(...lunarPropertyLines({ ...task, start: due }, { allDay }));
+  // 归档实例只保留农历标记与月日供历史显示，不再输出活动的
+  // X-FNCAL-LUNAR-RULE / INTERVAL / UNTIL / RDATE；原规则已经写在
+  // X-FNCAL-ARCHIVED-LUNAR-* 中，恢复待办时由 archivedOccurrenceRecord 还原。
+  const lunarRecord = archivedOccurrence
+    ? { ...task, start: due, lunarRule: undefined, lunarInterval: undefined, lunarUntil: undefined }
+    : { ...task, start: due };
+  body.push(...lunarPropertyLines(lunarRecord, { allDay }));
   body.push(...createdByLines(task));
   body.push('END:VTODO', 'END:VCALENDAR');
   return serialize([...header, ...body]);
@@ -1586,6 +1624,10 @@ export function taskFromIcs(text) {
   const dueProp = propNamed(todo, 'DUE');
   const dueInfo = datePropInfo(dueProp);
   const status = value('STATUS').toUpperCase();
+  const percentRaw = Number(value('PERCENT-COMPLETE'));
+  const percentComplete = Number.isFinite(percentRaw) && value('PERCENT-COMPLETE') !== ''
+    ? Math.max(0, Math.min(100, Math.round(percentRaw))) : null;
+  const completedAt = parseIcsDate(value('COMPLETED'));
   const reminders = alarmsOf(todo)
     .map((alarm) => alarm.minutes)
     .filter((minutes) => Number.isFinite(minutes));
@@ -1598,7 +1640,7 @@ export function taskFromIcs(text) {
     uid: value('UID'),
     title: unescapeIcsText(value('SUMMARY')),
     notes: unescapeIcsText(value('DESCRIPTION')),
-    done: status === 'COMPLETED',
+    done: status === 'COMPLETED' || Number.isFinite(completedAt) || percentComplete === 100,
     status,
     due: parseIcsDate(value('DUE')) || Date.now(),
     allDay: Boolean(dueInfo && dueInfo.kind === 'DATE'),
@@ -1610,6 +1652,10 @@ export function taskFromIcs(text) {
     updatedAt: parseIcsDate(value('LAST-MODIFIED')) || Date.now(),
     isTask: true,
   };
+  if (percentComplete != null) result.percentComplete = percentComplete;
+  if (Number.isFinite(completedAt)) result.completedAt = completedAt;
+  if (result.done) result.status = 'COMPLETED';
+  else if (!result.status) result.status = 'NEEDS-ACTION';
   const createdBy = createdByOf(todo);
   if (createdBy) result.createdBy = createdBy;
   const tagId = tagIdOf(todo);
@@ -1635,6 +1681,26 @@ export function taskFromIcs(text) {
   if (result.recurrence && !Number.isFinite(result.repeatAnchor)) result.repeatAnchor = result.due;
   const lastCompleted = parseIcsDate(value('X-FNCAL-LAST-COMPLETED'));
   if (Number.isFinite(lastCompleted)) result.lastCompleted = lastCompleted;
+  if (/^(1|TRUE)$/i.test(value('X-FNCAL-ARCHIVED-OCCURRENCE'))) {
+    result.archivedOccurrence = true;
+    const nextId = value('X-FNCAL-NEXT-OCCURRENCE-ID');
+    if (nextId) result.nextOccurrenceId = unescapeIcsText(nextId);
+    const nextAt = parseIcsDate(value('X-FNCAL-NEXT-OCCURRENCE-AT'));
+    if (Number.isFinite(nextAt)) result.nextOccurrenceAt = nextAt;
+    const archivedRule = value('X-FNCAL-ARCHIVED-RRULE');
+    if (archivedRule) {
+      const recurrence = rruleToRecurrence(archivedRule, { start: result.due, allDay: result.allDay });
+      if (recurrence) result.archivedRecurrence = recurrence;
+    }
+    const archivedLunarRule = value('X-FNCAL-ARCHIVED-LUNAR-RULE').toUpperCase();
+    if (archivedLunarRule === LUNAR_RULE_YEARLY || archivedLunarRule === LUNAR_RULE_MONTHLY) {
+      result.archivedLunarRule = archivedLunarRule;
+      const archivedInterval = Math.round(Number(value('X-FNCAL-ARCHIVED-LUNAR-INTERVAL')));
+      if (Number.isInteger(archivedInterval) && archivedInterval > 1) result.archivedLunarInterval = archivedInterval;
+      const archivedUntil = Number(value('X-FNCAL-ARCHIVED-LUNAR-UNTIL'));
+      if (Number.isFinite(archivedUntil)) result.archivedLunarUntil = Math.round(archivedUntil);
+    }
+  }
   return result;
 }
 
@@ -1799,4 +1865,3 @@ export async function expandToIcs(text, { start, end }) {
 export function isRecurring(text) {
   return /^RRULE/im.test(unfold(text));
 }
-
