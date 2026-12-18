@@ -849,6 +849,7 @@ export function normalizeTask(input = {}, now = Date.now()) {
   const allDay = Boolean(input.allDay);
   let due = Number.isFinite(input.due) ? Math.round(input.due) : now;
   if (allDay) due = startOfDay(new Date(due)).getTime();
+  const archivedOccurrence = input.archivedOccurrence === true;
   // 0.2.2：任务色与事件同规则——默认跟日历色，任务级手动色用 colorOverride 标记；
   // 也允许自定义色（合法 hex 原样保留）。
   const rawColor = input.color;
@@ -872,19 +873,52 @@ export function normalizeTask(input = {}, now = Date.now()) {
   if (typeof input.calendarId === 'string' && input.calendarId) task.calendarId = input.calendarId;
   // 0.2.12（C11-3）：任务同样可以标农历日期。
   applyLunarFields(task, input);
+  // 已完成的历史实例：保留农历日期标记，但活动重复规则只放在 archived* 字段里，
+  // 不能继续被 taskRepeats / 农历展开当成活动系列。
+  if (archivedOccurrence) {
+    task.archivedOccurrence = true;
+    if (Number.isFinite(input.repeatAnchor)) task.repeatAnchor = Math.round(input.repeatAnchor);
+    delete task.lunarRule;
+    delete task.lunarInterval;
+    delete task.lunarUntil;
+    if (typeof input.nextOccurrenceId === 'string' && input.nextOccurrenceId) {
+      task.nextOccurrenceId = input.nextOccurrenceId;
+    }
+    if (Number.isFinite(input.nextOccurrenceAt)) task.nextOccurrenceAt = Math.round(input.nextOccurrenceAt);
+    const anchor = Number.isFinite(input.repeatAnchor) ? Math.round(input.repeatAnchor) : due;
+    const archivedRecurrence = normalizeRecurrence(input.archivedRecurrence, anchor);
+    if (archivedRecurrence) task.archivedRecurrence = archivedRecurrence;
+    if (input.archivedLunarRule === 'YEARLY-LUNAR' || input.archivedLunarRule === 'MONTHLY-LUNAR') {
+      task.archivedLunarRule = input.archivedLunarRule;
+      const interval = Math.round(Number(input.archivedLunarInterval));
+      if (Number.isInteger(interval) && interval > 1) task.archivedLunarInterval = Math.min(interval, 99);
+      const until = Math.round(Number(input.archivedLunarUntil));
+      if (Number.isFinite(until)) task.archivedLunarUntil = until;
+    }
+  }
   // 0.8.36：任务重复。公历规则以「原始锚点」为准（count / 周几都相对它），
   // 农历重复走 lunarRule（与 recurrence 互斥）。老任务两者都没有，记录形状不变。
-  if (!task.lunar) {
+  if (!archivedOccurrence && !task.lunar) {
     const anchor = Number.isFinite(input.repeatAnchor) ? Math.round(input.repeatAnchor) : due;
     const recurrence = normalizeRecurrence(input.recurrence, anchor);
     if (recurrence) {
       task.recurrence = recurrence;
       task.repeatAnchor = anchor;
     }
-  } else if (task.lunarRule) {
+  } else if (!archivedOccurrence && task.lunarRule) {
     task.repeatAnchor = Number.isFinite(input.repeatAnchor) ? Math.round(input.repeatAnchor) : due;
   }
   if (Number.isFinite(input.lastCompleted)) task.lastCompleted = Math.round(input.lastCompleted);
+  // CalDAV 完成语义：完成时落 STATUS:COMPLETED、COMPLETED 时刻与进度 100；
+  // 恢复待办后不保留这三个字段，避免把已完成状态误写回服务器。
+  if (task.done) {
+    task.status = 'COMPLETED';
+    task.completedAt = Number.isFinite(input.completedAt) ? Math.round(input.completedAt) : now;
+    task.percentComplete = Number.isFinite(input.percentComplete)
+      ? Math.max(0, Math.min(100, Math.round(input.percentComplete))) : 100;
+  } else if (typeof input.status === 'string' && input.status && input.status.toUpperCase() !== 'COMPLETED') {
+    task.status = input.status.toUpperCase();
+  }
   // 0.7.0：任务也能带一个标签，字段与事件同口径（只增）。
   const tagId = normalizeTagId(input.tagId);
   if (tagId) task.tagId = tagId;
@@ -2468,8 +2502,139 @@ export function createStore(backend, options = {}) {
     );
   }
 
-  async function saveTask(input) {
+  // 0.8.37：重复任务完成留痕。完成一个仍活跃的重复实例时，同一批 KV 写入里：
+  //   1) 新建一条 done=true 的历史实例（原到期日、原标题，不带活动 RRULE）；
+  //   2) 原 id 继续作为未完成的下一期实例。
+  // 最终一期没有下一期，沿用旧逻辑原地完成。历史实例的 completedAt 与后继的
+  // lastCompleted / updatedAt 用同一个戳；即使 ICS 往返截到秒也同步截断，仍能判断自动后继。
+  const completionStamp = (ms = Date.now()) => Math.round(ms);
+
+  function archivedHistoryOf(existing, stamp, next) {
+    return normalizeTask({
+      ...existing,
+      id: uid(),
+      done: true,
+      archivedOccurrence: true,
+      status: 'COMPLETED',
+      completedAt: stamp,
+      percentComplete: 100,
+      nextOccurrenceId: existing.id,
+      nextOccurrenceAt: next,
+      recurrence: null,
+      lunarRule: null,
+      lunarInterval: null,
+      lunarUntil: null,
+      archivedRecurrence: existing.recurrence || null,
+      archivedLunarRule: existing.lunarRule || null,
+      archivedLunarInterval: existing.lunarInterval,
+      archivedLunarUntil: existing.lunarUntil,
+      updatedAt: stamp,
+    }, stamp);
+  }
+
+  function nextActiveOccurrence(existing, stamp, next) {
+    return normalizeTask({
+      ...existing,
+      done: false,
+      status: null,
+      completedAt: null,
+      percentComplete: null,
+      due: next,
+      repeatAnchor: Number.isFinite(existing.repeatAnchor) ? existing.repeatAnchor : existing.due,
+      lastCompleted: stamp,
+      archivedOccurrence: false,
+    }, stamp);
+  }
+
+  async function completeRecurringTask(existing, now = Date.now()) {
+    const next = nextTaskDue(existing);
+    if (next == null) return saveTask({ ...existing, done: true }, { skipTransition: true });
+    const stamp = completionStamp(now);
+    const history = archivedHistoryOf(existing, stamp, next);
+    const active = nextActiveOccurrence(existing, stamp, next);
+    // 先把历史与下一期同时放进内存，界面立即显示「原日期已完成 + 新日期待办」。
+    tasks.set(history.id, history);
+    tasks.set(active.id, active);
+    emit();
+    try {
+      // kv-rest 的批量 set 是一批 [{key,value}]，服务端原子落盘。
+      await kv.set([
+        { key: taskKey(history), value: history },
+        { key: taskKey(active), value: active },
+      ]);
+    } catch (err) {
+      if (tasks.get(history.id) === history) tasks.delete(history.id);
+      if (tasks.get(active.id) === active) tasks.set(active.id, existing);
+      emit();
+      throw asConflictError(err);
+    }
+    await revealCalendarIfExplicitlyHidden(active.calendarId).catch(() => {});
+    return active;
+  }
+
+  /** 取消完成一条归档实例：恢复原重复规则；若自动生成的下一期尚未被推进或编辑，
+   *  同时移除它，避免取消后原任务与下一期同时存在造成重复。 */
+  async function restoreArchivedTask(existing, now = Date.now()) {
+    const stamp = completionStamp(now);
+    const restored = normalizeTask({
+      ...existing,
+      done: false,
+      status: null,
+      completedAt: null,
+      percentComplete: null,
+      archivedOccurrence: false,
+      nextOccurrenceId: null,
+      nextOccurrenceAt: null,
+      archivedRecurrence: null,
+      archivedLunarRule: null,
+      archivedLunarInterval: null,
+      archivedLunarUntil: null,
+      recurrence: existing.archivedRecurrence || null,
+      lunarRule: existing.archivedLunarRule || null,
+      lunarInterval: existing.archivedLunarInterval,
+      lunarUntil: existing.archivedLunarUntil,
+      updatedAt: stamp,
+    }, stamp);
+    const nextId = existing.nextOccurrenceId;
+    const successor = nextId ? tasks.get(nextId) : null;
+    const removeSuccessor = Boolean(
+      successor && successor.id !== existing.id && !successor.done && !successor.archivedOccurrence
+      && successor.lastCompleted === existing.completedAt
+      && successor.updatedAt === existing.completedAt,
+    );
+    tasks.set(existing.id, restored);
+    if (removeSuccessor) tasks.delete(successor.id);
+    emit();
+    try {
+      // 先删自动后继再写回原实例；写回失败时补偿恢复后继，保持服务端与界面一致。
+      if (removeSuccessor) await kv.del(taskKey(successor));
+      try {
+        await kv.set(taskKey(restored), restored);
+      } catch (err) {
+        if (removeSuccessor) await kv.set(taskKey(successor), successor).catch(() => {});
+        throw err;
+      }
+    } catch (err) {
+      if (tasks.get(existing.id) === restored) tasks.set(existing.id, existing);
+      if (removeSuccessor && !tasks.has(successor.id)) tasks.set(successor.id, successor);
+      emit();
+      throw asConflictError(err);
+    }
+    await revealCalendarIfExplicitlyHidden(restored.calendarId).catch(() => {});
+    return restored;
+  }
+
+  async function saveTask(input, { skipTransition = false } = {}) {
     const existing = input.id ? tasks.get(input.id) : null;
+    // 编辑弹窗/列表直接 saveTask({done:true}) 与 toggleTask 走同一迁移；
+    // 归档实例取消完成（done:false）恢复原规则。
+    if (!skipTransition && existing && !existing.done && !existing.archivedOccurrence && input.done === true
+      && taskRepeats(existing) && input.archivedOccurrence !== true) {
+      return completeRecurringTask(existing);
+    }
+    if (!skipTransition && existing && existing.done && existing.archivedOccurrence && input.done === false) {
+      return restoreArchivedTask(existing);
+    }
     const t = normalizeTask({ ...existing, ...input });
     if (multiCalendar) {
       // Tasks always belong to a VTODO calendar (「任务」 unless another exists).
@@ -2495,22 +2660,18 @@ export function createStore(backend, options = {}) {
   }
 
   /** Flip a task's done flag; returns the updated task (or null if unknown).
-   *  0.8.36：重复任务「完成即推进」——勾完成时把到期日推到下一个实例并保持未完成；
-   *  没有下一个（count / until 用尽、农历到表外）才真的标成已完成。 */
+   *  0.8.37：重复任务完成时保留原日期的已完成历史，同时把原 id 推进到下一期；
+   *  归档实例再次点击则取消完成并恢复规则。没有下一期才原地标为已完成。 */
   async function toggleTask(id) {
     const existing = tasks.get(id);
     if (!existing) return null;
-    if (existing.done) return saveTask({ ...existing, done: false });
+    if (existing.done) {
+      return existing.archivedOccurrence
+        ? restoreArchivedTask(existing)
+        : saveTask({ ...existing, done: false });
+    }
     if (!taskRepeats(existing)) return saveTask({ ...existing, done: true });
-    const next = nextTaskDue(existing);
-    if (next == null) return saveTask({ ...existing, done: true });
-    return saveTask({
-      ...existing,
-      done: false,
-      due: next,
-      repeatAnchor: Number.isFinite(existing.repeatAnchor) ? existing.repeatAnchor : existing.due,
-      lastCompleted: Date.now(),
-    });
+    return completeRecurringTask(existing);
   }
 
   async function deleteTask(id) {

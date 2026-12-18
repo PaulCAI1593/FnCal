@@ -49,6 +49,12 @@ import {
 } from './ai-model.mjs';
 // 0.8.37（任务书 §B）：任务「完成即推进」与网页 task-repeat.js 同口径。
 import { nextTaskDue, taskRepeats } from './task-repeat.mjs';
+import {
+  archivedOccurrenceIcs,
+  archivedOccurrenceRecord,
+  completionStamp,
+  nextOccurrenceRecord,
+} from './task-archive.mjs';
 // 0.8.0（任务书 §十）：年度总结与网页共用同一份统计与文案。
 import { annualSummarySentence, buildAnnualReviewData } from './annual-review.mjs';
 import { collectAnnualEvents, loadExpander, yearRange, YEAR_MAX, YEAR_MIN } from './annual-collect.mjs';
@@ -1683,36 +1689,67 @@ export function createAiService({
 
     const merged = { ...current, uid, id: uid };
     const next = current.done ? null : nextTaskDue(current, ctx.nowMs);
-    if (next === null) {
+    const stamp = completionStamp(ctx.nowMs);
+    // 0.9.38：还有下一期时，原 UID 继续作为下一期待办，另建一条新 UID 的已完成
+    // 历史实例（原到期日、画横线）；最终一期或已完成任务仍原地更新。
+    let archive = null;
+    if (next !== null) {
+      const active = nextOccurrenceRecord(merged, stamp, next);
+      active.uid = uid;
+      active.id = uid;
+      archive = archivedOccurrenceRecord(merged, stamp, next);
+      Object.assign(merged, active);
+    } else {
       merged.done = true;
       merged.status = 'COMPLETED';
-    } else {
-      merged.done = false;
-      merged.status = 'NEEDS-ACTION';
-      merged.due = next;
-      if (merged.allDay) merged.dueDate = dateDigitsInZone(next, merged.timezone || '+08:00');
-      merged.lastCompleted = ctx.nowMs;
+      merged.updatedAt = stamp;
     }
-    merged.updatedAt = ctx.nowMs;
     const ics = taskToIcs(merged);
+    const archiveIcs = archive ? taskToIcs(archive) : '';
+    const archiveUid = archive ? archive.id : '';
     ctx.action = 'update';
 
     if (writeModeOf(ctx.credential) === WRITE_MODE_DIRECT) {
-      const applied = await aiStore.applyChange(ctx.userId, {
-        action: 'update',
-        calendarId: located.calendarId,
-        uid,
-        ics,
-        expectEtag: located.object.etag || null,
-        source: ctx.source || 'ai',
-        credentialId: ctx.credential.id,
-      });
+      if (archive) {
+        await aiStore.applyChange(ctx.userId, {
+          action: 'create',
+          calendarId: located.calendarId,
+          uid: archiveUid,
+          ics: archiveIcs,
+          source: 'ai-archive',
+          credentialId: ctx.credential.id,
+        });
+      }
+      let applied;
+      try {
+        applied = await aiStore.applyChange(ctx.userId, {
+          action: 'update',
+          calendarId: located.calendarId,
+          uid,
+          ics,
+          expectEtag: located.object.etag || null,
+          source: ctx.source || 'ai',
+          credentialId: ctx.credential.id,
+        });
+      } catch (err) {
+        if (archive) {
+          await aiStore.applyChange(ctx.userId, {
+            action: 'delete',
+            calendarId: located.calendarId,
+            uid: archiveUid,
+            source: 'ai-archive-rollback',
+            credentialId: ctx.credential.id,
+          }).catch(() => {});
+        }
+        throw err;
+      }
       return {
         applied: true,
         etag: applied.etag,
         calendarId: located.calendarId,
         completed: merged.done,
         advanced: next !== null,
+        archivedUid: archive ? archiveUid : null,
         task: taskPayload(ctx.credential, merged, located.calendarId, uid),
       };
     }
@@ -1722,7 +1759,12 @@ export function createAiService({
       uid,
       credentialId: ctx.credential.id,
       before: { etag: located.object.etag || null, ics: located.object.content, title: current.title || '' },
-      after: { etag: null, ics, title: merged.title || '' },
+      after: {
+        etag: null,
+        ics,
+        title: merged.title || '',
+        ...(archive ? { archive: { uid: archiveUid, ics: archiveIcs } } : {}),
+      },
       note: note || 'AI 请求完成任务',
     });
     return { applied: false, proposal: proposalView(proposal, ctx.nowMs) };

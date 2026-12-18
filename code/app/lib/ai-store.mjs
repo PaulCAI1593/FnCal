@@ -1001,15 +1001,47 @@ export function createAiStore({
 
     const before = isPlainObject(proposal.before) ? proposal.before : {};
     const after = isPlainObject(proposal.after) ? proposal.after : {};
-    const result = await applyChange(userId, {
-      action: proposal.action,
-      calendarId: proposal.calendarId,
-      uid: proposal.uid,
-      ics: after.ics,
-      expectEtag: before.etag || null,
-      source: 'proposal-accept',
-      credentialId: proposal.credentialId || null,
-    });
+    // 0.9.38：循环任务完成提案带一份归档实例 after.archive。先创建新 UID 的
+    // 已完成历史，再把原 UID 推进到下一期；后者失败时补偿删除刚建的历史，
+    // 避免用户批准后只留下半次写入。
+    const archive = isPlainObject(after.archive) ? after.archive : null;
+    let archiveCreated = false;
+    if (archive && proposal.action === 'update') {
+      await applyChange(userId, {
+        action: 'create',
+        calendarId: proposal.calendarId,
+        uid: archive.uid,
+        ics: archive.ics,
+        expectEtag: null,
+        source: 'proposal-accept-archive',
+        credentialId: proposal.credentialId || null,
+      });
+      archiveCreated = true;
+    }
+    let result;
+    try {
+      result = await applyChange(userId, {
+        action: proposal.action,
+        calendarId: proposal.calendarId,
+        uid: proposal.uid,
+        ics: after.ics,
+        expectEtag: before.etag || null,
+        source: 'proposal-accept',
+        credentialId: proposal.credentialId || null,
+      });
+    } catch (err) {
+      if (archiveCreated) {
+        await applyChange(userId, {
+          action: 'delete',
+          calendarId: proposal.calendarId,
+          uid: archive.uid,
+          source: 'proposal-accept-rollback',
+          credentialId: proposal.credentialId || null,
+        }).catch(() => {});
+      }
+      throw err;
+    }
+    if (archiveCreated) result.archivedUid = archive.uid;
     return markProposalDecided(userId, proposal, 'accepted', { result, decidedBy });
   }
 
