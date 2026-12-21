@@ -32,6 +32,7 @@ import { createKvApi } from './api/kv.mjs';
 import { createAdminApi } from './api/admin.mjs';
 import { createDataApi } from './api/data.mjs';
 import { createCalendarsApi } from './api/calendars.mjs';
+import { createSharesApi } from './api/shares.mjs';
 import { createSubscriptionScheduler, syncSubscription, testSubscriptionUrl } from './lib/subscriptions.mjs';
 import { createAttachmentsApi } from './api/attachments.mjs';
 import { createInstanceApi } from './api/instance.mjs';
@@ -110,7 +111,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 0.7.9：月格「今天」胶囊贴右、全天任务 emoji 被前导挤掉、平板周视图名称只显示
 // 0.8.28 的 MCP 年度总结；0.8.29 只给桌面卡片摘要接口加四个只读标签字段（tagEmoji / tagGroupId / tagGroupName / tagGroupIndex），
 // 不新增正文，busy 时一律 null。
-export const VERSION = '0.9.38';
+export const VERSION = '1.0.23';
 
 const ADMIN_INITIAL_PASSWORD_FILE = 'admin-initial-password.txt';
 const DEFAULT_UID_DOMAIN = 'caldav.local';
@@ -618,7 +619,11 @@ export async function createApp(
     // aiStore 定义在下方：回调只在请求时调用，不会碰到 TDZ。
     // 0.8.46：新建订阅后，既有 AI 凭据对该日历默认只读（第⑤批接上）。
     onSubscriptionCreated: (userId, calendarId) => aiStore.grantSubscriptionRead(userId, calendarId),
+    // 1.0.0 P1：共享日历列表要带发起人显示名；接受方按 role 只读/读写。
+    accounts,
   });
+  // 1.0.0 P1：日历共享（邀请 / 接受 / 拒绝 / 权限）。数据仍放发起人目录。
+  const sharesApi = createSharesApi({ store, accounts, logger });
   // 0.9.0：附件四接口（会话专用；AI 凭据 403）。限额与类型判定在 lib/attachments.mjs。
   // 0.9.30 R51：库模式限额必须读实例设置（与 mcp 的 attachmentLimits 同一对象），
   // 否则 `limits` 为 null，库上传会退回 20 MB / 40 MB 默认值。
@@ -769,6 +774,8 @@ export async function createApp(
     rateLimiter: createAiRateLimiter(),
     readAccent,
     approvalReceipts,
+    // 1.0.19 阶段 6：共享邀请/交接/主动共享审批链接复用共享接口的执行逻辑。
+    shares: sharesApi,
   });
   // 0.8.30（任务书 §三）：年度总结图片链接表——只在内存、30 分钟、最多 50 条，
   // 进程重启即失效（图里有日程明细，不落盘）。
@@ -823,6 +830,8 @@ export async function createApp(
     restoreLock,
     // 0.9.29 R40：「MCP 与所属账号同权限」——MCP 靠这两张表还原角色与文件夹授予集。
     accounts,
+    // 1.0.19 阶段 6：待处理列表与共享邀请/交接工具复用共享接口。
+    shares: sharesApi,
     folderGrants,
   });
   const apiHandler = createApiHandler({
@@ -833,6 +842,7 @@ export async function createApp(
     admin: adminApi,
     data: dataApi,
     calendars: calendarsApi,
+  shares: sharesApi,
     attachments: attachmentsApi,
     instance: instanceApi,
     backup: backupApi,
@@ -1819,6 +1829,3 @@ if (isDirectRun) {
     process.exit(1);
   });
 }
-
-
-

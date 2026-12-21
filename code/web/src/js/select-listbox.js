@@ -54,6 +54,7 @@ export function enhanceSelect(select) {
     role: 'listbox',
     id: menuId,
     hidden: true,
+    'data-esc-owned': '',
     'aria-label': select.getAttribute('aria-label') || '',
   });
   trigger.setAttribute('aria-controls', menuId);

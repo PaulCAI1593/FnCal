@@ -16,12 +16,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0914-recursive-${process.pid}`);
-const NAS = path.join(process.cwd(), 'build-tmp', `tmp-0914-recursive-nas-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0914-recursive');
+const NAS = testTmp('tmp-0914-recursive-nas');
 for (const dir of [TMP, NAS]) fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 fs.mkdirSync(NAS, { recursive: true });

@@ -9,7 +9,7 @@ import { draggable } from '../drag.js';
 import { createEdgePan } from '../edge-autopan.js';
 import { colorHex, colorFg, timeInkForFill } from '../colors.js';
 // 0.7.0（用户）：月格事件条显示标签「emoji 名称」；窄档只留 emoji。
-import { tagForRecord } from '../store.js';
+import { tagForRecord, isSharedCalendar } from '../store.js';
 import { applyTagDisplayLadder, splitTagTitle, tagHourText } from '../tag-display.js';
 import { t } from '../../i18n/index.js';
 import {
@@ -1309,8 +1309,9 @@ function buildChip(event, day, ctx, cellData, bounds) {
         };
       })()
     : {};
+  // 1.0.0（用户 2026-12-05）：共享日历下的所有日程都是共享日程，一律带斜线纹理。
   const chip = el('div', {
-    class: `chip${filled ? ' chip--filled' : ''}${span ? ` chip--span-${span.position}` : ''}${ends.contBefore ? ' chip--cont-before' : ''}${ends.contAfter ? ' chip--cont-after' : ''}${event.ooo ? ' is-ooo' : ''}${event.declined ? ' is-declined' : ''}`,
+    class: `chip${filled ? ' chip--filled' : ''}${span ? ` chip--span-${span.position}` : ''}${ends.contBefore ? ' chip--cont-before' : ''}${ends.contAfter ? ' chip--cont-after' : ''}${event.ooo ? ' is-ooo' : ''}${event.declined ? ' is-declined' : ''}${isSharedCalendar(ctx.store?.getCalendar?.(event.calendarId)) ? ' chip--shared' : ''}`,
     style: { '--chip-color': hex, '--ev-fg': colorFg(event.color) },
     tabindex: '0',
     role: 'button',

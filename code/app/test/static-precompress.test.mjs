@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 
 import { createStaticHandler } from '../lib/static.mjs';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -90,7 +91,7 @@ async function startApiServer(port) {
       ...process.env,
       CALDAV_PORT: String(port),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR, String(port)),
+      TRIM_PKGVAR: path.join(testTmp(VAR_DIR), String(port)),
       CALDAV_USER: 'admin',
       CALDAV_ADMIN_PASSWORD: 'Precompress-Pass-1',
       CALDAV_AUTH: 'on',
@@ -116,7 +117,7 @@ async function makeFixtureWebDir() {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
+  await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true });
   const fixture = await makeFixtureWebDir();
   const handler = createStaticHandler({ webDir: fixture.dir, version: '0.6.12' });
   const { server, port } = await listen(handler.handle);
@@ -263,7 +264,7 @@ async function main() {
   }
 
   await fs.rm(fixture.dir, { recursive: true, force: true });
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
+  await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true });
   for (const child of children) child.kill();
 
   const pass = results.filter((r) => r.pass).length;

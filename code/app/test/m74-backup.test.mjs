@@ -26,11 +26,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0902-backup-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0902-backup');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;

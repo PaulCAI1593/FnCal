@@ -18,6 +18,8 @@ import { colorHex } from './colors.js';
 import { t } from '../i18n/index.js';
 import { createDateFieldButton } from './date-field.js';
 import { enhanceSelect } from './select-listbox.js';
+// 1.0.8（用户 2026-12-06）：导入目标列表里共享日历的色点画菱形。
+import { isSharedCalendar } from './store.js';
 
 const JSON_VERSION = 1;
 
@@ -374,7 +376,10 @@ export function openImportDialog({ store, file = null } = {}) {
     style: { display: 'none' },
   });
   const optionButtons = calendars.map((cal) => {
-    const dot = el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } });
+    const dot = el('span', {
+      class: `cal-select__dot${isSharedCalendar(cal) ? ' cal-select__dot--shared' : ''}`,
+      style: { background: colorHex(cal.color) },
+    });
     const name = el('span', { class: 'io-cal-picker__name', text: cal.displayName });
     const btn = el('button', {
       type: 'button',

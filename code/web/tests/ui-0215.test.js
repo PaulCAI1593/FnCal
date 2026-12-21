@@ -349,7 +349,9 @@ describe('0.2.15 D8 跨周延续箭头（垂直居中、左「>」右「<」）'
     expect(firstOfNext.classList.contains('chip--cont-before')).toBe(true);
     expect(firstOfNext.querySelector('.chip__cont--before')).toBeTruthy();
     // D8/D10 的 CSS 口径：骑中线、13px、描边 2.6
-    expect(viewsCss).toMatch(/\.chip__cont \{[^}]*top: 50%/);
+    // 1.0.8（用户 2026-12-06）：垂直居中改成「贴满段高 + flex」，不再用 top:50%。
+    expect(viewsCss).toMatch(/\.chip__cont \{[^}]*top: 0/);
+    expect(viewsCss).toMatch(/\.chip__cont \{[^}]*align-items: center/);
     expect(viewsCss).toMatch(/\.chip__cont--before \{[^}]*left: 3px/);
     expect(viewsCss).toMatch(/\.chip__cont--after \{[^}]*right: 3px/);
     expect(viewsCss).toMatch(/\.chip__cont svg path,\s*\n\.chip__cont svg polyline \{[^}]*stroke-width: 2\.6/);

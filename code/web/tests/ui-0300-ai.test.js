@@ -664,6 +664,7 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
     const editor = dialog.querySelector('.ai-editor');
     const titles = [...editor.querySelectorAll('.ai-block__title')].map((node) => node.textContent.trim());
     // 0.7.11（M6 §2.4）：标签权限是独立块，插在「操作方式」之后、「对话内代办批准」之前。
+    // 1.0.19 阶段 6：共享邀请权限是独立块，插在「对话内代办批准」之后、「令牌」之前。
     expect(titles).toEqual([
       '名称',
       '日历授权',
@@ -672,6 +673,7 @@ describe('0.3.0 P4 · 设置 →「AI」页签', () => {
       '操作方式',
       '标签权限',
       '对话内代办批准',
+      '共享邀请权限',
       '令牌',
       '删除凭据',
     ]);

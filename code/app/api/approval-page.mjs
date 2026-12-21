@@ -866,6 +866,8 @@ export function createApprovalPage({
   readAccent = null,
   // 0.5.1（M5 §2）：判定后写回执，供 MCP 侧推送（L1）/ 等待工具（L2）/ 搭车（L3）。
   approvalReceipts = null,
+  // 1.0.19 阶段 6：共享邀请/交接/主动共享审批链接执行器（与 HTTP 接口同一套共享逻辑）。
+  shares = null,
 } = {}) {
   if (!aiStore) throw new Error('createApprovalPage 需要 aiStore');
   if (!aiService) throw new Error('createApprovalPage 需要 aiService');
@@ -1181,6 +1183,187 @@ export function createApprovalPage({
     });
   }
 
+  function isShareLink(link) {
+    return Boolean(link) && (link.kind === 'share-inbound' || link.kind === 'share-outbound');
+  }
+
+  function renderShareCard(item, { csrf, token, credentialLabel, decision }) {
+    const pending = !decision;
+    const approveValue = 'approve';
+    const approveLabel = item.kind && String(item.kind).startsWith('outbound') ? '同意执行' : '同意';
+    const action = approvalAction(token, 'decision');
+    const body = pending
+      ? `<form method="post" action="${escapeHtml(action)}" style="display:flex;gap:8px;margin-top:12px">`
+        + `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`
+        + `<input type="hidden" name="id" value="${escapeHtml(item.id)}">`
+        + `<button class="btn btn--primary" type="submit" name="decision" value="${approveValue}">${approveLabel}</button>`
+        + `<button class="btn btn--danger" type="submit" name="decision" value="reject">拒绝</button>`
+        + '</form>'
+      : `<p class="${decision.ok ? 'hint' : 'error'}">${decision.ok ? '已处理。' : '处理失败，请回到 AI 助手重试。'}</p>`;
+    return '<section style="padding:16px;border:1px solid rgba(127,127,127,.28);border-radius:14px;margin-top:12px">'
+      + `<h2 style="margin:0 0 6px;font-size:17px">${escapeHtml(item.title || '共享请求')}</h2>`
+      + (item.detail ? `<p class="hint" style="margin:0">${escapeHtml(item.detail)}</p>` : '')
+      + `<p class="hint" style="margin:6px 0 0">来自 ${escapeHtml(credentialLabel)} 的 AI 助手</p>`
+      + body + '</section>';
+  }
+
+  function renderShareCardsPage({ link, credentialLabel, token, banner = '' }) {
+    const items = Array.isArray(link.shareItems) ? link.shareItems : [];
+    const cards = [];
+    let remaining = 0;
+    const pendingTitles = [];
+    for (const item of items) {
+      const decision = approvalLinks.decisionOf(link, String(item.id));
+      if (!decision) remaining += 1;
+      if (!decision) pendingTitles.push(String(item.title || '共享请求'));
+      cards.push(renderShareCard(item, {
+        csrf: link.csrf, token, credentialLabel, decision,
+      }));
+    }
+    const heading = link.kind === 'share-outbound' ? '共享操作确认' : '共享邀请与交接';
+    const approveAll = link.kind === 'share-outbound' ? '全部同意执行' : '全部同意';
+    const batch = remaining >= 2
+      ? `<form method="post" action="${escapeHtml(approvalAction(token, 'batch'))}" style="display:inline-flex;gap:8px">`
+        + `<input type="hidden" name="csrf" value="${escapeHtml(link.csrf)}">`
+        + `<button class="btn btn--primary" type="submit" name="decision" value="approve">${approveAll}</button>`
+        + '<button class="btn btn--danger" type="submit" name="decision" value="reject">全部拒绝</button>'
+        + '</form>'
+      : '';
+    const body = '<div class="ai-section__head"><h1 class="ai-section__title">' + escapeHtml(heading) + '</h1>'
+      + `<span class="ai-count">待确认 ${remaining} 条</span><div class="ai-section__actions">${batch}</div></div>`
+      + (banner ? `<div class="ai-banner" role="status">${banner}</div>` : '')
+      + `<div class="ai-section__body">${cards.join('')}</div>`
+      + (remaining === 0 ? closePageBlock() : '');
+    return pageShell({ title: heading + ' · FnCal', body });
+  }
+
+  async function renderShareListPage(res, { link, token, banner = '', credential = null }) {
+    sendHtml(res, 200, renderShareCardsPage({ link, credentialLabel: (credential && credential.label) || 'AI 助手', token, banner }), {
+      'Cache-Control': 'no-store',
+    });
+  }
+
+  async function executeShareItem(link, item, decision) {
+    if (!shares) return { ok: false, code: 'share_unavailable' };
+    const kind = String(item.kind || '');
+    const approve = decision !== 'reject';
+    try {
+      if (kind === 'invite') {
+        if (approve) await shares.acceptInvite(link.userId, String(item.id));
+        else await shares.rejectInvite(link.userId, String(item.id));
+        return { ok: true };
+      }
+      if (kind === 'transfer') {
+        if (approve) await shares.acceptTransfer(link.userId, String(item.id));
+        else await shares.declineTransfer(link.userId, String(item.id));
+        return { ok: true };
+      }
+      if (kind === 'outbound-invite') {
+        if (!approve) return { ok: true, cancelled: true };
+        await shares.sendInvite(link.userId, String(item.calendarId), item.input || {});
+        return { ok: true };
+      }
+      if (kind === 'outbound-remove') {
+        if (!approve) return { ok: true, cancelled: true };
+        await shares.removeMember(link.userId, String(item.calendarId), String(item.targetUid));
+        return { ok: true };
+      }
+      return { ok: false, code: 'unsupported_item' };
+    } catch (err) {
+      const code = (err && err.code) || 'failed';
+      return { ok: false, code, message: String((err && err.message) || err) };
+    }
+  }
+
+  function auditShareDecision({ link, credential, id, kind, action, ok, code, mode, remoteAddress }) {
+    writeAudit({
+      event: 'share-decision',
+      decidedBy: 'user',
+      via: 'web_link',
+      id,
+      kind,
+      action,
+      ok,
+      code: ok ? '' : code,
+      userId: link.userId,
+      credentialId: credential.id,
+      remoteAddress,
+      mode,
+    });
+  }
+
+  async function executeClaimedShare({ link, credential, decision, claimed, remoteAddress, mode }) {
+    const items = new Map((link.shareItems || []).map((item) => [String(item.id), item]));
+    const ids = claimed.map(String);
+    const results = new Map();
+    for (const id of ids) {
+      const item = items.get(id);
+      const outcome = item ? await executeShareItem(link, item, decision) : { ok: false, code: 'missing' };
+      results.set(id, outcome);
+      auditShareDecision({
+        link, credential, id, kind: item ? item.kind : '', action: decision === 'reject' ? 'reject' : 'accept',
+        ok: outcome.ok === true, code: outcome.ok ? '' : outcome.code, mode, remoteAddress,
+      });
+    }
+    const batch = { total: ids.length, ok: 0, failed: 0, results: [], code: '' };
+    for (const id of ids) {
+      const entry = results.get(id) || { ok: false, code: 'failed' };
+      approvalLinks.settle(link, id, { action: decision === 'reject' ? 'reject' : 'accept', ok: entry.ok === true, code: entry.ok ? '' : entry.code });
+      // 回执沿用提案回执机制：写失败只记日志，不影响审批结果。
+      if (approvalReceipts) {
+        try {
+          approvalReceipts.publish({ userId: link.userId, credentialId: credential.id, proposalId: id, action: decision === 'reject' ? 'reject' : 'accept', ok: entry.ok === true, code: entry.ok ? '' : entry.code });
+        } catch { /* 忽略回执失败 */ }
+      }
+      batch.results.push({ id, ok: entry.ok === true, code: entry.code || '' });
+      if (entry.ok) batch.ok += 1; else batch.failed += 1;
+    }
+    return { batch, failedRows: [], action: decision === 'reject' ? 'reject' : 'accept' };
+  }
+
+  async function handleShareDecision(req, res, { link, credential, remoteAddress, token }) {
+    const raw = await readBody(req);
+    if (raw === null) return sendHtml(res, 413, renderMessagePage(413, '提交内容过大。', { title: '无法处理' }));
+    const form = new URLSearchParams(raw);
+    if (!safeEqual(form.get('csrf'), link.csrf)) {
+      return sendHtml(res, 403, renderMessagePage(403, '表单已失效，请刷新页面重试。', { title: '无法处理' }));
+    }
+    if (pinRequiredFor(credential) && !unlocked.has(link)) {
+      return sendHtml(res, 403, renderMessagePage(403, '请先输入 PIN。', { title: '需要 PIN' }));
+    }
+    const decision = form.get('decision') === 'reject' ? 'reject' : 'accept';
+    const id = String(form.get('id') || '').trim();
+    if (!id) return sendHtml(res, 400, renderMessagePage(400, '缺少要处理的条目。', { title: '无法处理' }));
+    const again = approvalLinks.resolve(token);
+    if (again.state !== 'ok') return statusPage(res, again.state === 'unknown' ? 404 : 410, again.state);
+    const { claimed } = approvalLinks.claim(link, [id]);
+    if (!claimed.length) return renderShareListPage(res, { link, credential, token, banner: '这一条已经处理过了。' });
+    await executeClaimedShare({ link, credential, decision, claimed, remoteAddress, mode: 'single' });
+    const banner = decision === 'reject' ? '已拒绝所选条目。' : '已同意所选条目。';
+    return renderShareListPage(res, { link, credential, token, banner });
+  }
+
+  async function handleShareBatch(req, res, { link, credential, remoteAddress, token }) {
+    const raw = await readBody(req);
+    if (raw === null) return sendHtml(res, 413, renderMessagePage(413, '提交内容过大。', { title: '无法处理' }));
+    const form = new URLSearchParams(raw);
+    if (!safeEqual(form.get('csrf'), link.csrf)) {
+      return sendHtml(res, 403, renderMessagePage(403, '表单已失效，请刷新页面重试。', { title: '无法处理' }));
+    }
+    if (pinRequiredFor(credential) && !unlocked.has(link)) {
+      return sendHtml(res, 403, renderMessagePage(403, '请先输入 PIN。', { title: '需要 PIN' }));
+    }
+    const decision = form.get('decision') === 'reject' ? 'reject' : 'accept';
+    const again = approvalLinks.resolve(token);
+    if (again.state !== 'ok') return statusPage(res, again.state === 'unknown' ? 404 : 410, again.state);
+    const wanted = approvalLinks.pendingIds(link);
+    const { claimed } = approvalLinks.claim(link, wanted);
+    if (!claimed.length) return renderShareListPage(res, { link, credential, token, banner: '没有待处理的条目了。' });
+    await executeClaimedShare({ link, credential, decision, claimed, remoteAddress, mode: 'all' });
+    const banner = decision === 'reject' ? '已拒绝所选条目。' : '已同意所选条目。';
+    return renderShareListPage(res, { link, credential, token, banner });
+  }
+
   async function executeClaimed({ link, credential, decision, claimed, rows, remoteAddress, mode }) {
     const action = decision === 'reject' ? 'reject' : 'accept';
     const byId = new Map(rows.map((row) => [String(row.id), row]));
@@ -1386,6 +1569,41 @@ export function createApprovalPage({
 
     const skin = await skinFor(link);
     return pageSkinStore.run(skin, async () => {
+      // 1.0.19 阶段 6：共享邀请/交接/主动共享审批链接（条目快照来自 link.shareItems）。
+      if (isShareLink(link)) {
+        if (req.method === 'GET' && parsed.action === 'view') {
+          if (pinRequiredFor(credential) && !unlocked.has(link)) {
+            const nonce = randomBytes(16).toString('base64');
+            sendHtml(res, 200, renderPinPage({
+              csrf: link.csrf,
+              token: parsed.token,
+              credentialLabel: credential.label,
+              attemptsLeft: approvalLinks.pinAttemptsLeft(link),
+              nonce,
+            }), {
+              'Content-Security-Policy':
+                `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+            });
+            return true;
+          }
+          await renderShareListPage(res, { link, credential, token: parsed.token });
+          return true;
+        }
+        if (req.method === 'POST' && parsed.action === 'pin') {
+          await handlePin(req, res, { link, credential, token: parsed.token });
+          return true;
+        }
+        if (req.method === 'POST' && parsed.action === 'decision') {
+          await handleShareDecision(req, res, { link, credential, remoteAddress, token: parsed.token });
+          return true;
+        }
+        if (req.method === 'POST' && parsed.action === 'batch') {
+          await handleShareBatch(req, res, { link, credential, remoteAddress, token: parsed.token });
+          return true;
+        }
+        sendHtml(res, 405, renderMessagePage(405, '这个地址只支持打开链接与提交表单。', { title: '不支持的方法' }));
+        return true;
+      }
       if (req.method === 'GET' && parsed.action === 'view') {
         await renderView(res, { link, credential, token: parsed.token });
         return true;

@@ -604,7 +604,12 @@ export function buildAnnualReviewData({
 
   const calendarSlices = [];
   calendarRows.slice(0, 5).forEach((cal) => calendarSlices.push({
-    id: cal.id, name: cal.name, color: cal.color, count: cal.count,
+    id: cal.id,
+    name: cal.name,
+    color: cal.color,
+    count: cal.count,
+    // 1.0.9（用户 2026-12-06）：共享日历的图例色点改成菱形。
+    shared: cal.shared === true || (Array.isArray(cal.shares) && cal.shares.length > 0),
   }));
   const restCals = calendarRows.slice(5);
   if (restCals.length) {
@@ -990,6 +995,8 @@ export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WID
     pctText: pctOf(slice),
     nameW: mw(String(slice.name), 20),
     pctW: mw(pctOf(slice), 16),
+    // 1.0.9（用户 2026-12-06）：共享日历的图例色点画菱形。
+    diamond: slice.shared === true,
   }));
   const ringFit = settleLegend(ringItems, legendAvailOf(leftInner), 20);
   // 0.8.17（用户 01:00）：环形图位置下移 16px，回到用户认可那张图的基准（0.8.15/0.8.16 是 +9，太靠上）。
@@ -1026,7 +1033,10 @@ export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WID
       let x = leftX + 16 + Math.max(0, (avail - lineW) / 2);
       const y = legendTop + rowIndex * 32 + 12;
       line.forEach((item) => {
-        els.push({ t: 'arc', cx: x + 4.5, cy: y, r: 4.5, a0: 0, a1: Math.PI * 2, fill: item.color });
+        // 共享日历画菱形（半径同样 4.5，视觉重量与圆点一致）。
+        els.push(item.diamond
+          ? { t: 'diamond', cx: x + 4.5, cy: y, r: 4.8, fill: item.color }
+          : { t: 'arc', cx: x + 4.5, cy: y, r: 4.5, a0: 0, a1: Math.PI * 2, fill: item.color });
         els.push(text(x + 15, y, item.name, { size: 20, color: INK, baseline: 'middle' }));
         // 百分比紧跟名称 8px，永不进槽尾、不截断。
         els.push(text(x + 15 + item.nameW + 8, y, item.pctText, { size: 16, color: INK3, baseline: 'middle' }));
@@ -1625,6 +1635,17 @@ export function paintAnnualCard(ctx, layout) {
       ctx.beginPath();
       ctx.moveTo(item.cx, item.cy);
       ctx.arc(item.cx, item.cy, item.r, item.a0, item.a1);
+      ctx.closePath();
+      ctx.fillStyle = item.fill;
+      ctx.fill();
+    } else if (item.t === 'diamond') {
+      // 1.0.9（用户 2026-12-06）：共享日历的图例色点用菱形，与全站共享标记一致。
+      const r = item.r;
+      ctx.beginPath();
+      ctx.moveTo(item.cx, item.cy - r);
+      ctx.lineTo(item.cx + r, item.cy);
+      ctx.lineTo(item.cx, item.cy + r);
+      ctx.lineTo(item.cx - r, item.cy);
       ctx.closePath();
       ctx.fillStyle = item.fill;
       ctx.fill();

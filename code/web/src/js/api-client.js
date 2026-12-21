@@ -61,10 +61,10 @@ export class ApiError extends Error {
   }
 }
 
-/** 412 Precondition Failed：ETag/If-Match 冲突。 */
+/** 412 Precondition Failed（CalDAV）/ 409 Conflict（REST KV，1.0.19 G6）：ETag/If-Match 冲突。 */
 export class ConflictError extends ApiError {
   constructor(message, options = {}) {
-    super(message || t('error.conflict'), { ...options, status: 412, code: 'conflict' });
+    super(message || t('error.conflict'), { ...options, status: options.status || 412, code: 'conflict' });
     this.name = 'ConflictError';
     this.conflict = true;
   }
@@ -228,7 +228,7 @@ function errorFromResponse(res, payload) {
     etag: (payload && (payload.currentEtag || payload.etag)) || res.headers?.get?.('etag') || '',
     updated: (payload && payload.updated) ?? null,
   };
-  if (status === 412) return new ConflictError(message, options);
+    if (status === 412 || (status === 409 && code === 'conflict')) return new ConflictError(message, options);
   if (status === 401) return new UnauthorizedError(message, options);
   return new ApiError(message, options);
 }
@@ -253,6 +253,12 @@ export async function apiRequest(path, options = {}) {
   const authRedirect = options.authRedirect !== false;
   // 0.8.31：内部标记，表示本次请求已经为 403 csrf 重试过，不再重试。
   const csrfRetried = options.csrfRetried === true;
+  // 1.0.19 G6：KV 单键 GET 的 ETag 在响应头里，保存时要拿它做 If-Match。
+  // withMeta=true 时返回 { __apiMeta:true, payload, etag, status }；其它调用方
+  // 不受影响，仍只拿 payload（与之前完全一致）。
+  const withMeta = options.withMeta === true;
+  const done = (payload, etag, status) =>
+    (withMeta ? { __apiMeta: true, payload, etag: etag || '', status } : payload);
   const headers = { Accept: 'application/json', ...(options.headers || {}) };
   let body;
 
@@ -287,8 +293,8 @@ export async function apiRequest(path, options = {}) {
 
   // 304：没有正文，复用上次解析结果。
   if (res.status === 304) {
-    if (cached) return cached.payload;
-    return null;
+    if (cached) return done(cached.payload, cached.etag, 304);
+    return done(null, '', 304);
   }
 
   const payload = await parseBody(res);
@@ -314,11 +320,9 @@ export async function apiRequest(path, options = {}) {
     }
     throw error;
   }
-  if (cacheKey) {
-    const etag = res.headers.get('etag');
-    if (etag) ETAG_CACHE.set(cacheKey, { etag, payload });
-  }
-  return payload;
+  const responseEtag = (res.headers && res.headers.get && res.headers.get('etag')) || '';
+  if (cacheKey && responseEtag) ETAG_CACHE.set(cacheKey, { etag: responseEtag, payload });
+  return done(payload, responseEtag, res.status);
 }
 
 /**

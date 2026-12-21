@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -57,14 +58,14 @@ function cookiesOf(res) {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
+  await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true });
   child = spawn(process.execPath, ['server.mjs'], {
     cwd: appRoot,
     env: {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
+      TRIM_PKGVAR: testTmp(VAR_DIR),
       CALDAV_USER: ADMIN.username,
       CALDAV_ADMIN_PASSWORD: ADMIN.password,
       CALDAV_AUTH: 'on',
@@ -157,7 +158,7 @@ async function main() {
   }
 
   child.kill();
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
+  await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true });
   const pass = results.filter((r) => r.pass).length;
   console.log(`SUMMARY: pass=${pass} fail=${failures} checks=${results.length}`);
   if (failures > 0) process.exitCode = 1;

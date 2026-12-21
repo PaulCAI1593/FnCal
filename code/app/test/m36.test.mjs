@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { hashPassword } from '../auth/accounts.mjs';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -129,7 +130,7 @@ function eventIcs(uid, summary = 'event') {
 }
 
 async function seedAccounts() {
-  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+  const varPath = testTmp(VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
   await fs.writeFile(
@@ -166,7 +167,7 @@ async function main() {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
+      TRIM_PKGVAR: testTmp(VAR_DIR),
       CALDAV_USER: 'admin',
       CALDAV_ADMIN_PASSWORD: ADMIN.password,
       CALDAV_AUTH: 'on',
@@ -354,7 +355,7 @@ async function main() {
     record('carol old password -> 401', '401', String(carolOldLogin.status), carolOldLogin.status === 401);
 
     /* ---------------- audit trail -------------------------------------- */
-    const auditText = await fs.readFile(path.join(appRoot, '..', 'build-tmp', VAR_DIR, 'logs', 'audit.log'), 'utf8').catch(() => '');
+    const auditText = await fs.readFile(path.join(testTmp(VAR_DIR), 'logs', 'audit.log'), 'utf8').catch(() => '');
     const hasCreated = /"event":"account-created"/.test(auditText) && /"event":"account-disabled"/.test(auditText);
     const hasReset = /"event":"account-password-reset"/.test(auditText);
     const noSecrets = !auditText.includes(CAROL.password) && !auditText.includes(newPassword)

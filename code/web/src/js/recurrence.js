@@ -445,7 +445,7 @@ function buildOccurrence(master, recurrenceId, override, dur) {
           ...(typeof master.lunarLeap === 'boolean' ? { lunarLeap: master.lunarLeap } : {}),
           ...(typeof master.lunarRule === 'string' ? { lunarRule: master.lunarRule } : {}),
           ...(Number.isInteger(master.lunarInterval) ? { lunarInterval: master.lunarInterval } : {}),
-          ...(typeof master.lunarUntil === 'string' ? { lunarUntil: master.lunarUntil } : {}),
+          ...(Number.isFinite(master.lunarUntil) && master.lunarUntil > 0 ? { lunarUntil: master.lunarUntil } : {}),
         }
       : {}),
     createdAt: master.createdAt,

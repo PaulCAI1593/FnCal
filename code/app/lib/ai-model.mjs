@@ -256,7 +256,7 @@ export function lunarRuleViewOf(record) {
     day: Number.isInteger(record.lunarDay) ? record.lunarDay : null,
     leap: record.lunarLeap === true,
     interval: Number.isInteger(record.lunarInterval) && record.lunarInterval > 1 ? record.lunarInterval : 1,
-    until: Number.isFinite(record.lunarUntil) ? new Date(record.lunarUntil).toISOString() : null,
+    until: Number.isFinite(record.lunarUntil) && record.lunarUntil > 0 ? new Date(record.lunarUntil).toISOString() : null,
   };
 }
 

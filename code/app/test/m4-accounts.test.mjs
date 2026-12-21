@@ -27,6 +27,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -113,7 +114,7 @@ async function stopServer() {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+  const varPath = testTmp(VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
 

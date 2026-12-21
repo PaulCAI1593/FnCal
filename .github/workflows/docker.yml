@@ -1,15 +1,20 @@
 name: docker
 
-# 触发策略（与 product/M15-Docker部署完善-范围与验收.md 的 D5 一致）：
+# 触发策略：
 #   - pull_request：只构建 linux/amd64 并跑容器冒烟（不推镜像）；
-#   - workflow_dispatch：同上 + buildx 构建 linux/amd64,linux/arm64；
-#     输入 push=true 时把镜像推到 GHCR，默认 false；
-#   - push tag v*：buildx 构建 linux/amd64,linux/arm64（默认不推，推送由手动触发控制）。
+#   - push tag v*：amd64 冒烟 + arm64 单独构建 + 推送 GHCR 多架构镜像（版本 tag）；
+#   - release published：amd64 冒烟 + arm64 构建 + 推送 GHCR 多架构镜像
+#     （版本 tag，并同时更新 latest；tag 由 API 创建时 GitHub 不一定发 push 事件，
+#     所以另加 release published，发布 Release 必定触发一次）；
+#   - workflow_dispatch：amd64 冒烟 + arm64 单独构建（0.8.54 起拆开，见下）；
+#     勾选 push=true 时另推送 GHCR 多架构镜像（只推版本 tag，不动 latest）。
+# 镜像推送到 GHCR：ghcr.io/paulcai1593/fncal:<版本>（amd64 + arm64）。
 on:
   pull_request:
     paths:
       - 'Dockerfile'
       - 'docker-compose.yml'
+      - 'docker-compose.ghcr.yml'
       - 'entrypoint.sh'
       - '.dockerignore'
       - '.github/workflows/docker.yml'
@@ -17,6 +22,8 @@ on:
   push:
     tags:
       - 'v*'
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       push:
@@ -181,14 +188,13 @@ jobs:
           test "$PERM" = "600"
           test "$(docker exec fncal-ci-generated sh -c 'wc -l < /data/admin-initial-password.txt' | tr -d ' ')" = "1"
 
-  multiarch-build:
-    name: buildx (amd64 + arm64)
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+  arm64-build:
+    name: buildx (arm64)
+    # 0.8.54 起拆分：以前 amd64+arm64 共用一个 buildx 调用，qemu 下 arm64 要 40 分钟以上，
+    # 60 分钟超时被取消（run 44707073867）。现在单独平台、超时 120 分钟，且不阻塞发版。
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -199,32 +205,75 @@ jobs:
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
-      - name: Resolve image name
-        id: image
-        run: echo "name=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Build linux/arm64 (qemu)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg VERSION="${{ steps.version.outputs.version }}" \
+            --build-arg REVISION="${GITHUB_SHA}" \
+            --output type=cacheonly \
+            -f Dockerfile .
 
-      - name: Login to GHCR
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.push }}
+      - name: arm64 build passed
+        run: echo "arm64 构建通过（Dockerfile 的 VERSION 校验在 arm64 下同样成立）"
+
+  publish-ghcr:
+    name: publish (GHCR, amd64+arm64)
+    needs: amd64-build-and-smoke
+    if: >-
+      github.event_name == 'release' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.push == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from manifest
+        id: version
+        run: |
+          VERSION="$(sed -n 's/^version=//p' code/fnos/manifest | head -n 1 | tr -d ' \r')"
+          if [ -z "$VERSION" ]; then echo "manifest 缺少 version="; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "FnCal version: $VERSION"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build multi-arch (push optional)
+      - name: Build and push multi-arch image
         shell: bash
         run: |
           set -euo pipefail
-          ARGS=(--platform linux/amd64,linux/arm64
-                --build-arg VERSION="${{ steps.version.outputs.version }}"
-                --build-arg REVISION="${GITHUB_SHA}"
-                -f Dockerfile)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.push }}" = "true" ]; then
-            ARGS+=(--push
-                   -t "${{ steps.image.outputs.name }}:${{ steps.version.outputs.version }}"
-                   -t "${{ steps.image.outputs.name }}:latest")
-          else
-            # 不推送时只验证能构建，不落盘镜像（多架构无法 --load）。
-            ARGS+=(--output type=cacheonly)
+          VERSION="${{ steps.version.outputs.version }}"
+          IMAGE="ghcr.io/paulcai1593/fncal"
+          TAGS="--tag ${IMAGE}:${VERSION}"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAGS="$TAGS --tag ${IMAGE}:latest"
           fi
-          docker buildx build "${ARGS[@]}" .
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$VERSION" \
+            --build-arg REVISION="${GITHUB_SHA}" \
+            $TAGS \
+            --push \
+            -f Dockerfile .
+
+      - name: Inspect pushed manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          docker buildx imagetools inspect "ghcr.io/paulcai1593/fncal:${VERSION}" || \
+            echo "imagetools inspect 不可用；平台列表未确认"

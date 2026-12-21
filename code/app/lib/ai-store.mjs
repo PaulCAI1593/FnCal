@@ -22,16 +22,22 @@ import { hashSecret, randomToken, verifySecretHash } from '../security/tokens.mj
 // 0.4.22（M4 §S1）：审批页 PIN，只存 bcrypt 哈希（与登录口令同一套实现）。
 import { hashPin } from './pin.mjs';
 import { runWithContext } from './request-context.mjs';
+// 1.0.19（H2）：AI 写入共享日历也走统一权限判定。
+import {
+  ROLE, ACTION, calendarRole, decideCalendar, decideEvent,
+} from './share-policy.mjs';
 import { normalizeRetentionDays } from './ai-trash.mjs';
 import {
   DEFAULT_FIELD_MASK,
   DEFAULT_FUTURE_DAYS,
   DEFAULT_PAST_DAYS,
   DELETE_MODES,
+  GRANT_LEVELS,
   GRANT_HIDDEN,
   GRANT_READ,
   GRANT_WRITE,
   NOT_FOUND_BODY,
+  SHARE_INVITE_MODES,
   WRITE_MODES,
   canAcceptProposal,
   deleteModeOf,
@@ -39,6 +45,8 @@ import {
   isVisible,
   normalizeCredentialLimits,
   proposalEffectiveStatus,
+  shareInviteModeOf,
+  shareInviteOutboundOf,
   writeModeOf,
 } from './ai-grants.mjs';
 
@@ -208,6 +216,14 @@ export function normalizeGrantsInput(grantsInput, calendarIds = []) {
   if (grantsInput === undefined) return {};
   if (!isPlainObject(grantsInput)) throw invalid('grants', 'grants 必须是对象');
   const known = new Set(calendarIds);
+  // 1.0.22（E5）：输入侧不再把未知档位静默降级为 hidden，非法档位直接 400。
+  // 读取旧数据仍走 normalizeCredentialLimits 的容错（查看下方 loadCredentials）。
+  for (const [calendarId, level] of Object.entries(grantsInput)) {
+    if (!GRANT_LEVELS.includes(level)) {
+      const message = `日历「${calendarId}」的权限档位不合法：只能是 hidden / read / write`;
+      throw Object.assign(invalid('grants', message), { fields: { grants: message } });
+    }
+  }
   const normalized = normalizeCredentialLimits({ grants: grantsInput }).grants;
   for (const calendarId of Object.keys(normalized)) {
     if (!known.has(calendarId)) throw invalid('grants', `日历不存在：${calendarId}`);
@@ -235,6 +251,8 @@ export function publicCredential(credential, { calendarIds = [] } = {}) {
     deleteMode: credential.deleteMode,
     tagWriteMode: credential.tagWriteMode,
     tagDeleteMode: credential.tagDeleteMode,
+    shareInviteMode: credential.shareInviteMode,
+    shareInviteOutbound: credential.shareInviteOutbound,
     grants: credential.grants,
   });
   // 0.4.23（M4 §S13/A11）：存量凭据兼容——没有提案模式时对外按「代办批准关闭、未设 PIN」读。
@@ -253,6 +271,9 @@ export function publicCredential(credential, { calendarIds = [] } = {}) {
     // 0.7.12（M6 §2.1）：标签两项权限回读（新建与编辑 / 删除），旧凭据补默认 proposal。
     tagWriteMode: window.tagWriteMode,
     tagDeleteMode: window.tagDeleteMode,
+    // 1.0.19 阶段 6：共享邀请处理档位（A，默认提案）与主动发起开关（B，默认关）。
+    shareInviteMode: shareInviteModeOf(credential),
+    shareInviteOutbound: shareInviteOutboundOf(credential),
     // 0.4.13（M4 §4）：允许 AI 助手经 MCP 批准该凭据自己产生的提案；默认关。
     agentApproval: approvalEffective,
     // 0.4.22（M4 §S1）：审批页是否需要 PIN；只回「是否已设置」，绝不回显哈希或 PIN。
@@ -425,18 +446,76 @@ export function createAiStore({
   }
 
   async function calendarIdsFor(userId) {
-    return withUser(userId, () => store.listCalendars());
+    return withUser(userId, async () => {
+      const own = await store.listCalendars();
+      // 1.0.0 P1：已接受的共享日历也算该用户的日历（授权按 role 映射）。
+      if (typeof store.listSharedCalendars !== 'function') return own;
+      let shared = [];
+      try {
+        shared = await store.listSharedCalendars();
+      } catch {
+        shared = [];
+      }
+      const merged = own.slice();
+      for (const item of shared) {
+        const calendarId = item && item.meta ? item.meta.id : null;
+        if (calendarId && !merged.includes(calendarId)) merged.push(calendarId);
+      }
+      return merged;
+    });
   }
 
   /* ------------------------------------------------- 事件读写（P2 唯一写路径） */
 
   /** 日历元数据（id/displayName/color/order/type），P2 列表用。 */
   async function listCalendarMetasFor(userId) {
-    return withUser(userId, () => store.listCalendarMetas());
+    return withUser(userId, async () => {
+      const own = await store.listCalendarMetas();
+      if (typeof store.listSharedCalendars !== 'function') return own;
+      let shared = [];
+      try {
+        shared = await store.listSharedCalendars();
+      } catch {
+        shared = [];
+      }
+      const seen = new Set(own.map((meta) => meta && meta.id));
+      const merged = own.slice();
+      for (const item of shared) {
+        const meta = item && item.meta;
+        if (!meta || seen.has(meta.id)) continue;
+        seen.add(meta.id);
+        merged.push({
+          ...meta,
+          shared: true,
+          role: item.role === 'write' ? 'write' : 'read',
+          ownerId: item.ownerId,
+        });
+      }
+      return merged;
+    });
   }
 
   async function calendarExistsFor(userId, calendarId) {
-    return withUser(userId, () => store.calendarExists(calendarId));
+    return withUser(userId, async () => {
+      // 1.0.19（A3）：已接受的共享日历不在本人目录下，calendarExists 会返回 false；
+      // 用访问解析判定存在性（可见性仍由凭据档位决定）。
+      if (typeof store.resolveCalendarAccess === 'function') {
+        return Boolean(await store.resolveCalendarAccess(calendarId).catch(() => null));
+      }
+      return store.calendarExists(calendarId);
+    });
+  }
+
+  /**
+   * 1.0.19（A3 / H2）；1.0.21 C1：共享日历上的访问与成员角色；自己的日历返回 null。
+   * 供 share-policy.mjs 的 decideCalendar / decideEvent 判定。
+   */
+  async function sharedAccessFor(userId, calendarId) {
+    if (typeof store.resolveCalendarAccess !== 'function') return null;
+    const access = await withUser(userId, () => store.resolveCalendarAccess(calendarId)).catch(() => null);
+    if (!access) return null;
+    const role = calendarRole(userId, access);
+    return role && role !== ROLE.OWNER ? { role, access } : null;
   }
 
   /** 0.8.47（§三·c）：写工具判「订阅只读」需要看 meta 里的 subscriptionUrl。 */
@@ -486,6 +565,38 @@ export function createAiStore({
     const expected = input.expectEtag ? String(input.expectEtag) : null;
     await assertCalendarNotSubscription(userId, calendarId);
 
+    // 1.0.19（G2 / H2 / A3）：共享日历上的 AI 写入按统一规则判定。
+    // 成员不能新建、不能删除；只读成员不能写；读写成员只能修改已有内容。
+    const shared = await sharedAccessFor(userId, calendarId);
+    const sharedRole = shared ? shared.role : '';
+    const sharedAccess = shared ? shared.access : null;
+    if (sharedRole) {
+      if (action === 'create') {
+        const decision = decideCalendar({ viewerId: userId, access: sharedAccess, action: ACTION.CREATE });
+        if (!decision.allowed) {
+          throw Object.assign(new Error('共享日历的读写成员不能新建日程或任务：请让发起人创建，或由发起人在共享日历里操作。'), {
+            code: 'write_reject', reason: 'shared-create-forbidden', status: 403,
+          });
+        }
+      }
+      if (action === 'delete') {
+        const decision = decideCalendar({ viewerId: userId, access: sharedAccess, action: ACTION.DELETE });
+        if (!decision.allowed) {
+          throw Object.assign(new Error('只有发起人可以删除共享日历中的日程或任务。'), {
+            code: 'write_reject', reason: 'shared-delete-forbidden', status: 403,
+          });
+        }
+      }
+      if (action === 'update') {
+        const decision = decideCalendar({ viewerId: userId, access: sharedAccess, action: ACTION.EDIT });
+        if (!decision.allowed) {
+          throw Object.assign(new Error('该日历只有「只读」权限。'), {
+            code: 'write_reject', reason: 'not-writable', status: 403,
+          });
+        }
+      }
+    }
+
     const current = await withUser(userId, () => store.getObject(calendarId, uid));
     const currentEtag = current ? current.etag : null;
 
@@ -501,6 +612,28 @@ export function createAiStore({
     if (action !== 'delete') {
       const ics = String(input.ics || '');
       if (!ics) throw conflict('empty_after', { expectedEtag: expected, currentEtag });
+      // 1.0.19（H1）：读写成员不能经 AI 改重复规则/实例日期（与 CalDAV、REST 同口径）。
+      if (sharedRole === ROLE.WRITE && current && current.content) {
+        const seriesOf = (text) => String(text || '').split(/\r?\n/)
+          .filter((line) => /^(RRULE|RDATE|EXDATE|RECURRENCE-ID)[;:]/i.test(line))
+          .map((line) => line.trim().toUpperCase())
+          .sort()
+          .join('\n');
+        if (seriesOf(current.content) !== seriesOf(ics)) {
+          const decision = decideEvent({
+            viewerId: userId,
+            event: null,
+            calendarAccess: sharedAccess,
+            action: ACTION.EDIT,
+            changes: ['recurrence'],
+          });
+          if (!decision.allowed) {
+            throw Object.assign(new Error('重复规则与系列设置只能由发起人修改。'), {
+              code: 'write_reject', reason: 'recurrence_owner_only', status: 403,
+            });
+          }
+        }
+      }
       const put = await withUser(userId, () => store.putObject(calendarId, uid, ics));
       if (!put || put.missingCalendar) throw missingCalendar();
       logEvent('ai-change-applied', {
@@ -559,9 +692,54 @@ export function createAiStore({
     return changed;
   }
 
+  /** 1.0.0 P1：已接受的共享日历 → 既有「日历级三档」的默认映射（read / write）。 */
+  async function sharedGrantMapFor(userId) {
+    if (typeof store.listSharedCalendars !== 'function') return new Map();
+    let items;
+    try {
+      items = await withUser(userId, () => store.listSharedCalendars());
+    } catch {
+      return new Map();
+    }
+    const map = new Map();
+    for (const item of items || []) {
+      const calendarId = item && item.meta ? item.meta.id : null;
+      if (!calendarId) continue;
+      map.set(calendarId, item.role === 'write' ? GRANT_WRITE : GRANT_READ);
+    }
+    return map;
+  }
+
+  /**
+   * 1.0.0 P1：共享日历的授权归一。显式选择优先（用户可把 write 共享降为 read 或 hidden），
+   * 没列出的按发起人给的 role 映射：write → write，read → read。不新开档位。
+   */
+  function applySharedGrants(grants, explicit, sharedGrants) {
+    for (const [calendarId, level] of sharedGrants) {
+      if (!Object.prototype.hasOwnProperty.call(explicit, calendarId)) {
+        grants[calendarId] = level;
+      }
+    }
+    return grants;
+  }
+
   async function createCredential(userId, input = {}) {
     const label = normalizeLabel(input.label);
     const calendarIds = await calendarIdsFor(userId);
+    // 1.0.21 B1：新建凭据的档位非法值返回 400（字段级），不静默回退为默认档位。
+    // 读旧数据仍由 normalizeCredentialLimits / *_ModeOf 兜底。
+    const modeRules = [
+      ['writeMode', WRITE_MODES, '写入模式不合法'],
+      ['deleteMode', DELETE_MODES, '删除方式不合法'],
+      ['tagWriteMode', WRITE_MODES, '标签权限不合法'],
+      ['tagDeleteMode', WRITE_MODES, '标签权限不合法'],
+      ['shareInviteMode', SHARE_INVITE_MODES, '共享邀请处理方式不合法'],
+    ];
+    for (const [field, allowed, message] of modeRules) {
+      if (input[field] !== undefined && !allowed.includes(input[field])) {
+        throw invalid(field, message);
+      }
+    }
     const limits = normalizeCredentialLimits(input);
     const explicitGrants = normalizeGrantsInput(input.grants, calendarIds);
     const grants = { ...explicitGrants };
@@ -591,6 +769,9 @@ export function createAiStore({
       // 0.7.12（M6 §2.1）：标签两项权限（新建与编辑 / 删除），默认 proposal。
       tagWriteMode: limits.tagWriteMode,
       tagDeleteMode: limits.tagDeleteMode,
+      // 1.0.19 阶段 6：共享邀请权限随凭据持久化，默认提案 + 主动发起关闭。
+      shareInviteMode: limits.shareInviteMode,
+      shareInviteOutbound: limits.shareInviteOutbound,
       agentApproval,
       // 0.9.1（C.4）：附件权限开关，默认开（老凭据升级后仍可读附件）。
       allowAttachments: input.allowAttachments !== false,
@@ -605,6 +786,8 @@ export function createAiStore({
         credential.grants[calendarId] = GRANT_HIDDEN;
       }
     }
+    // 1.0.0 P1：共享日历按 role 映射到三档（显式选择优先）。
+    applySharedGrants(credential.grants, explicitGrants, await sharedGrantMapFor(userId));
     // 0.8.47：订阅日历默认只读；显式 write 降为 read。
     applySubscriptionGrants(credential.grants, explicitGrants, await subscriptionIdsFor(userId));
     const file = await loadCredentials(userId);
@@ -628,6 +811,8 @@ export function createAiStore({
       const grants = {};
       for (const calendarId of calendarIds) grants[calendarId] = GRANT_HIDDEN;
       Object.assign(grants, next);
+      // 1.0.0 P1：共享日历按 role 补默认档（显式选择优先）。
+      applySharedGrants(grants, next, await sharedGrantMapFor(userId));
       // 0.8.47：订阅日历只读——合法保存不报错，直接把 write 归一成 read。
       applySubscriptionGrants(grants, next, await subscriptionIdsFor(userId));
       target.grants = grants;
@@ -655,6 +840,19 @@ export function createAiStore({
       if (patch[field] === undefined) continue;
       if (!WRITE_MODES.includes(patch[field])) throw invalid(field, '标签权限不合法');
       target[field] = patch[field];
+    }
+    // 1.0.19 阶段 6：共享邀请权限（A 两档 / B 独立开关）；非法值 400，不静默降级。
+    if (patch.shareInviteMode !== undefined) {
+      if (!['proposal', 'direct'].includes(patch.shareInviteMode)) {
+        throw invalid('shareInviteMode', '共享邀请处理方式不合法');
+      }
+      target.shareInviteMode = patch.shareInviteMode;
+    }
+    if (patch.shareInviteOutbound !== undefined) {
+      if (typeof patch.shareInviteOutbound !== 'boolean') {
+        throw invalid('shareInviteOutbound', '共享邀请主动发起开关不合法');
+      }
+      target.shareInviteOutbound = patch.shareInviteOutbound;
     }
     if (patch.rateLimit !== undefined) {
       target.rateLimit = normalizeRateLimit(patch.rateLimit);
@@ -771,6 +969,11 @@ export function createAiStore({
         if (!credential.tokenHash) continue;
         if (credential.tokenHint && hint && credential.tokenHint !== hint) continue;
         if (!verifySecretHash(token, credential.tokenHash)) continue;
+        // 1.0.0 P1：老凭据没记过共享日历 → 按当前 role 在内存里补默认档，
+        // 不写盘（下次用户在设置页保存时才落盘）。
+        try {
+          applySharedGrants(credential.grants, {}, await sharedGrantMapFor(account.id));
+        } catch { /* 共享表读不到时保持原样 */ }
         return { userId: account.id, credential };
       }
     }

@@ -71,6 +71,17 @@ describe('api-client', () => {
     );
   });
 
+  it('409 + code=conflict 也抛 ConflictError（1.0.19 G6：KV 过期版本返回 409），并保留状态码', async () => {
+    restore = installFetchMock(async () =>
+      jsonResponse({ code: 'conflict', message: '内容已被更新，请重新载入后保存。', currentEtag: 'abc' }, { status: 409 }),
+    );
+    const err = await apiRequest('/api/v1/kv/x', { method: 'PUT', body: 1 }).catch((e) => e);
+    expect(err).toBeInstanceOf(ConflictError);
+    expect(err.status).toBe(409);
+    expect(err.conflict).toBe(true);
+    expect(err.message).toContain('重新载入');
+  });
+
   it('401 通知上层并抛 UnauthorizedError', async () => {
     const onUnauthorized = vi.fn();
     setUnauthorizedHandler(onUnauthorized);

@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -104,7 +105,7 @@ async function rest(session, method, pathname, { body, headers = {} } = {}) {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+  const varPath = testTmp(VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
   // The fnOS wizard writes this file; the server must consume uidDomain from it.
@@ -269,9 +270,9 @@ async function main() {
       body: { ...kvEvent, title: 'stale' },
       headers: { 'If-Match': '"0000"' },
     });
-    record('KV PUT with stale If-Match -> 412 conflict', '412 conflict',
+    record('KV PUT with stale If-Match -> 409 conflict', '409 conflict',
       `${stale.status} ${stale.json && stale.json.code}`,
-      stale.status === 412 && stale.json && stale.json.code === 'conflict');
+      stale.status === 409 && stale.json && stale.json.code === 'conflict');
 
     /* ------------- uid domain comes from config.json -------------------- */
     const configRead = await fs.readFile(path.join(varPath, 'config.json'), 'utf8');

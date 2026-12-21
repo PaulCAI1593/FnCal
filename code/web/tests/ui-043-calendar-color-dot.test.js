@@ -153,11 +153,14 @@ describe('0.4.3 日历色点跟随日历自定义色', () => {
     for (const [name, text] of Object.entries(SRC)) {
       expect(name, text).not.toMatch(/class: 'chip__dot'/);
     }
-    // 四处都得真的带上色点类，不能只是删掉
-    expect(SRC.searchJs).toMatch(/class: 'cal-select__dot'/);
-    expect(SRC.accountDialogJs).toMatch(/class: 'cal-select__dot'/);
-    expect(SRC.calendarDialogJs).toMatch(/class: 'cal-select__dot'/);
-    expect(SRC.dataIoJs).toMatch(/class: 'cal-select__dot'/);
+    // 四处都得真的带上色点类，不能只是删掉。
+    // 1.0.8（用户 2026-12-06）：共享日历的色点改菱形，类名改成模板串
+    // `cal-select__dot${isSharedCalendar(cal) ? ' cal-select__dot--shared' : ''}`，
+    // 所以这里认「class: `cal-select__dot」这个开头（仍是同一个色点元素）。
+    expect(SRC.searchJs).toMatch(/class: `cal-select__dot/);
+    expect(SRC.accountDialogJs).toMatch(/class: `cal-select__dot/);
+    expect(SRC.calendarDialogJs).toMatch(/class: `cal-select__dot/);
+    expect(SRC.dataIoJs).toMatch(/class: `cal-select__dot/);
   });
 
   it('侧栏日历菜单的勾选按 hex 判定（app.js 不再比较 key）', () => {

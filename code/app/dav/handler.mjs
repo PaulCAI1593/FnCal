@@ -39,6 +39,9 @@ import {
 } from '../lib/merge-sync.mjs';
 import { challengeHeaders, isMutatingMethod } from '../auth/index.mjs';
 import { currentContext } from '../lib/request-context.mjs';
+import {
+  ROLE, ACTION, calendarRole, decideCalendar, decideEvent,
+} from '../lib/share-policy.mjs';
 import { nextTaskDue, taskRepeats } from '../lib/task-repeat.mjs';
 import {
   archivedOccurrenceIcs,
@@ -49,7 +52,8 @@ import {
   restoredOccurrenceRecord,
 } from '../lib/task-archive.mjs';
 
-const SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
+// 1.0.0 P1 审查 M2：集合段允许 `~`——共享日历与自己同 id 时用 `<id>~<owner 前 6 位>`。
+const SEGMENT_RE = /^[A-Za-z0-9._~-]{1,128}$/;
 const RESOURCE_RE = /^[A-Za-z0-9._-]{1,128}\.ics$/i;
 const DAV_HEADER = '1, 2, 3, calendar-access, sync-collection';
 const ALLOW_HEADER = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCALENDAR';
@@ -179,6 +183,139 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     const payload = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8');
     res.writeHead(status, { 'Content-Length': payload.length, ...headers });
     res.end(payload);
+  }
+
+  /* -------- 1.0.0 P1 审查 M2：共享日历与自有日历同 id 的 DAV 集合名 -------- */
+
+  const SHADOW_SEP = '~';
+  const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'REPORT']);
+
+  /** `<id>~<ownerUid 前 6 位>`：只在共享日历与自己的日历同 id 时使用。 */
+  function shadowName(calendarId, ownerId) {
+    return `${calendarId}${SHADOW_SEP}${String(ownerId).slice(0, 6)}`;
+  }
+
+  function splitShadowName(name) {
+    const text = String(name || '');
+    const at = text.lastIndexOf(SHADOW_SEP);
+    if (at <= 0 || at === text.length - 1) return null;
+    return { baseId: text.slice(0, at), suffix: text.slice(at + 1) };
+  }
+
+  /** 集合在 URL 里的名字：影子共享集合用 davName，自有集合用 calendar。 */
+  function davNameOf(target) {
+    return (target && target.davName) || (target && target.calendar) || '';
+  }
+
+  /**
+   * 共享集合的数据在发起人目录，而 store 按「当前登录用户」的上下文取目录。
+   * 这里在本次请求内临时把上下文切到发起人，复用已有 store 调用；权限不能再
+   * 依赖切上下文后的 resolveCalendarAccess（那会算成 owner），由 target.role
+   * 在方法入口单独判定。
+   */
+  async function withOwner(ownerUid, fn) {
+    if (!ownerUid) return fn();
+    const ctx = currentContext();
+    if (!ctx) return fn();
+    const previous = ctx.userId;
+    ctx.userId = ownerUid;
+    try {
+      return await fn();
+    } finally {
+      ctx.userId = previous;
+    }
+  }
+
+  function withTargetOwner(target, fn) {
+    return target && target.calendarOwner ? withOwner(target.calendarOwner, fn) : fn();
+  }
+
+  /**
+   * 把 `personal~a1b2c3` 解析成 `{ calendar: 'personal', calendarOwner, role, davName }`。
+   * 只有名字确实对应「已共享给当前用户」的集合时才改写，其它 404 / 走原逻辑。
+   */
+  async function qualifyTarget(target) {
+    if (!target || (target.kind !== 'calendar' && target.kind !== 'event')) return target;
+    if (target.merge) return target;
+    const split = splitShadowName(target.calendar);
+    if (!split || !/^[A-Za-z0-9]{1,16}$/.test(split.suffix)) return target;
+    const shared = typeof store.listSharedCalendars === 'function' ? await store.listSharedCalendars() : [];
+    const hit = shared.find((item) => item.meta && item.meta.id === split.baseId
+      && String(item.ownerId).slice(0, 6) === split.suffix);
+    if (!hit) return target;
+    logger.event('share-dav-shadowed', { calendarId: split.baseId, ownerId: hit.ownerId, davName: target.calendar });
+    // href 由 resolveDavTarget 生成，本身已带 `~suffix`，保持原样即可。
+    return {
+      ...target,
+      calendar: split.baseId,
+      davName: target.calendar,
+      calendarOwner: hit.ownerId,
+      role: hit.role,
+      memberId: currentContext()?.userId || '',
+    };
+  }
+
+  /** 共享集合动作映射：日历属性/删集合属管理；只读方法属查看；其余属编辑。 */
+  function sharedActionForMethod(target, method) {
+    if (target && target.kind === 'calendar'
+      && ['PROPPATCH', 'DELETE', 'MKCALENDAR', 'MKCOL', 'MOVE', 'COPY'].includes(method)) return ACTION.MANAGE;
+    if (READ_ONLY_METHODS.has(method)) return ACTION.VIEW;
+    return ACTION.EDIT;
+  }
+
+  /**
+   * 影子共享集合的写权限：只读档全部写方法 403；日历级操作（改 meta / 删集合）
+   * 对任何共享档都 403，成员只能写事件对象。
+   * 1.0.21 C1：判定统一走 share-policy.mjs。
+   */
+  function sharedWriteForbidden(target, method) {
+    if (!target || !target.calendarOwner) return false;
+    // 事件对象 DELETE 的具体拒绝理由（delete_owner_only）交给 handleDelete。
+    if (target.kind === 'event' && method === 'DELETE') return false;
+    const decision = decideCalendar({
+      viewerId: target.memberId || '',
+      access: { ownerId: target.calendarOwner, role: target.role },
+      action: sharedActionForMethod(target, method),
+    });
+    return !decision.allowed;
+  }
+
+  /** 1.0.19 H1：重复规则/实例日期相关行的语义签名，用于拦截读写成员经 CalDAV 改系列。 */
+  function recurrenceSignature(text) {
+    return String(text || '').split(/\r?\n/)
+      .filter((line) => /^(RRULE|RDATE|EXDATE|RECURRENCE-ID)[;:]/i.test(line))
+      .map((line) => line.trim().toUpperCase())
+      .sort()
+      .join('\n');
+  }
+
+  /**
+   * 1.0.19（H2）：CalDAV 写入口的共享角色。
+   * 影子共享集合（~后缀）在 withTargetOwner 里上下文已切到发起人，只能信 target.role；
+   * 非影子路径（直接用共享日历 id）上下文是当前用户，按 store.resolveCalendarAccess 判定。
+   * 1.0.21 C1：角色统一由 share-policy.mjs 的 calendarRole 算出。
+   */
+  async function sharedAccessContext(target, calendarId) {
+    if (target && target.calendarOwner) {
+      return {
+        viewer: target.memberId || '',
+        access: { ownerId: target.calendarOwner, role: target.role },
+      };
+    }
+    if (!calendarId || calendarId === 'default' || calendarId === 'tasks') return '';
+    const viewer = currentContext()?.userId || '';
+    if (!viewer) return null;
+    const access = typeof store.resolveCalendarAccess === 'function'
+      ? await store.resolveCalendarAccess(calendarId).catch(() => null) : null;
+    if (!access) return null;
+    return { viewer, access };
+  }
+
+  async function sharedWriteRoleOf(target, calendarId) {
+    const sharedCtx = await sharedAccessContext(target, calendarId);
+    if (!sharedCtx || typeof sharedCtx === 'string') return '';
+    const role = calendarRole(sharedCtx.viewer, sharedCtx.access);
+    return role && role !== ROLE.OWNER ? role : '';
   }
 
   function readBody(req, limit = 5 * 1024 * 1024) {
@@ -431,17 +568,26 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       const childMerge = target.merge && live.kind === 'calendar' && live.calendar === target.merge.calendarId
         ? target.merge
         : null;
-      const childMeta = live.kind === 'calendar'
-        ? { ...(await store.readCalendarMeta(live.calendar) || {}), ...(childMerge ? { merge: true } : {}) }
-        : null;
-      const childCtag = live.kind === 'calendar'
-        ? (childMerge ? await mergedCtagOf(childMerge) : await store.ctag(live.calendar))
-        : null;
-      const childEvent = live.kind === 'event' ? await store.getEvent(live.calendar, live.file) : null;
-      const childCalendarMeta = live.kind === 'calendar'
-        ? childMeta
-        : (live.kind === 'event' ? await store.readCalendarMeta(live.calendar) : null);
-      const childWritable = !childCalendarMeta || childCalendarMeta.davAccess !== 'ro';
+      // 1.0.0 P1 审查 M2：影子共享集合的 meta / ctag / 对象都在发起人目录里，
+      // 这一段读取要按 child 的 owner 上下文执行；只读档一律报不可写。
+      const childParts = await withTargetOwner(live, async () => {
+        const meta = live.kind === 'calendar'
+          ? { ...(await store.readCalendarMeta(live.calendar) || {}), ...(childMerge ? { merge: true } : {}) }
+          : null;
+        const ctag = live.kind === 'calendar'
+          ? (childMerge ? await mergedCtagOf(childMerge) : await store.ctag(live.calendar))
+          : null;
+        const event = live.kind === 'event' ? await store.getEvent(live.calendar, live.file) : null;
+        const calendarMeta = live.kind === 'calendar'
+          ? meta
+          : (live.kind === 'event' ? await store.readCalendarMeta(live.calendar) : null);
+        return { meta, ctag, event, calendarMeta };
+      });
+      const childMeta = childParts.meta;
+      const childCtag = childParts.ctag;
+      const childEvent = childParts.event;
+      const childWritable = !childParts.calendarMeta
+        || (live.role === 'read' ? false : childParts.calendarMeta.davAccess !== 'ro');
       const shared = requested.filter((n) => KNOWN_PROPS.has(n));
       childBodies.push(await responseXml(live, shared, {
         meta: childMeta,
@@ -453,12 +599,29 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     return body + childBodies.join('');
   }
 
+  /** 1.0.0 P1：自己目录或已接受的共享日历都算「存在」。 */
+  async function canAccessCalendar(calendarId) {
+    if (!calendarId) return false;
+    if (typeof store.resolveCalendarAccess === 'function') {
+      return Boolean(await store.resolveCalendarAccess(calendarId));
+    }
+    return store.calendarExists(calendarId);
+  }
+
+  /** 1.0.0 P1 审查 M2：先解析影子共享集合，再在发起人上下文里做存在性检查。 */
   async function hydrate(target) {
+    const qualified = await qualifyTarget(target);
+    // childrenOf 造出来的子项已经带着 calendarOwner（URL 里不一定有 `~`），一并切上下文。
+    if (qualified && qualified.calendarOwner) return withOwner(qualified.calendarOwner, () => hydrateInner(qualified));
+    return hydrateInner(target);
+  }
+
+  async function hydrateInner(target) {
     const merge = target.merge || null;
     if (target.kind === 'calendar') {
       // 0.8.48：合并开启时任务日历不在 DAV 暴露。
       if (merge && target.calendar === merge.taskCalendarId) return { ...target, kind: 'unknown' };
-      if (!(await store.calendarExists(target.calendar))) {
+      if (!(await canAccessCalendar(target.calendar))) {
         return { ...target, kind: 'unknown' };
       }
       // 0.2.1：`davAccess: 'hidden'` 的日历不发布到 CalDAV —— 不出现在 listing，
@@ -532,6 +695,10 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       const orderedMetas = typeof store.listCalendarMetas === 'function'
         ? await store.listCalendarMetas()
         : (await store.listCalendars()).map((id) => ({ id }));
+      // 1.0.0 P1：已接受的共享日历作为独立集合出现在接受方的 calendar-home。
+      const sharedItems = typeof store.listSharedCalendars === 'function'
+        ? await store.listSharedCalendars()
+        : [];
       const visible = [];
       for (const metaItem of orderedMetas) {
         const id = metaItem.id;
@@ -541,6 +708,20 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
         // 0.8.48：合并开启时任务日历并进合并集合，不再单独出现在 DAV 列表。
         if (target.merge && id === target.merge.taskCalendarId) continue;
         visible.push({ kind: 'calendar', username, calendar: id, href: calendarHref(username, id) });
+      }
+      // 1.0.0 P1 审查 M2：共享日历与自己日历同 id 时不能丢弃（旧实现直接去重，
+      // B 只能看到自己的 personal，别人的 personal 永久消失）。改发区分名
+      // `<id>~<ownerUid 前 6 位>`，两个集合都能列出、都能读。
+      const ownIds = new Set(visible.map((item) => item.calendar));
+      for (const item of sharedItems) {
+        if (item.meta && item.meta.davAccess === 'hidden') continue;
+        const baseId = item.meta.id;
+        const shadowed = ownIds.has(baseId);
+        const name = shadowed ? shadowName(baseId, item.ownerId) : baseId;
+        if (shadowed) {
+          logger.event('share-dav-shadowed', { calendarId: baseId, ownerId: item.ownerId, davName: name });
+        }
+        visible.push({ kind: 'calendar', username, calendar: name, href: calendarHref(username, name) });
       }
       return visible;
     }
@@ -564,8 +745,12 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
         kind: 'event',
         username,
         calendar: target.calendar,
+        ...(target.davName ? { davName: target.davName } : {}),
+        ...(target.calendarOwner ? { calendarOwner: target.calendarOwner, role: target.role } : {}),
         file: object.file,
-        href: objectHref(username, target.calendar, object.file),
+        // 1.0.0 P1 审查 M2：事件 href 必须挂在影子集合名下，否则客户端回写到
+        // 自己的同 id 日历。
+        href: objectHref(username, davNameOf(target), object.file),
       }));
     }
     return [];
@@ -605,7 +790,9 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     // 0.8.46：订阅日历同样算只读（davAccessOf 会把 subscriptionUrl 归一成 'ro'），
     // 否则客户端 PROPFIND 看到可写、PUT 才被 403 拒，属于自相矛盾的提示。
     const writable = ['event', 'calendar'].includes(live.kind)
-      ? (await davAccessOf(live.calendar)) !== 'ro'
+      // 1.0.0 P1 审查 M2：共享集合只读档必须报不可写（上下文切到发起人后
+      // davAccessOf 会读到发起人的 rw，不能用它判断）。
+      ? (live.role === 'read' ? false : (await davAccessOf(live.calendar)) !== 'ro')
       : true;
     const inner = await responseXml(live, props, { includeChildren, meta, ctag, writable });
     send(res, 207, { 'Content-Type': 'application/xml; charset=utf-8' }, multistatus(inner));
@@ -692,7 +879,7 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
           merge,
           mergeCalendarId: merge ? merge.calendarId : undefined,
           file: event.file,
-          href: objectHref(live.username, merge ? merge.calendarId : live.calendar, event.file),
+          href: objectHref(live.username, merge ? merge.calendarId : davNameOf(live), event.file),
         };
         responses.push(await reportEventResponse(evTarget, event, props, expandRange));
       }
@@ -702,12 +889,14 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     // calendar-multiget
     const hrefs = findAll(doc, 'href').map((n) => (n.text || '').trim()).filter(Boolean);
     for (const href of hrefs) {
-      const resolved = resolveTarget(href.startsWith('/') ? href : new URL(href, 'http://localhost').pathname);
+      const resolvedRaw = resolveTarget(href.startsWith('/') ? href : new URL(href, 'http://localhost').pathname);
+      // 1.0.0 P1 审查 M2：multiget 的 href 可能指向影子共享集合，先解析 owner。
+      const resolved = await qualifyTarget(resolvedRaw);
       if (resolved.kind !== 'event') {
         responses.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
       }
-      const event = await store.getEvent(resolved.calendar, resolved.file);
+      const event = await withTargetOwner(resolved, () => store.getEvent(resolved.calendar, resolved.file));
       if (!event) {
         responses.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
@@ -792,7 +981,8 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     const parts = [];
     for (const change of outcome.changes) {
       const file = `${change.uid}.ics`;
-      const href = objectHref(target.username, target.calendar, file);
+      // 1.0.0 P1 审查 M2：影子共享集合的 href 必须带 `~owner` 段。
+      const href = objectHref(target.username, davNameOf(target), file);
       if (change.deleted) {
         parts.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
@@ -813,7 +1003,7 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     if (target.kind !== 'calendar') {
       return send(res, 405, { Allow: ALLOW_HEADER }, 'MKCALENDAR target must be a calendar collection\n');
     }
-    if (await store.calendarExists(target.calendar)) {
+    if (await canAccessCalendar(target.calendar)) {
       return send(res, 405, { Allow: ALLOW_HEADER }, 'already exists\n');
     }
     let displayName = target.calendar;
@@ -873,7 +1063,7 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       return send(res, 403, { 'Content-Type': 'application/xml; charset=utf-8' },
         '<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:"><D:cannot-modify-protected-property/></D:error>');
     }
-    if (!(await store.calendarExists(target.calendar))) {
+    if (!(await canAccessCalendar(target.calendar))) {
       return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'not found\n');
     }
     const doc = parseXml(bodyText || '');
@@ -941,6 +1131,10 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     try {
       const meta = await store.readCalendarMeta(calendarId);
       if (!meta) return 'rw';
+      // 1.0.22（E2）：`meta.role` 由 `share-policy.mjs` 的判定结果产出（见 store.resolveCalendarAccess），
+      // 这里只消费结果决定 DAV 只读，不重复判定角色。
+      // 1.0.0 P1：共享只读档对 CalDAV 一律只读；读写档沿用日历自身的 davAccess。
+      if (meta.shared === true && meta.role === 'read') return 'ro';
       // 0.8.46：订阅日历对 DAV 客户端只读（GET/PROPFIND 仍可用）。
       if (meta.readOnly === true || meta.subscriptionUrl) return 'ro';
       return ['ro', 'hidden'].includes(meta.davAccess) ? meta.davAccess : 'rw';
@@ -1019,7 +1213,11 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     if (contentType && !/text\/calendar|application\/ics/i.test(contentType)) {
       return send(res, 415, { 'Content-Type': 'text/plain; charset=utf-8' }, `unsupported content-type: ${contentType}\n`);
     }
-    if (!(await store.calendarExists(writeCalendar))) {
+    // 1.0.0 P1：共享日历也在这里可写（read 档已被上面的 ro 拦下）。
+    const targetAccess = typeof store.resolveCalendarAccess === 'function'
+      ? await store.resolveCalendarAccess(writeCalendar)
+      : ((await store.calendarExists(writeCalendar)) ? { role: 'owner' } : null);
+    if (!targetAccess) {
       return send(res, 409, { 'Content-Type': 'text/plain; charset=utf-8' }, 'parent calendar does not exist\n');
     }
     if (!looksLikeCalendar(bodyText)) {
@@ -1043,6 +1241,35 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
         '<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><C:supported-calendar-component/></D:error>');
     }
     const existing = await store.getEvent(writeCalendar, target.file);
+    // 1.0.19（G2 / H1）；1.0.21 C1：共享日历写入统一走 share-policy.mjs 判定。
+    const putSharedRole = await sharedWriteRoleOf(target, writeCalendar);
+    if (putSharedRole === 'write') {
+      const sharedCtx = await sharedAccessContext(target, writeCalendar);
+      if (!existing) {
+        const decision = decideCalendar({
+          viewerId: sharedCtx.viewer,
+          access: sharedCtx.access,
+          action: ACTION.CREATE,
+        });
+        if (!decision.allowed) {
+          return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' },
+            '共享日历的读写成员不能新建日程（shared_create_forbidden）\n');
+        }
+      }
+      if (recurrenceSignature(existing.content) !== recurrenceSignature(bodyText)) {
+        const decision = decideEvent({
+          viewerId: sharedCtx.viewer,
+          event: null,
+          calendarAccess: sharedCtx.access,
+          action: ACTION.EDIT,
+          changes: ['recurrence'],
+        });
+        if (!decision.allowed) {
+          return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' },
+            '重复规则与系列设置只能由发起人修改（recurrence_owner_only）\n');
+        }
+      }
+    }
     const failure = checkPreconditions(req, existing);
     if (failure) {
       logAccess({ event: 'precondition-failed', file: target.file, status: failure.status, reason: failure.reason });
@@ -1086,15 +1313,15 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
             const next = nextTaskDue(existingTask, stamp);
             if (next == null) { /* 最终一期走下方普通写回，原地完成 */ }
             else {
-            archivedCreated = await writeArchivedOccurrence(writeCalendar, existingTask, stamp, next);
-            const active = nextOccurrenceRecord(existingTask, stamp, next);
-            try {
-              ({ etag } = await store.putEvent(writeCalendar, target.file, taskToIcs(active)));
-            } catch (err) {
-              await store.deleteEvent(writeCalendar, archivedCreated.file).catch(() => {});
-              throw err;
-            }
-            putBody = null;
+              archivedCreated = await writeArchivedOccurrence(writeCalendar, existingTask, stamp, next);
+              const active = nextOccurrenceRecord(existingTask, stamp, next);
+              try {
+                ({ etag } = await store.putEvent(writeCalendar, target.file, taskToIcs(active)));
+              } catch (err) {
+                await store.deleteEvent(writeCalendar, archivedCreated.file).catch(() => {});
+                throw err;
+              }
+              putBody = null;
             }
           } else {
             // B. 旧版桌面组件：客户端已经生成推进后的原 UID 资源，原样写入下一期，
@@ -1179,6 +1406,19 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     if (deleteAccess === 'ro') {
       logAccess({ event: 'read-only-calendar', calendar: target.calendar, method: 'DELETE' });
       return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, '日历为只读（CalDAV 权限：只读）\n');
+    }
+    // 1.0.19（G2 / A1）；1.0.21 C1：共享日历的删除判定走 share-policy.mjs。
+    if ((await sharedWriteRoleOf(target, target.calendar)) === 'write') {
+      const deleteCtx = await sharedAccessContext(target, target.calendar);
+      const decision = decideCalendar({
+        viewerId: deleteCtx.viewer,
+        access: deleteCtx.access,
+        action: ACTION.DELETE,
+      });
+      if (!decision.allowed) {
+        return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' },
+          '只有发起人可以删除共享日历中的日程（delete_owner_only）\n');
+      }
     }
     const live = await hydrate(target);
     if (live.kind === 'unknown') return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'not found\n');
@@ -1310,8 +1550,11 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       target.accountUsername = account ? account.username : (identity.account ? identity.account.username : '');
       target.username = target.accountUsername || target.username || '';
 
+      // 1.0.0 P1 审查 M2：`<id>~<ownerUid 前 6 位>` 是共享日历的影子集合名，
+      // 在设置请求上下文之后解析成 base id + 发起人（qualifyTarget 要读发起人共享名单）。
       const requestContext = currentContext();
       if (requestContext) requestContext.userId = account ? account.id : (config.auth ? null : 'anonymous');
+      target = await qualifyTarget(target);
       // 0.8.48（用户）：任务合并只在 DAV 侧生效。合并开启后任务日历不出现在
       // DAV 列表、也不能直接访问；事件资源的 href 仍挂在合并集合路径下。
       if (account) {
@@ -1350,28 +1593,42 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
         ? await readBody(req)
         : '';
 
-      switch (req.method) {
-        case 'OPTIONS':
-          return await handleOptions(req, res, target);
-        case 'PROPFIND':
-          return await handlePropfind(req, res, target, bodyText);
-        case 'REPORT':
-          return await handleReport(req, res, target, bodyText);
-        case 'MKCALENDAR':
-          return await handleMkcalendar(req, res, target, bodyText);
-        case 'PROPPATCH':
-          return await handleProppatch(req, res, target, bodyText);
-        case 'PUT':
-          return await handlePut(req, res, target, bodyText);
-        case 'GET':
-        case 'HEAD':
-          return await handleGet(req, res, target);
-        case 'DELETE':
-          return await handleDelete(req, res, target);
-        default:
-          status = 405;
-          return send(res, 405, { Allow: ALLOW_HEADER }, 'method not allowed\n');
+      // 1.0.0 P1 审查 M2：影子共享集合的写权限按 target.role 判定（切到发起人
+      // 上下文之后 store 会把 role 算成 owner，不能再信它）；日历级写一律拒绝。
+      if (sharedWriteForbidden(target, req.method)) {
+        status = 403;
+        logger.event('dav-shared-write-denied', {
+          calendarId: target.calendar, ownerId: target.calendarOwner, method: req.method,
+        });
+        return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'shared calendar is read-only for this operation\n');
       }
+
+      const runMethod = async () => {
+        switch (req.method) {
+          case 'OPTIONS':
+            return await handleOptions(req, res, target);
+          case 'PROPFIND':
+            return await handlePropfind(req, res, target, bodyText);
+          case 'REPORT':
+            return await handleReport(req, res, target, bodyText);
+          case 'MKCALENDAR':
+            return await handleMkcalendar(req, res, target, bodyText);
+          case 'PROPPATCH':
+            return await handleProppatch(req, res, target, bodyText);
+          case 'PUT':
+            return await handlePut(req, res, target, bodyText);
+          case 'GET':
+          case 'HEAD':
+            return await handleGet(req, res, target);
+          case 'DELETE':
+            return await handleDelete(req, res, target);
+          default:
+            status = 405;
+            return send(res, 405, { Allow: ALLOW_HEADER }, 'method not allowed\n');
+        }
+      };
+      // 影子共享集合：本次请求内以发起人身份读写（数据在其目录），权限已在上方判定。
+      return await withTargetOwner(target, runMethod);
     } catch (err) {
       if (!res.headersSent && err && err.code === 'INVALID_ID') {
         status = 400;

@@ -61,6 +61,9 @@ export function createApprovalLinks({
       mode: link.mode,
       tool: link.tool,
       pinRequired: link.pinRequired,
+      // 1.0.19 阶段 6：共享邀请/交接/主动共享审批链接（kind + 条目快照）。旧链接无这两个字段按提案链接读。
+      kind: link.kind || 'proposals',
+      ...(link.kind && link.kind !== 'proposals' ? { shareItems: link.shareItems || [] } : {}),
       createdAt: link.createdAt,
       expiresAt: link.expiresAt,
       pinFailures: link.pinFailures,
@@ -130,6 +133,8 @@ export function createApprovalLinks({
         mode: entry.mode ?? null,
         tool: entry.tool ?? null,
         pinRequired: entry.pinRequired === true,
+        kind: typeof entry.kind === 'string' && entry.kind ? entry.kind : 'proposals',
+        shareItems: Array.isArray(entry.shareItems) ? entry.shareItems.filter((item) => item && typeof item === 'object') : [],
         createdAt: Number(entry.createdAt) || at,
         expiresAt,
         pinFailures: Math.max(0, Number(entry.pinFailures) || 0),
@@ -172,21 +177,27 @@ export function createApprovalLinks({
    * 建一条链接。返回的 `token` 只在这里出现一次；调用方拼成 `/a/<token>` 交给用户。
    * `pinRequired` 只是给 MCP 回包与提示用的快照，页面以凭据当前是否有哈希为准。
    */
-  function create({ userId, credentialId, proposalIds, action, mode = null, tool = null, pinRequired = false } = {}) {
+  function create({ userId, credentialId, proposalIds, action, mode = null, tool = null, pinRequired = false, kind = 'proposals', shareItems = [] } = {}) {
     prune();
     const token = randomBytes(32).toString('base64url');
     const at = now();
+    const items = Array.isArray(shareItems) ? shareItems.filter((item) => item && typeof item === 'object') : [];
+    const ids = Array.isArray(proposalIds) && proposalIds.length
+      ? proposalIds.map(String)
+      : items.map((item) => String(item.id || '')).filter(Boolean);
     const link = {
       id: randomBytes(4).toString('hex'),
       tokenHash: sha256Hex(token),
       csrf: randomBytes(16).toString('hex'),
       userId,
       credentialId,
-      proposalIds: Array.isArray(proposalIds) ? proposalIds.map(String) : [],
+      proposalIds: ids,
       action,
       mode,
       tool,
       pinRequired: pinRequired === true,
+      kind: kind || 'proposals',
+      shareItems: items,
       createdAt: at,
       expiresAt: at + ttlMs,
       pinFailures: 0,

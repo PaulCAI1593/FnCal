@@ -19,12 +19,13 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_DEFAULTS_PORT || 5296);
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR = path.join(appRoot, '..', 'build-tmp', '.var-defaults-test');
+const VAR = testTmp('.var-defaults-test');
 const USER = 'admin';
 const PASS = 'Defaults-123';
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;

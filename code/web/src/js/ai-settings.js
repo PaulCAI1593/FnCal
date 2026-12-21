@@ -124,13 +124,13 @@ export function mcpConfigJson(url) {
 
 /* 0.8.43（用户：「MCP 配置片段的下面也给一下skill的配置prompt」）。
    第 18 条：技能包独立发版——以后技能包升版只改这一个常量，网页其它处不写死版本号。 */
-const SKILL_TAG = 'mcp-skill-v0.9.29';
-const SKILL_FILE = 'FnCal-MCP-Skill-0.9.29.zip';
+const SKILL_TAG = 'mcp-skill-v1.0.22';
+const SKILL_FILE = 'FnCal-MCP-Skill-1.0.22.zip';
 const SKILL_SKILL_MD = 'skills/fncal-mcp/SKILL.md';
 // 0.8.43（用户 2026-11-19：「默认用gitee的网址吧」）：主地址走 Gitee，GitHub 留作备用。
 // 注意两个用户不同名：Gitee 是 Paul1593，GitHub 是 PaulCAI1593。
 export const SKILL_PACKAGE = Object.freeze({
-  version: '0.9.29',
+  version: '1.0.22',
   giteeSkillMd: `https://gitee.com/Paul1593/FnCal/raw/main/${SKILL_SKILL_MD}`,
   giteeDownload: `https://gitee.com/Paul1593/FnCal/releases/download/${SKILL_TAG}/${SKILL_FILE}`,
   githubSkillMd: `https://raw.githubusercontent.com/PaulCAI1593/FnCal/main/${SKILL_SKILL_MD}`,
@@ -676,6 +676,9 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     agentApproval: false,
     // 0.9.1（任务书 §三·五 C.4）：附件开关，默认开（旧凭据缺字段按 true，升级后不会突然读不到）。
     allowAttachments: true,
+    // 1.0.19 阶段 6：共享邀请权限。A（处理收到的共享邀请/交接请求）默认提案；B（主动发起共享邀请、移除成员）默认关。
+    shareInviteMode: 'proposal',
+    shareInviteOutbound: false,
     // 0.4.22（M4-0.4.22 S1）：审批页 PIN。pin 只是草稿值，pinSet 来自服务端，不回显哈希。
     pin: '',
     pinSet: false,
@@ -718,6 +721,9 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       agentApproval: Boolean(credential && credential.agentApproval === true),
       // 0.9.1（C.4）：缺字段按开启处理。
       allowAttachments: !(credential && credential.allowAttachments === false),
+      // 1.0.19 阶段 6：旧凭据缺字段时按默认（提案 / 关闭）回读。
+      shareInviteMode: credential && credential.shareInviteMode === 'direct' ? 'direct' : 'proposal',
+      shareInviteOutbound: Boolean(credential && credential.shareInviteOutbound === true),
       // 0.4.22（S1）：只拿到「是否已设置」，PIN 哈希与明文都不会下发。
       pin: '',
       pinSet: Boolean(credential && credential.pinSet === true),
@@ -1365,6 +1371,74 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
     }
     syncApprovalBlocks();
 
+    /* 1.0.19 阶段 6：共享邀请权限。
+       A「处理收到的共享邀请与交接请求」分提案/直接通过，默认提案；
+       B「主动发起共享邀请、移除成员」独立开关，默认关，打开后仍要用户在一次性审批页点确认。 */
+    const shareModeHint = el('p', { class: 'ai-hint ai-mode__hint' });
+    function paintShareModeHint(mode) {
+      shareModeHint.replaceChildren(document.createTextNode(t('settings.ai.shareMode.hintProposal')));
+      if (mode === 'direct') {
+        shareModeHint.append(el('span', { class: 'ai-danger-hint', text: ` ${t('settings.ai.shareMode.directWarn')}` }));
+      }
+    }
+    const shareModeGroup = segmentedRadioGroup({
+      label: t('settings.ai.shareMode.group'),
+      options: [
+        { value: 'proposal', label: t('settings.ai.shareMode.proposal') },
+        { value: 'direct', label: t('settings.ai.shareMode.direct') },
+      ],
+      value: draft.shareInviteMode,
+      disabled: !serviceOn,
+      onChange: (next) => {
+        if (next === draft.shareInviteMode) return;
+        if (next === 'direct') {
+          confirmAction({
+            title: t('settings.ai.shareMode.confirmTitle'),
+            text: t('settings.ai.shareMode.confirmText'),
+            confirmLabel: t('settings.ai.shareMode.confirmLabel'),
+            cancelLabel: t('settings.ai.cancel'),
+            danger: true,
+            onConfirm: () => {
+              draft.shareInviteMode = 'direct';
+              shareModeGroup.setValue('direct');
+              paintShareModeHint('direct');
+              refreshSave();
+            },
+            onCancel: () => shareModeGroup.setValue(draft.shareInviteMode),
+          });
+          return;
+        }
+        draft.shareInviteMode = 'proposal';
+        shareModeGroup.setValue('proposal');
+        paintShareModeHint('proposal');
+        refreshSave();
+      },
+    });
+    paintShareModeHint(draft.shareInviteMode);
+    const shareModeRow = el('div', { class: `settings__row ai-mode-row${serviceOn ? '' : ' ai-mode-row--disabled'}`, 'data-mode': 'shareInviteMode' }, [
+      el('span', { class: 'settings__label', text: t('settings.ai.shareMode.group') }),
+      el('div', { class: 'settings__control' }, [shareModeGroup.node, shareModeHint]),
+    ]);
+    const shareOutboundSwitch = switchControl({
+      checked: draft.shareInviteOutbound === true,
+      disabled: !serviceOn,
+      ariaLabel: t('settings.ai.shareOutbound.label'),
+      onChange: (next) => {
+        draft.shareInviteOutbound = next === true;
+        refreshSave();
+      },
+    });
+    const shareOutboundRow = el('div', { class: 'settings__row ai-switch-row', 'data-mode': 'shareInviteOutbound' }, [
+      el('span', { class: 'settings__label', text: t('settings.ai.shareOutbound.label') }),
+      el('div', { class: 'settings__control' }, [shareOutboundSwitch.node]),
+    ]);
+    const shareOutboundHint = el('p', { class: 'ai-hint', text: t('settings.ai.shareOutbound.hint') });
+    const shareBlock = block('settings.ai.editor.block.share', 'settings.ai.editor.block.shareHint', [
+      shareModeRow,
+      shareOutboundRow,
+      shareOutboundHint,
+    ]);
+
     /* 时间窗（规范 §2.3；0.3.3 用户：「过去日期和未来日期可以无限制」） */
     const buildWindowSide = ({ key, labelKey, limits, ariaKey }) => {
       const unlimited = draft.timeWindow[key] === null;
@@ -1515,6 +1589,7 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       permissionsDivider,
       tagModesBlock,
       approvalBlock,
+      shareBlock,
       tokenBlock,
       deleteBlock,
       errorLine,
@@ -1586,6 +1661,9 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
         agentApproval: effectiveApproval,
         // 0.9.1（C.4）：附件开关按凭据存，脏判定与保存都带上。
         allowAttachments: draft.allowAttachments !== false,
+        // 1.0.19 阶段 6：共享邀请权限。
+        shareInviteMode: draft.shareInviteMode === 'direct' ? 'direct' : 'proposal',
+        shareInviteOutbound: draft.shareInviteOutbound === true,
       };
       if (effectiveApproval && draft.pin) payload.pin = draft.pin;
       else if (editor.mode === 'edit' && (draft.clearPin || !effectiveApproval)) payload.clearPin = true;
@@ -1695,6 +1773,9 @@ export function createAiSettingsPage({ user, store, now = () => Date.now(), onSt
       agentApproval: effectiveApproval,
       // 0.9.1（C.4）：附件开关按凭据存。
       allowAttachments: draft.allowAttachments !== false,
+      // 1.0.19 阶段 6：共享邀请权限。
+      shareInviteMode: draft.shareInviteMode === 'direct' ? 'direct' : 'proposal',
+      shareInviteOutbound: draft.shareInviteOutbound === true,
     };
     // 0.4.22：只在有值时带 pin；编辑态点过「清除」或代办批准不生效时清 PIN。
     if (effectiveApproval && draft.pin) payload.pin = draft.pin;

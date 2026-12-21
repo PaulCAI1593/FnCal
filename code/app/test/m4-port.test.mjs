@@ -26,6 +26,8 @@ const fnosRoot = path.resolve(appRoot, '..', 'fnos');
 // 0.1.5：fnOS 的 text 字段 min/max 语义与数值范围不一致（真机报「端口不能小于 1024」），
 // 改为单条正则精确限定 1024–65535；两个向导必须使用同一个字符串。
 const PORT_PATTERN = '^(1(0(2[4-9]|[3-9][0-9])|[1-9][0-9]{2})|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$';
+// 1.0.10：安装向导的端口可以留空（留空=默认 5280），正则要接受空串。
+const PORT_PATTERN_OPTIONAL = `^$|${PORT_PATTERN}`;
 
 let pass = 0;
 let fail = 0;
@@ -92,9 +94,11 @@ async function main() {
       record('wizard_port helpText 说明 1024–65535 与 CalDAV',
         /1024/.test(item.helpText || '') && /65535/.test(item.helpText || '') && /CalDAV/.test(item.helpText || ''));
       const rules = Array.isArray(item.rules) ? item.rules : [];
-      record('wizard_port rules: required', rules.some((r) => r.required === true));
-      record('wizard_port rules: 使用 1024–65535 精确正则',
-        rules.some((r) => r.pattern === PORT_PATTERN));
+      // 1.0.10：端口留空就用默认 5280——不再强制填写（required 会阻止清空）。
+      record('wizard_port rules: 不再强制必填（留空=默认）', rules.every((r) => r.required !== true));
+      record('wizard_port rules: 允许空值 + 1024–65535 精确正则',
+        rules.some((r) => r.pattern === PORT_PATTERN_OPTIONAL));
+      record('wizard_port helpText 说明留空即默认', /留空/.test(item.helpText || '') && /5280/.test(item.helpText || ''));
       record('wizard_port rules: 不含 min/max（0.1.5 真机兼容修复）',
         rules.every((r) => r.min === undefined && r.max === undefined));
       record('wizard_port rules: 不再使用纯数字 pattern',
@@ -215,6 +219,11 @@ async function main() {
       record(`端口正则边界「${value || '<空>'}」→ ${expected ? '接受' : '拒绝'}`,
         re.test(value) === expected, `actual=${re.test(value)}`);
     }
+    // 1.0.10：安装向导用的是「允许空」的版本。
+    const reOptional = new RegExp(PORT_PATTERN_OPTIONAL);
+    record('可选端口正则：空串 = 使用默认 → 接受', reOptional.test('') === true);
+    record('可选端口正则：5290 → 接受', reOptional.test('5290') === true);
+    record('可选端口正则：999 → 拒绝', reOptional.test('999') === false);
   }
 
   /* ---------------- 10. 两处错误文案统一 ---------------- */
@@ -228,6 +237,41 @@ async function main() {
     record('config_init 使用统一端口报错文案', unified.test(initSrc));
   } catch (err) {
     record('错误文案检查可读', false, err.message);
+  }
+
+  /* ---------------- 11. 1.0.10：重装跟向导端口 / 安装阶段拦占用 / 入口回写 ---------------- */
+  try {
+    const src = await readText('cmd/install_callback');
+    // 端口被占用：先停自家残留实例，再判是否仍被占用；仍占用则中止安装。
+    record('install_callback 定义 stop_own_service（调 main stop）',
+      /stop_own_service\(\)/.test(src) && /main" stop/.test(src));
+    record('install_callback 端口仍被占用时中止安装（不再只警告）',
+      /fail "端口 \$\{PORT\} 已被其他程序占用/.test(src));
+    record('install_callback 占用判定前会等待端口释放', /WAIT_SEC/.test(src) && /while port_in_use/.test(src));
+    // 重装：端口跟随安装向导（旧版一律「保留不覆盖」，按提示重装换端口完全无效）。
+    record('install_callback 重装时读取现有端口', /CUR_PORT="\$\(node -e/.test(src) && /sed -n .*"port"/.test(src));
+    record('install_callback 重装时把配置端口改成向导端口',
+      /update_config_port port "\$PORT" "\$CUR_PORT"/.test(src));
+    record('install_callback 改端口前先停服务', /stop_own_service\n    update_config_port port/.test(src));
+    record('install_callback 改端口先备份并校验 JSON',
+      /bak="\$\{CONFIG_FILE\}\.bak\.\$\$"/.test(src) && /JSON\.parse/.test(src));
+    record('install_callback 不再无条件「保留不覆盖」端口', !/已存在运行配置，保留不覆盖/.test(src));
+    // 入口回写：向导端口留空时模板展开为空 → 卡片端口为空。
+    record('install_callback 回写桌面入口端口',
+      /sync_entry_port\(\)/.test(src) && /\$\{TRIM_APPDEST\}\/ui\/config/.test(src));
+    record('install_callback 回写后校验入口 JSON',
+      /回写后的桌面入口不是合法 JSON/.test(src));
+    // 文案：重装会跟随向导端口，卡片随之更新。
+    const configSrc = await readText('cmd/config_callback');
+    record('config_callback 提示「重装会按向导端口更新」',
+      /重装会按向导端口更新/.test(configSrc));
+    const configWizard = await readText('wizard/config');
+    record('wizard/config 提示重装会跟随向导端口', /重装会按向导端口更新/.test(configWizard));
+    const i18n = await fs.readFile(path.resolve(appRoot, '..', 'web', 'src', 'i18n', 'zh-CN.js'), 'utf8');
+    record('安全设置端口提示说明「桌面卡片需重装才换端口」',
+      /桌面卡片不会自动更新/.test(i18n) && /重装/.test(i18n) && /数据保留/.test(i18n));
+  } catch (err) {
+    record('1.0.10 端口修复断言可读', false, err.message);
   }
 
   console.log('');

@@ -19,12 +19,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0918-n6-${process.pid}`);
-const LIB = path.join(process.cwd(), 'build-tmp', `tmp-0918-n6-lib-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0918-n6');
+const LIB = testTmp('tmp-0918-n6-lib');
 for (const dir of [TMP, LIB]) fs.rmSync(dir, { recursive: true, force: true });
 for (const dir of [TMP, LIB]) fs.mkdirSync(dir, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -281,7 +279,7 @@ try {
   // 直接驱动迁移模块，用桩 nasStore 在写完目标后截断文件，模拟写盘不完整/磁盘写满。
   const { createAttachmentMigrator } = await import('../lib/attachment-migration.mjs');
   const VUSER = 'u-n6-verify';
-  const VROOT = path.join(process.cwd(), 'build-tmp', `tmp-0918-n6-verify-${process.pid}`);
+  const VROOT = testTmp('tmp-0918-n6-verify');
   fs.rmSync(VROOT, { recursive: true, force: true });
   fs.mkdirSync(VROOT, { recursive: true });
   const vUserDir = path.join(TMP, 'calendars', VUSER);
@@ -366,7 +364,7 @@ try {
 
   // S8b 无法校验（stat/读取失败）：两边都保留，只记未搬迁。
   const VUSER2 = 'u-n6-verify2';
-  const VROOT2 = path.join(process.cwd(), 'build-tmp', `tmp-0918-n6-verify2-${process.pid}`);
+  const VROOT2 = testTmp('tmp-0918-n6-verify2');
   fs.rmSync(VROOT2, { recursive: true, force: true });
   fs.mkdirSync(VROOT2, { recursive: true });
   const v2UserDir = path.join(TMP, 'calendars', VUSER2);

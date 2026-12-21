@@ -39,12 +39,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0901-nas-store-${process.pid}`);
-const NAS = path.join(process.cwd(), 'build-tmp', `tmp-0901-nas-store-root-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0901-nas-store');
+const NAS = testTmp('tmp-0901-nas-store-root');
 for (const dir of [TMP, NAS]) fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 fs.mkdirSync(NAS, { recursive: true });

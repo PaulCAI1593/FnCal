@@ -324,8 +324,61 @@ export function normalizeCalendar(input = {}) {
     lastSyncStatus: ['never', 'ok', 'error'].includes(input.lastSyncStatus) ? input.lastSyncStatus : 'never',
     lastSyncError: typeof input.lastSyncError === 'string' ? input.lastSyncError : '',
     readOnly: input.readOnly === true || Boolean(input.subscriptionUrl),
+    // 1.0.0 P1：日历共享。后端 `GET /api/v1/calendars` 对已接受的共享日历下发
+    // `shared:true` + 发起人显示名 `sharedBy` + 权限 `role`（read/write）；
+    // 自己的日历没有这些字段，统一补成 owner，渲染分支只看 shared。
+    shared: input.shared === true,
+    sharedBy: typeof input.sharedBy === 'string' ? input.sharedBy : '',
+    role: ['owner', 'read', 'write'].includes(input.role) ? input.role : (input.shared === true ? 'read' : 'owner'),
+    ownerId: typeof input.ownerId === 'string' ? input.ownerId : '',
   };
 }
+
+/** 1.0.0 P1：共享日历只读判定（后端 role='read'）。 */
+export function isSharedReadOnlyCalendar(cal) {
+  return Boolean(cal && cal.shared === true && cal.role === 'read');
+}
+
+/** 1.0.0 P1：是否为共享日历（不限权限档）——视图据此给日程加斜线纹理，
+ *  侧栏据此决定进「个人日历」还是「共享日历」组。
+ *  用户 2026-12-05：A 邀请 B、B 同意后，A 这边的日历也要算共享日历，
+ *  所以「自己发起且已有接受方」（meta.shares 非空）同样算。 */
+export function isSharedCalendar(cal) {
+  if (!cal) return false;
+  if (cal.shared === true) return true;
+  return Array.isArray(cal.shares) && cal.shares.length > 0;
+}
+
+/**
+ * 1.0.19 G14/H6：把共享本地视图偏好补丁合并进 settings.sharedView。
+ * 补丁结构 `{ calendars:{[calId]:{hidden?,color?}|null}, events:{...}, reminders:{...} }`，
+ * 值为 null 表示删除该键（清除偏好）；空对象按字段合并。
+ */
+function mergeSharedViewPatch(base, patch) {
+  const out = {
+    calendars: { ...((base && base.calendars) || {}) },
+    events: { ...((base && base.events) || {}) },
+    reminders: { ...((base && base.reminders) || {}) },
+  };
+  if (!patch || typeof patch !== 'object') return out;
+  for (const bucket of ['calendars', 'events', 'reminders']) {
+    const map = patch[bucket];
+    if (!map || typeof map !== 'object') continue;
+    for (const [key, value] of Object.entries(map)) {
+      if (value === null) {
+        delete out[bucket][key];
+      } else if (bucket === 'calendars') {
+        out[bucket][key] = { ...(out[bucket][key] || {}), ...(value || {}) };
+      } else {
+        out[bucket][key] = value;
+      }
+    }
+  }
+  return out;
+}
+
+/** 只读共享日历的统一提示（编辑器/详情卡/菜单共用一条）。 */
+export const SHARED_READ_ONLY_TEXT = '只读共享日历，无权修改';
 
 // How far past today a REPEATING out-of-office block's auto-decline sweep
 // looks (see applyOutOfOffice). A rule can be endless, so the sweep needs a
@@ -562,18 +615,30 @@ function normalizeEmail(v) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length <= 254 ? s : '';
 }
 
-/** `organizer` marks where an invitation came from; null for your own events. */
+/** `organizer` marks where an invitation came from; null for your own events.
+ *  1.0.11（用户 2026-12-06）：共享日历里转让发起人后，组织者是本地账号，
+ *  只有 uid + 名称、没有邮箱；这种形式同样保留（ICS 导出跳过没有邮箱的组织者）。 */
 function normalizeOrganizer(input) {
   if (!input || typeof input !== 'object') return null;
   const email = normalizeEmail(input.email);
-  if (!email) return null;
+  const uid = typeof input.uid === 'string' ? input.uid.trim().slice(0, 200) : '';
+  if (!email && !uid) return null;
   const name = typeof input.name === 'string' ? input.name.trim().slice(0, 200) : '';
-  return name ? { email, name } : { email };
+  const out = {};
+  if (email) out.email = email;
+  if (uid) out.uid = uid;
+  if (name) out.name = name;
+  return out;
 }
 
 /** Guests deduped by email, each with a validated response status. A guest
  *  who answered via an RSVP link also carries `rsvpAt` (when — the merge
- *  tiebreaker in applyRsvpResponses) and optionally a `comment` for the host. */
+ *  tiebreaker in applyRsvpResponses) and optionally a `comment` for the host.
+ *
+ *  1.0.9（用户 2026-12-06）：共享日历的参与者是**本地账号**，没有邮箱。
+ *  旧实现只留合法邮箱的来宾，保存一次就把这些参与者全丢了；现在没有邮箱
+ *  但有名字（或本地账号 uid）的条目按「本地参与者」保留，仍然跳过既没邮箱
+ *  也没名字的垃圾项。 */
 function normalizeGuests(input) {
   if (!Array.isArray(input)) return [];
   const out = [];
@@ -581,12 +646,28 @@ function normalizeGuests(input) {
   for (const g of input) {
     if (!g || typeof g !== 'object') continue;
     const email = normalizeEmail(g.email);
-    if (!email || seen.has(email)) continue;
-    seen.add(email);
-    const name = typeof g.name === 'string' ? g.name.trim().slice(0, 200) : '';
+    const rawName = typeof g.name === 'string' ? g.name.trim().slice(0, 200) : '';
+    const localUid = typeof g.uid === 'string' ? g.uid.trim().slice(0, 200) : '';
+    if (!email && !rawName) continue;
+    // 1.0.19（A2/R3）：本地账号参与者按 uid 区分，同名不同人不能并成一条。
+    // 没有 uid 的纯文字名字沿用 1.0.9 口径：与已有同名条目合并（不新增账号身份）。
+    const key = email || (localUid ? `uid:${localUid}` : `local:${rawName}`);
+    if (seen.has(key)) continue;
+    if (!email && !localUid && rawName && seen.has(`name:${rawName}`)) continue;
+    seen.add(key);
+    if (rawName) seen.add(`name:${rawName}`);
+    const name = rawName;
     const status = GUEST_STATUS_SET.has(g.status) ? g.status : 'needs-action';
-    const entry = name ? { email, name, status } : { email, status };
+    let entry;
+    if (email) {
+      entry = name ? { email, name, status } : { email, status };
+    } else {
+      entry = { email: '', name, status };
+      if (localUid) entry.uid = localUid;
+    }
     if (Number.isFinite(g.rsvpAt)) entry.rsvpAt = Math.round(g.rsvpAt);
+    // 1.0.11（用户 2026-12-06）：参与者逐人的权限档（读写 / 只读），随事件保存。
+    if (g.role === 'read' || g.role === 'write') entry.role = g.role;
     const comment = typeof g.comment === 'string' ? g.comment.trim().slice(0, 500) : '';
     if (comment) entry.comment = comment;
     out.push(entry);
@@ -700,8 +781,14 @@ export function applyLunarFields(target, input) {
     target.lunarRule = input.lunarRule;
     const interval = Math.round(Number(input.lunarInterval));
     if (Number.isInteger(interval) && interval > 1) target.lunarInterval = Math.min(interval, 99);
-    const until = Math.round(Number(input.lunarUntil));
-    if (Number.isFinite(until)) target.lunarUntil = until;
+    // 1.0.16：未设结束日期时编辑器传 lunarUntil:null；Number(null)=0 曾让
+    // 这里落成 lunarUntil:0，展开时把「至 1970-01-01」当成上界，农历重复
+    // 一个实例都生成不出来。只接受正的有限时间戳。
+    const untilRaw = input.lunarUntil;
+    const until = untilRaw === null || untilRaw === undefined || untilRaw === ''
+      ? NaN
+      : Math.round(Number(untilRaw));
+    if (Number.isFinite(until) && until > 0) target.lunarUntil = until;
   }
   return target;
 }
@@ -981,6 +1068,10 @@ export function createStore(backend, options = {}) {
   const events = new Map();
   const tasks = new Map();
   const calendars = new Map();
+  // 1.0.19 G14：共享日历成员看到的事件色/提醒被本地偏好覆盖后，内存里的 events
+  // 不再是发起人写入的原值；保存回写时用这份快照保留发起人原有的 color /
+  // colorOverride / reminders，避免本地偏好漏进共享 ICS。
+  const sharedWireSnapshots = new Map();
   // 0.7.0：标签注册表由服务端保管（改名/删除会批量清引用），所以 CRUD 走
   // 注入的 tagsApi；没有注入时退回 KV 通用键 + 本地统计，既有单测不受影响。
   const tagsApi = options && options.tagsApi ? options.tagsApi : null;
@@ -1114,6 +1205,7 @@ export function createStore(backend, options = {}) {
     calendars.clear();
     for (const raw of Array.isArray(list) ? list : []) {
       const cal = normalizeCalendar(raw);
+      applySharedCalendarView(cal);
       calendars.set(cal.id, cal);
     }
     // A backend that exposed no calendars yet (first boot / offline snapshot)
@@ -1148,6 +1240,168 @@ export function createStore(backend, options = {}) {
     return getCalendars();
   }
 
+  /* ---- 1.0.19：按用户保存的共享本地视图偏好（G14 / H6） -----------------
+   * 共享日历、共享日程的显示与颜色属按用户保存的本地视图偏好，存于该用户自己的
+   * settings.sharedView；不写回发起人的日历 meta 或日程 ICS。退出/移除/对象删除
+   * 后清理（服务端 clearSharedViewPrefs + 这里加载时的剪枝），重新加入按新成员处理。 */
+
+  function normalizedSharedView(raw) {
+    const out = { calendars: {}, events: {}, reminders: {} };
+    if (!raw || typeof raw !== 'object') return out;
+    if (raw.calendars && typeof raw.calendars === 'object') out.calendars = { ...raw.calendars };
+    if (raw.events && typeof raw.events === 'object') out.events = { ...raw.events };
+    if (raw.reminders && typeof raw.reminders === 'object') out.reminders = { ...raw.reminders };
+    return out;
+  }
+
+  function viewColor(value) {
+    if (typeof value !== 'string' || !value) return '';
+    if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value)) return value;
+    return isValidColor(value) ? value : '';
+  }
+
+  function sharedEventViewKey(calendarId, eventId) {
+    return `cal:${calendarId || DEFAULT_CALENDAR_ID}:evt:${eventId}`;
+  }
+
+  function applySharedCalendarView(cal) {
+    if (!cal || cal.shared !== true) return cal;
+    const entry = normalizedSharedView(settings.sharedView).calendars[cal.id];
+    if (entry && typeof entry === 'object') {
+      if (entry.hidden === true) cal.visible = false;
+      else if (entry.hidden === false) cal.visible = true;
+      const localColor = viewColor(entry.color);
+      if (localColor) {
+        cal.color = localColor;
+        cal.colorHex = colorHex(localColor);
+      }
+    }
+    return cal;
+  }
+
+  /** 把共享本地偏好套到内存中的共享日历/事件（颜色、提醒）。 */
+  function applySharedViewEventPrefs() {
+    let changed = false;
+    const view = normalizedSharedView(settings.sharedView);
+    for (const ev of events.values()) {
+      const calendarId = calendarIdOfEvent(ev);
+      const cal = calendars.get(calendarId);
+      if (!cal || cal.shared !== true) continue;
+      const key = sharedEventViewKey(calendarId, ev.id);
+      const entry = view.events[key];
+      const localColor = viewColor(entry && entry.color);
+      if (localColor) {
+        if (ev.color !== localColor || ev.colorOverride !== true) {
+          ev.color = localColor;
+          ev.colorOverride = true;
+          changed = true;
+        }
+      } else {
+        if (ev.colorOverride === true) {
+          ev.colorOverride = false;
+          changed = true;
+        }
+        if (!ev.ooo && ev.color !== cal.color) {
+          ev.color = cal.color;
+          changed = true;
+        }
+      }
+      const nextReminders = Object.prototype.hasOwnProperty.call(view.reminders, key)
+        ? normalizeReminders(view.reminders[key])
+        : [];
+      if (JSON.stringify(nextReminders) !== JSON.stringify(ev.reminders || [])) {
+        ev.reminders = nextReminders;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * 加载时准备共享本地偏好：
+   *  - 剪掉已不可访问（退出/移除/对象删除/账号删除后）的日历与事件偏好；
+   *  - 新加入或缺少颜色的共享日历记下发起人当前颜色作为本地副本（之后互不影响）；
+   *  - 套用到内存并写回本用户的 settings。
+   */
+  async function prepareSharedViewOnLoad() {
+    const current = normalizedSharedView(settings.sharedView);
+    const next = { calendars: {}, events: {}, reminders: {} };
+    const patch = { calendars: {}, events: {}, reminders: {} };
+    let changed = false;
+
+    for (const [calId, entry] of Object.entries(current.calendars)) {
+      const cal = calendars.get(calId);
+      if (!cal || cal.shared !== true) {
+        patch.calendars[calId] = null;
+        changed = true;
+        continue;
+      }
+      next.calendars[calId] = { ...(entry && typeof entry === 'object' ? entry : {}) };
+    }
+    for (const cal of calendars.values()) {
+      if (cal.shared !== true) continue;
+      const entry = next.calendars[cal.id] || {};
+      if (!viewColor(entry.color)) {
+        entry.color = cal.color;
+        changed = true;
+      }
+      next.calendars[cal.id] = entry;
+    }
+    if (changed) for (const [calId, entry] of Object.entries(next.calendars)) patch.calendars[calId] = entry;
+
+    for (const bucket of ['events', 'reminders']) {
+      for (const [key, value] of Object.entries(current[bucket])) {
+        const match = /^cal:([^:]+):(?:evt|vtodo):/.exec(key);
+        const cal = match ? calendars.get(match[1]) : null;
+        if (!cal || cal.shared !== true) {
+          patch[bucket][key] = null;
+          changed = true;
+          continue;
+        }
+        next[bucket][key] = value;
+      }
+    }
+
+    if (changed) {
+      settings = { ...settings, sharedView: mergeSharedViewPatch(settings.sharedView, patch) };
+      emit();
+      await saveSettings({ sharedView: patch }).catch(() => {});
+    }
+    for (const cal of calendars.values()) applySharedCalendarView(cal);
+    applySharedViewEventPrefs();
+    return next;
+  }
+
+  /** 写入共享本地偏好补丁并保存到本用户的 settings。 */
+  async function saveSharedViewPatch(patch) {
+    const merged = mergeSharedViewPatch(normalizedSharedView(settings.sharedView), patch);
+    settings = { ...settings, sharedView: merged };
+    emit();
+    await saveSettings({ sharedView: patch });
+    return merged;
+  }
+
+  /** 修改共享日历的本地显示/颜色（不写回发起人的日历 meta）。 */
+  async function saveSharedCalendarView(calendarId, patch = {}) {
+    const current = normalizedSharedView(settings.sharedView).calendars[calendarId] || {};
+    const entry = { ...current };
+    if (patch.hidden !== undefined) {
+      if (patch.hidden === true) entry.hidden = true;
+      else delete entry.hidden;
+    }
+    if (patch.color !== undefined) {
+      const col = viewColor(patch.color);
+      if (col) entry.color = col;
+      else delete entry.color;
+    }
+    await saveSharedViewPatch({ calendars: { [calendarId]: entry } });
+    const cal = calendars.get(calendarId);
+    if (cal) applySharedCalendarView(cal);
+    applyCalendarColors();
+    emit();
+    return cal || null;
+  }
+
   function getCalendars() {
     return [...calendars.values()].sort(
       (a, b) => Number(a.order) - Number(b.order) || a.id.localeCompare(b.id),
@@ -1156,6 +1410,14 @@ export function createStore(backend, options = {}) {
 
   function getCalendar(id) {
     return calendars.get(id) || null;
+  }
+
+  /**
+   * 1.0.0 P1：该日历现在能不能写（只读共享日历 = false）。
+   * 编辑器/详情卡/菜单在入口处用它拦一次，saveEvent/deleteEvent 再兜底一次。
+   */
+  function isCalendarWritable(calendarId) {
+    return !isSharedReadOnlyCalendar(calendars.get(calendarId));
   }
 
   function getCalendarType(id) {
@@ -1189,9 +1451,32 @@ export function createStore(backend, options = {}) {
   function applyCalendarColors() {
     if (!multiCalendar) return false;
     let changed = false;
+    const view = normalizedSharedView(settings.sharedView);
     for (const ev of events.values()) {
+      const calendarId = calendarIdOfEvent(ev);
+      const cal = calendars.get(calendarId);
+      if (cal && cal.shared === true) {
+        // 1.0.19 G14：共享日历成员的事件色按本地偏好；无本地事件色则跟本地日历色。
+        const localColor = viewColor(view.events[sharedEventViewKey(calendarId, ev.id)] && view.events[sharedEventViewKey(calendarId, ev.id)].color);
+        if (localColor) {
+          if (ev.color !== localColor || ev.colorOverride !== true) {
+            ev.color = localColor;
+            ev.colorOverride = true;
+            changed = true;
+          }
+        } else {
+          if (ev.colorOverride === true) {
+            ev.colorOverride = false;
+            changed = true;
+          }
+          if (!ev.ooo && ev.color !== cal.color) {
+            ev.color = cal.color;
+            changed = true;
+          }
+        }
+        continue;
+      }
       if (ev.colorOverride) continue;
-      const cal = calendars.get(calendarIdOfEvent(ev));
       if (cal && ev.color !== cal.color) {
         ev.color = cal.color;
         changed = true;
@@ -1278,10 +1563,25 @@ export function createStore(backend, options = {}) {
   }
 
   async function updateCalendar(id, patch = {}) {
-    const wirePatch = { ...patch };
+    let input = patch;
+    const currentCal = calendars.get(id);
+    if (currentCal && currentCal.shared === true) {
+      // 1.0.19 G14：共享日历的显示/颜色按用户本地保存，不写回发起人的 meta。
+      const viewPatch = {};
+      if (Object.prototype.hasOwnProperty.call(patch, 'visible')) viewPatch.hidden = patch.visible === false;
+      if (Object.prototype.hasOwnProperty.call(patch, 'color')) viewPatch.color = patch.color;
+      const rest = { ...patch };
+      delete rest.visible;
+      delete rest.color;
+      if (Object.keys(viewPatch).length) await saveSharedCalendarView(id, viewPatch);
+      if (!Object.keys(rest).length) return calendars.get(id);
+      input = rest;
+    }
+    const wirePatch = { ...input };
     if (wirePatch.color !== undefined) wirePatch.color = colorHex(wirePatch.color);
     const payload = await backend.updateCalendar(id, wirePatch);
     const cal = normalizeCalendar(payload && payload.calendar ? payload.calendar : payload);
+    applySharedCalendarView(cal);
     calendars.set(cal.id, cal);
     // Recolour events that never overrode the calendar colour ("事件色带同步").
     applyCalendarColors();
@@ -1301,6 +1601,145 @@ export function createStore(backend, options = {}) {
     calendars.delete(id);
     emit();
     return payload;
+  }
+
+  /* ---- 1.0.0 P1：日历共享（成员 / 邀请） ------------------------------
+   * 共享数据只在线读写（离线快照不存共享与邀请），后端缺接口时抛
+   * `share_unsupported`，界面按「当前版本不支持」提示，不静默吞掉。 */
+  function requireBackend(name) {
+    if (typeof backend[name] !== 'function') {
+      throw Object.assign(new Error('当前版本不支持日历共享'), { code: 'share_unsupported', status: 0 });
+    }
+    return backend[name];
+  }
+
+  /** 用户列表：`[{id, displayName}]`。 */
+  async function listShareUsers() {
+    const fn = requireBackend('listUsers');
+    return fn();
+  }
+
+  /** 我收到的邀请：`{invites, count}`。 */
+  async function listShareInvites() {
+    const fn = requireBackend('listShareInvites');
+    return fn();
+  }
+
+  /** 接受邀请：写入发起人日历的成员表，成功后刷新日历集合（共享日历立刻出现）。 */
+  async function acceptShareInvite(inviteId) {
+    const fn = requireBackend('acceptShareInvite');
+    const payload = await fn(inviteId);
+    await loadCalendars();
+    emit();
+    return payload;
+  }
+
+  async function rejectShareInvite(inviteId) {
+    const fn = requireBackend('rejectShareInvite');
+    return fn(inviteId);
+  }
+
+  /** 某个日历的成员与待接受邀请：`{shares, pending}`（仅发起人可读）。 */
+  async function listCalendarShares(calendarId) {
+    const fn = requireBackend('listCalendarShares');
+    return fn(calendarId);
+  }
+
+  /** 发起人撤销尚未被接受的邀请。 */
+  async function revokeShareInvite(inviteId) {
+    const fn = requireBackend('revokeShareInvite');
+    return fn(inviteId);
+  }
+
+  async function addCalendarShare(calendarId, input) {
+    const fn = requireBackend('addCalendarShare');
+    return fn(calendarId, input);
+  }
+
+  async function updateCalendarShare(calendarId, uid, role) {
+    const fn = requireBackend('updateCalendarShare');
+    return fn(calendarId, uid, role);
+  }
+
+  async function removeCalendarShare(calendarId, uid) {
+    const fn = requireBackend('removeCalendarShare');
+    return fn(calendarId, uid);
+  }
+
+  /** 1.0.19 H6：从本地内存与 sharedView 偏好里摘掉一个共享日历（退出/被移除后）。 */
+  function dropSharedCalendarLocally(calendarId) {
+    const view = normalizedSharedView(settings.sharedView);
+    const patch = { calendars: { [calendarId]: null }, events: {}, reminders: {} };
+    for (const key of Object.keys(view.events)) {
+      if (key.startsWith(`cal:${calendarId}:`)) patch.events[key] = null;
+    }
+    for (const key of Object.keys(view.reminders)) {
+      if (key.startsWith(`cal:${calendarId}:`)) patch.reminders[key] = null;
+    }
+    settings = { ...settings, sharedView: mergeSharedViewPatch(settings.sharedView, patch) };
+    for (const ev of [...events.values()]) {
+      if (calendarIdOfEvent(ev) === calendarId) events.delete(ev.id);
+    }
+    for (const tk of [...tasks.values()]) {
+      if (calendarIdOfEvent(tk) === calendarId) tasks.delete(tk.id);
+    }
+    calendars.delete(calendarId);
+    emit();
+    return patch;
+  }
+
+  /** 1.0.19 H6 / G13：成员主动退出共享日历（G9 发起人 409 由服务端拒绝）。 */
+  async function leaveCalendarShare(calendarId, uid) {
+    const fn = requireBackend('leaveCalendarShare');
+    const payload = await fn(calendarId, uid);
+    const patch = dropSharedCalendarLocally(calendarId);
+    await saveSettings({ sharedView: patch }).catch(() => {});
+    return payload;
+  }
+
+  /** 1.0.19 G7/G8：发起人交接日历；被交接方确认后原发起人降为读写成员。 */
+  async function createCalendarShareTransfer(calendarId, toUid) {
+    const fn = requireBackend('createCalendarShareTransfer');
+    return fn(calendarId, toUid);
+  }
+
+  /** 1.0.19 G7：发起人交接单条日程给已接受成员。 */
+  async function createEventShareTransfer(calendarId, uid, toUid) {
+    const fn = requireBackend('createEventShareTransfer');
+    return fn(calendarId, uid, toUid);
+  }
+
+  async function listShareTransfers(role = 'receiver') {
+    const fn = requireBackend('listShareTransfers');
+    return fn(role);
+  }
+
+  async function acceptShareTransfer(id) {
+    const fn = requireBackend('acceptShareTransfer');
+    const payload = await fn(id);
+    await load();
+    return payload;
+  }
+
+  async function declineShareTransfer(id) {
+    const fn = requireBackend('declineShareTransfer');
+    return fn(id);
+  }
+
+  async function withdrawShareTransfer(id) {
+    const fn = requireBackend('withdrawShareTransfer');
+    return fn(id);
+  }
+
+  /** 1.0.19 阶段 4：最小通知（G10/G11 成员通知、发起人通知）。 */
+  async function listNotifications() {
+    const fn = requireBackend('listNotifications');
+    return fn();
+  }
+
+  async function readNotifications(ids = null) {
+    const fn = requireBackend('readNotifications');
+    return fn(ids);
   }
 
   /** 0.2.3：清空日历内容（默认「我的日历」/「任务」用），日历本身保留。
@@ -1402,11 +1841,20 @@ export function createStore(backend, options = {}) {
     }
 
     events.clear();
+    sharedWireSnapshots.clear();
     for (const entry of rawEvents || []) {
       const value = coerceValue(entry && entry.value);
       if (!value || typeof value !== 'object') continue;
       const ev = normalizeEvent(value, stampOf(value));
       events.set(ev.id, ev);
+      const cal = calendars.get(ev.calendarId);
+      if (cal && cal.shared === true) {
+        sharedWireSnapshots.set(eventKey(ev), {
+          color: value.color,
+          colorOverride: value.colorOverride === true,
+          reminders: Array.isArray(value.reminders) ? value.reminders.map((r) => ({ ...r })) : [],
+        });
+      }
     }
 
     tasks.clear();
@@ -1429,6 +1877,8 @@ export function createStore(backend, options = {}) {
     settings.categoryNames = sanitizeCategoryNames(settings.categoryNames);
     // 0.2.4 ⑭：主题色只接受 6 位 HEX；非法值（手改/旧设备同步）回退默认深蓝。
     settings.accentColor = sanitizeAccentColor(settings.accentColor);
+    // 1.0.19 G14/H6：共享本地视图偏好随设置加载；清理失效条目并套用到内存。
+    await prepareSharedViewOnLoad();
 
     // Events that never explicitly picked a colour follow their calendar.
     applyCalendarColors();
@@ -1735,12 +2185,69 @@ export function createStore(backend, options = {}) {
       const cal = calendars.get(ev.calendarId);
       if (cal && !ev.colorOverride && !ev.ooo) ev.color = cal.color;
     }
+    // 1.0.0 P1：只读共享日历不得写入（编辑器入口已拦，这里兜底防其它路径）。
+    // 1.0.0 P1 审查 H3：原条件带 multiCalendar，单日历模式下只读共享日历能绕过
+    // 这道兜底；与 deleteEvent 同口径，一律按日历可写性拦截。
+    if (!isCalendarWritable(ev.calendarId)) {
+      throw Object.assign(new Error(SHARED_READ_ONLY_TEXT), { code: 'calendar_read_only', status: 403 });
+    }
+    // 1.0.19 G14/H6：共享日历（成员视图）里的事件色与提醒按用户本地保存，
+    // 写回发起人内容时保留发起人原有的事件色/提醒，不把本地偏好写进共享 ICS。
+    let wireEv = ev;
+    const sharedCal = calendars.get(ev.calendarId);
+    if (sharedCal && sharedCal.shared === true && existing) {
+      const viewKey = sharedEventViewKey(ev.calendarId, ev.id);
+      const view = normalizedSharedView(settings.sharedView);
+      const prevEntry = view.events[viewKey];
+      const prevLocalColor = viewColor(prevEntry && prevEntry.color);
+      const nextLocalColor = ev.colorOverride === true ? viewColor(ev.color) : '';
+      const viewPatch = {};
+      if (nextLocalColor !== prevLocalColor) {
+        const entry = { ...(prevEntry && typeof prevEntry === 'object' ? prevEntry : {}) };
+        if (nextLocalColor) entry.color = nextLocalColor;
+        else delete entry.color;
+        viewPatch.events = { ...(viewPatch.events || {}), [viewKey]: Object.keys(entry).length ? entry : null };
+      }
+      const prevReminders = Object.prototype.hasOwnProperty.call(view.reminders, viewKey) ? view.reminders[viewKey] : null;
+      const beforeReminders = Array.isArray(prevReminders)
+        ? prevReminders
+        : (Array.isArray(existing.reminders) ? existing.reminders : []);
+      const nextReminders = normalizeReminders(ev.reminders);
+      if (JSON.stringify(nextReminders) !== JSON.stringify(beforeReminders)) {
+        viewPatch.reminders = { ...(viewPatch.reminders || {}), [viewKey]: nextReminders };
+      }
+      if (Object.keys(viewPatch).length) await saveSharedViewPatch(viewPatch).catch(() => {});
+      const wireSnapshot = sharedWireSnapshots.get(eventKey(ev)) || {
+        color: existing.color,
+        colorOverride: existing.colorOverride === true,
+        reminders: Array.isArray(existing.reminders) ? existing.reminders : [],
+      };
+      wireEv = { ...ev };
+      wireEv.reminders = wireSnapshot.reminders;
+      wireEv.color = wireSnapshot.color;
+      if (wireSnapshot.colorOverride === true) wireEv.colorOverride = true;
+      else delete wireEv.colorOverride;
+    }
     // 0.7.2（用户，Bug A）：编辑器只显示名称，标题里的标签 emoji 由这里补回，
     // 与服务端 applyTagToSummary 同语义——本地对象就是服务端将写入的结果。
     ev.title = withTagEmoji(tagForRecord(existing), tagForRecord(ev), ev.title);
+    wireEv.title = ev.title;
     events.set(ev.id, ev);
     emit();
-    await writeOrRevert(events, ev.id, ev, existing, () => kv.set(eventKey(ev), ev));
+    await writeOrRevert(events, ev.id, ev, existing, () => kv.set(eventKey(ev), wireEv));
+    {
+      const cal = calendars.get(ev.calendarId);
+      if (cal && cal.shared === true) {
+        const prev = sharedWireSnapshots.get(eventKey(ev));
+        if (prev) {
+          sharedWireSnapshots.set(eventKey(ev), {
+            color: wireEv.color,
+            colorOverride: wireEv.colorOverride === true,
+            reminders: Array.isArray(wireEv.reminders) ? wireEv.reminders.map((r) => ({ ...r })) : [],
+          });
+        }
+      }
+    }
     // Moving a record to another calendar would leave a copy under the old key
     // (and a stale calendarId on the next load), so drop it after the new key
     // landed. A failed write above throws before this, so nothing is lost.
@@ -1755,7 +2262,12 @@ export function createStore(backend, options = {}) {
   async function deleteEvent(id) {
     const existing = events.get(id);
     if (!existing) return null;
+    // 1.0.0 P1：只读共享日历不得删除。
+    if (!isCalendarWritable(calendarIdOfEvent(existing))) {
+      throw Object.assign(new Error(SHARED_READ_ONLY_TEXT), { code: 'calendar_read_only', status: 403 });
+    }
     events.delete(id);
+    sharedWireSnapshots.delete(eventKey(existing));
     emit();
     await writeOrRevert(events, id, undefined, existing, () => kv.del(eventKey(existing)));
     return existing;
@@ -2502,7 +3014,7 @@ export function createStore(backend, options = {}) {
     );
   }
 
-  // 0.8.37：重复任务完成留痕。完成一个仍活跃的重复实例时，同一批 KV 写入里：
+  // 0.9.38：重复任务完成留痕。完成一个仍活跃的重复实例时，同一批 KV 写入里：
   //   1) 新建一条 done=true 的历史实例（原到期日、原标题，不带活动 RRULE）；
   //   2) 原 id 继续作为未完成的下一期实例。
   // 最终一期没有下一期，沿用旧逻辑原地完成。历史实例的 completedAt 与后继的
@@ -2660,7 +3172,7 @@ export function createStore(backend, options = {}) {
   }
 
   /** Flip a task's done flag; returns the updated task (or null if unknown).
-   *  0.8.37：重复任务完成时保留原日期的已完成历史，同时把原 id 推进到下一期；
+   *  0.9.38：重复任务完成时保留原日期的已完成历史，同时把原 id 推进到下一期；
    *  归档实例再次点击则取消完成并恢复规则。没有下一期才原地标为已完成。 */
   async function toggleTask(id) {
     const existing = tasks.get(id);
@@ -2708,6 +3220,9 @@ export function createStore(backend, options = {}) {
     if (safePatch.categoryNames) {
       local.categoryNames = { ...(settings.categoryNames || {}), ...safePatch.categoryNames };
     }
+    if (safePatch && safePatch.sharedView) {
+      local.sharedView = mergeSharedViewPatch(settings.sharedView, safePatch.sharedView);
+    }
     settings = local;
     emit();
     settingsPending.push(safePatch);
@@ -2744,6 +3259,9 @@ export function createStore(backend, options = {}) {
               // older name in place and undo the clear.
               if (p.categoryNames) {
                 next.categoryNames = { ...(acc.categoryNames || {}), ...p.categoryNames };
+              }
+              if (p.sharedView) {
+                next.sharedView = mergeSharedViewPatch(acc.sharedView, p.sharedView);
               }
               return next;
             },
@@ -3277,6 +3795,7 @@ export function createStore(backend, options = {}) {
     refreshCalendars,
     getCalendar,
     getCalendarType,
+    isCalendarWritable,
     getTaskCalendars,
     getEventsForCalendar,
     getTasksForCalendar,
@@ -3287,6 +3806,27 @@ export function createStore(backend, options = {}) {
     updateCalendar,
     updateSubscriptionCalendar,
     deleteCalendar,
+    // 1.0.0 P1 日历共享
+    listShareUsers,
+    listShareInvites,
+    acceptShareInvite,
+    rejectShareInvite,
+    listCalendarShares,
+    revokeShareInvite,
+    addCalendarShare,
+    updateCalendarShare,
+    removeCalendarShare,
+    // 1.0.19 阶段 4：退出、交接、通知与共享本地视图
+    leaveCalendarShare,
+    createCalendarShareTransfer,
+    createEventShareTransfer,
+    listShareTransfers,
+    acceptShareTransfer,
+    declineShareTransfer,
+    withdrawShareTransfer,
+    listNotifications,
+    readNotifications,
+    saveSharedCalendarView,
     clearCalendar,
     restoreCalendar,
     setCalendarVisible,

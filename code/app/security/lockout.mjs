@@ -1,4 +1,5 @@
-// 登录失败锁定（0.2.13）：按「账号」与「来源 IP」双维度计数、锁定、管理员解锁。
+// 登录失败锁定（0.2.13；1.0.21 B4）：按「来源 IP + 账号」组合计数、锁定、管理员解锁。
+// 同一账号从不同 IP 登录、同一出口 IP 下不同账号登录，各自独立计数，不连坐。
 // 状态保存在内存（与旧版限流一致，重启即清空），不落盘，避免磁盘上出现用户名/来源 IP 的历史。
 export const DEFAULT_LOCKOUT = Object.freeze({ maxFailures: 5, lockMinutes: 15 });
 
@@ -8,10 +9,20 @@ function normalizeOptions(options = {}) {
   return { maxFailures, lockMinutes, windowMs: lockMinutes * 60 * 1000 };
 }
 
+function partsOf({ username, ip } = {}) {
+  return {
+    userKey: String(username || '').trim().toLowerCase(),
+    ipKey: String(ip || '').trim(),
+  };
+}
+
+function comboKey(ipKey, userKey) {
+  return `${ipKey}\u0000${userKey}`;
+}
+
 export function createLockout(options = {}) {
   let config = normalizeOptions(options);
-  const accounts = new Map();
-  const addresses = new Map();
+  const combos = new Map();
 
   function entryFor(map, key, now) {
     const found = map.get(key);
@@ -35,56 +46,67 @@ export function createLockout(options = {}) {
     return { locked: false, retryAfterSeconds: 0 };
   }
 
+  function view(key) {
+    const [ipKey, userKey] = key.split('\u0000');
+    return { key, ipKey, userKey };
+  }
+
   function check({ username, ip, now = Date.now() } = {}) {
-    const userKey = String(username || '').trim().toLowerCase();
-    const ipKey = String(ip || '').trim();
-    if (userKey) {
-      const found = entryFor(accounts, userKey, now);
-      const state = lockState(found, now);
-      if (state.locked) return { ...state, dimension: 'account', username: userKey, maxFailures: config.maxFailures, lockMinutes: config.lockMinutes };
-    }
-    if (ipKey) {
-      const found = entryFor(addresses, ipKey, now);
-      const state = lockState(found, now);
-      if (state.locked) return { ...state, dimension: 'ip', ip: ipKey, maxFailures: config.maxFailures, lockMinutes: config.lockMinutes };
+    const { userKey, ipKey } = partsOf({ username, ip });
+    if (!userKey && !ipKey) return { locked: false, retryAfterSeconds: 0 };
+    const found = entryFor(combos, comboKey(ipKey, userKey), now);
+    const state = lockState(found, now);
+    if (state.locked) {
+      return {
+        ...state,
+        dimension: 'account+ip',
+        username: userKey,
+        ip: ipKey,
+        maxFailures: config.maxFailures,
+        lockMinutes: config.lockMinutes,
+      };
     }
     return { locked: false, retryAfterSeconds: 0 };
   }
 
   function recordFailure({ username, ip, now = Date.now() } = {}) {
-    const userKey = String(username || '').trim().toLowerCase();
-    const ipKey = String(ip || '').trim();
-    const bump = (map, key) => {
-      if (!key) return null;
-      const found = entryFor(map, key, now) || { count: 0, firstAt: now, lockedUntil: 0 };
-      found.count += 1;
-      if (found.count >= config.maxFailures && !found.lockedUntil) {
-        found.lockedUntil = now + config.lockMinutes * 60 * 1000;
-      }
-      map.set(key, found);
-      return found;
-    };
-    const user = bump(accounts, userKey);
-    const address = bump(addresses, ipKey);
-    return {
-      accountLocked: Boolean(user && user.lockedUntil),
-      ipLocked: Boolean(address && address.lockedUntil),
-    };
+    const { userKey, ipKey } = partsOf({ username, ip });
+    if (!userKey && !ipKey) return { accountLocked: false, ipLocked: false, dimension: 'account+ip' };
+    const key = comboKey(ipKey, userKey);
+    const found = entryFor(combos, key, now) || { count: 0, firstAt: now, lockedUntil: 0 };
+    found.count += 1;
+    if (found.count >= config.maxFailures && !found.lockedUntil) {
+      found.lockedUntil = now + config.lockMinutes * 60 * 1000;
+    }
+    combos.set(key, found);
+    const locked = Boolean(found.lockedUntil);
+    return { accountLocked: locked, ipLocked: locked, dimension: 'account+ip' };
   }
 
-  // 登录成功：清账号维度；IP 维度保留（成功登录不应成为清洗失败计数的途径）。
-  function recordSuccess({ username, now = Date.now() } = {}) {
+  // 登录成功：只清该「IP + 账号」组合的失败计数；其他组合不受影响。
+  function recordSuccess({ username, ip, now = Date.now() } = {}) {
     void now;
-    const userKey = String(username || '').trim().toLowerCase();
-    if (userKey) accounts.delete(userKey);
+    const { userKey, ipKey } = partsOf({ username, ip });
+    if (!userKey && !ipKey) return;
+    combos.delete(comboKey(ipKey, userKey));
   }
 
+  /**
+   * 管理员解锁：username 与 ip 都给定时只清该组合；
+   * 只给 username 清该账号在所有 IP 的组合；只给 ip 清该 IP 下所有账号的组合。
+   */
   function unlock({ username, ip } = {}) {
-    const userKey = String(username || '').trim().toLowerCase();
-    const ipKey = String(ip || '').trim();
+    const { userKey, ipKey } = partsOf({ username, ip });
+    if (!userKey && !ipKey) return false;
+    if (userKey && ipKey) return combos.delete(comboKey(ipKey, userKey));
     let removed = false;
-    if (userKey && accounts.delete(userKey)) removed = true;
-    if (ipKey && addresses.delete(ipKey)) removed = true;
+    for (const key of [...combos.keys()]) {
+      const item = view(key);
+      const hit = userKey ? item.userKey === userKey : item.ipKey === ipKey;
+      if (!hit) continue;
+      combos.delete(key);
+      removed = true;
+    }
     return removed;
   }
 
@@ -94,26 +116,31 @@ export function createLockout(options = {}) {
   }
 
   function snapshot(now = Date.now()) {
-    const list = (map, keyName) => {
-      const out = [];
-      for (const [key, found] of map.entries()) {
-        if (found.lockedUntil && found.lockedUntil > now) {
-          out.push({ [keyName]: key, failures: found.count, retryAfterSeconds: Math.ceil((found.lockedUntil - now) / 1000), lockedUntil: new Date(found.lockedUntil).toISOString() });
-        }
-      }
-      return out;
-    };
+    const out = [];
+    for (const [key, found] of combos.entries()) {
+      if (!found.lockedUntil || found.lockedUntil <= now) continue;
+      const item = view(key);
+      out.push({
+        username: item.userKey,
+        ip: item.ipKey,
+        failures: found.count,
+        retryAfterSeconds: Math.ceil((found.lockedUntil - now) / 1000),
+        lockedUntil: new Date(found.lockedUntil).toISOString(),
+      });
+    }
     return {
       maxFailures: config.maxFailures,
       lockMinutes: config.lockMinutes,
-      accounts: list(accounts, 'username'),
-      addresses: list(addresses, 'ip'),
+      dimension: 'account+ip',
+      // 兼容旧视图：accounts 给「按账号」展示的行，addresses 给「按 IP」展示的行；二者都是组合条目。
+      accounts: out.map((row) => ({ username: row.username, ip: row.ip, failures: row.failures, retryAfterSeconds: row.retryAfterSeconds, lockedUntil: row.lockedUntil })),
+      addresses: out.map((row) => ({ ip: row.ip, username: row.username, failures: row.failures, retryAfterSeconds: row.retryAfterSeconds, lockedUntil: row.lockedUntil })),
+      combos: out,
     };
   }
 
   function reset() {
-    accounts.clear();
-    addresses.clear();
+    combos.clear();
   }
 
   return { check, recordFailure, recordSuccess, unlock, configure, snapshot, reset, get config() { return { ...config }; } };

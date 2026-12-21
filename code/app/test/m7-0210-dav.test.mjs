@@ -22,13 +22,14 @@ import { promises as fs } from 'node:fs';
 import { closeSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_M7_PORT || 5295);
 const BASE = `http://127.0.0.1:${PORT}`;
 const VAR_DIR = '.var-m7-0210-dav';
-const VAR = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+const VAR = testTmp(VAR_DIR);
 const USER = 'admin';
 const PASS = 'M7-Admin-Pass-1';
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;

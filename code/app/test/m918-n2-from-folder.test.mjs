@@ -17,13 +17,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0918-n2-${process.pid}`);
-const FOLD = path.join(process.cwd(), 'build-tmp', `tmp-0918-n2-fold-${process.pid}`);
-const LIB = path.join(process.cwd(), 'build-tmp', `tmp-0918-n2-lib-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0918-n2');
+const FOLD = testTmp('tmp-0918-n2-fold');
+const LIB = testTmp('tmp-0918-n2-lib');
 for (const dir of [TMP, FOLD, LIB]) fs.rmSync(dir, { recursive: true, force: true });
 for (const dir of [TMP, FOLD, LIB]) fs.mkdirSync(dir, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -107,7 +105,7 @@ try {
   fs.mkdirSync(path.join(FOLD, 'sub'), { recursive: true });
   fs.writeFileSync(path.join(FOLD, 'sub', 'c.pdf'), Buffer.from('%PDF-1.4\n% test\n', 'utf8'));
   fs.writeFileSync(path.join(FOLD, 'big.bin'), Buffer.alloc(2 * 1024 * 1024, 7));
-  const OUTSIDE = path.join(process.cwd(), 'build-tmp', `tmp-0918-n2-out-${process.pid}`);
+  const OUTSIDE = testTmp('tmp-0918-n2-out');
   fs.mkdirSync(OUTSIDE, { recursive: true });
   fs.writeFileSync(path.join(OUTSIDE, 'x.txt'), SMALL);
 

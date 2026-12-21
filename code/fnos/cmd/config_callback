@@ -215,7 +215,7 @@ else
 fi
 
 if [ "$PORT_CHANGED" -eq 1 ]; then
-  log_info "端口已从 ${OLD_PORT} 改为 ${NEW_PORT}；请让已配置的 CalDAV 客户端改用新端口。注意：飞牛桌面图标的端口不会自动更新（仍为安装时 ${OLD_PORT}）；如需卡片按新端口打开，请卸载时保留数据、重装并在安装向导里填 ${NEW_PORT}。"
+  log_info "端口已从 ${OLD_PORT} 改为 ${NEW_PORT}；请让已配置的 CalDAV 客户端改用新端口。注意：飞牛桌面图标的端口不会自动更新（仍是安装时的端口）。要让卡片按新端口打开，请卸载时保留数据、重装，并在安装向导里填 ${NEW_PORT}——重装会按向导端口更新运行配置与桌面入口，日历数据保留。"
 else
   log_info "已将日志级别设为 ${LOG_LEVEL}。"
 fi

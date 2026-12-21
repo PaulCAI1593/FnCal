@@ -25,7 +25,7 @@ export { EMOJI_TEXTURES, emojiTextureKey };
 
 /**
  * 把贴图模块解码成绘制用的图片表（键 = 首码点十六进制）。
- * Node 侧传 `async (url) => new Image(..., { src: Buffer })` 之类的加载器；浏览器侧传 `new Image()` 解码。
+ * Node 侧传 `async (url) => new Image(..., { src: Buffer } )` 之类的加载器；浏览器侧传 `new Image()` 解码。
  * 解码不了的贴图跳过，绘制时自动退回字体字形。
  */
 export async function loadEmojiImages(loadOne) {
@@ -243,7 +243,7 @@ function alphaBand(total, max) {
  * 日热度图深浅：4 档（定稿 §3，0.8.27 口径）——0 条不画色（布局层给 HEAT_EMPTY），
  * 1 条 .56 / 2 条 .78 / 3 条 1（原色）/ 4 条以上 1 + 再压深 12%（见 heatCellFill）。
  * 最浅档 .56 不能更低：橙色 #f59e0b 在 .56 对空格 #d6e1ed 只有 1.16:1，再低就糊。
- * 0.8.26 用户 「透明度从 50-100，区别大一点」：由 [0,.56,.71,.85,1] 拉开到本档差。
+ * 0.8.26 用户 m01310「透明度从 50-100，区别大一点」：由 [0,.56,.71,.85,1] 拉开到本档差。
  */
 function dayAlphaBand(total) {
   if (!total) return 0;
@@ -266,7 +266,7 @@ export function heatCellFill(color, total, accent = DEFAULT_ACCENT) {
   if (!total) return HEAT_EMPTY;
   const tier = Math.min(Math.round(total), 4);
   const hex = heatBandColor(color || accent, dayAlphaBand(total));
-  // 0.8.26 用户：4 条以上再压深 12%，与「3 条 = 原色」拉开一档。
+  // 0.8.26 用户 m01310：4 条以上再压深 12%，与「3 条 = 原色」拉开一档。
   return tier === 4 ? darkenHex(hex, 0.12) : hex;
 }
 
@@ -605,7 +605,12 @@ export function buildAnnualReviewData({
 
   const calendarSlices = [];
   calendarRows.slice(0, 5).forEach((cal) => calendarSlices.push({
-    id: cal.id, name: cal.name, color: cal.color, count: cal.count,
+    id: cal.id,
+    name: cal.name,
+    color: cal.color,
+    count: cal.count,
+    // 1.0.9（用户 2026-12-06）：共享日历的图例色点改成菱形。
+    shared: cal.shared === true || (Array.isArray(cal.shares) && cal.shares.length > 0),
   }));
   const restCals = calendarRows.slice(5);
   if (restCals.length) {
@@ -858,8 +863,8 @@ export function packLegendContent(items, avail, { gap = 20, measure = null, name
 
 /**
  * 数字 → 布局元素（1080×1440）。坐标、字号、颜色只在这里定一次。
- * 版式唯一源：年度总结卡片定稿（2026-11-15 定稿）
- * + `design/annual-card-mock/mock-a2.html`；四行 290 / 528 / 200 / 230，外距 48，行距 32。
+ * 版式按 2026-11-15 定稿的设计规格实现；
+ * 四行 290 / 528 / 200 / 230，外距 48，行距 32。
  */
 export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WIDTH, height = CARD_HEIGHT, fontFamily = FONT_STACK, curveK = HOUR_CURVE_K, ringCorner = RING_CORNER_RADIUS, ringPad = RING_PAD_GAP_PX, measure = null, legendNarrow = false } = {}) {
   // 字体差异保底（用户 2026-11-15 04:09）：槽宽一律用真实字体量，量不到才退回估算
@@ -991,6 +996,8 @@ export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WID
     pctText: pctOf(slice),
     nameW: mw(String(slice.name), 20),
     pctW: mw(pctOf(slice), 16),
+    // 1.0.9（用户 2026-12-06）：共享日历的图例色点画菱形。
+    diamond: slice.shared === true,
   }));
   const ringFit = settleLegend(ringItems, legendAvailOf(leftInner), 20);
   // 0.8.17（用户 01:00）：环形图位置下移 16px，回到用户认可那张图的基准（0.8.15/0.8.16 是 +9，太靠上）。
@@ -1027,7 +1034,10 @@ export function buildAnnualCardLayout(model, { qrText = QR_URL, width = CARD_WID
       let x = leftX + 16 + Math.max(0, (avail - lineW) / 2);
       const y = legendTop + rowIndex * 32 + 12;
       line.forEach((item) => {
-        els.push({ t: 'arc', cx: x + 4.5, cy: y, r: 4.5, a0: 0, a1: Math.PI * 2, fill: item.color });
+        // 共享日历画菱形（半径同样 4.5，视觉重量与圆点一致）。
+        els.push(item.diamond
+          ? { t: 'diamond', cx: x + 4.5, cy: y, r: 4.8, fill: item.color }
+          : { t: 'arc', cx: x + 4.5, cy: y, r: 4.5, a0: 0, a1: Math.PI * 2, fill: item.color });
         els.push(text(x + 15, y, item.name, { size: 20, color: INK, baseline: 'middle' }));
         // 百分比紧跟名称 8px，永不进槽尾、不截断。
         els.push(text(x + 15 + item.nameW + 8, y, item.pctText, { size: 16, color: INK3, baseline: 'middle' }));
@@ -1336,7 +1346,7 @@ export function hourPeakLabel(values) {
   return { peakHour, apex: peakHour, peakIndex: peakHour, labelHour: peakHour, rawMax };
 }
 
-/** 时段分布曲线曲率：2026-11-15 04:1x 定档 k = 0.22（比 ECharts smooth 0.5 略大，过冲仍 <1.5%）。 */
+/** 时段分布曲线曲率：2026-11-15 定档 k = 0.22（比 ECharts smooth 0.5 略大，过冲仍 <1.5%）。 */
 export const HOUR_CURVE_K = 0.22;
 
 /** 时段分布绘图区留头：y 轴按 max × 1.06 折算（2026-11-15 04:1x 由 12% 收到 6%），曲线最高点断言 ≤ max×1.06。 */
@@ -1626,6 +1636,17 @@ export function paintAnnualCard(ctx, layout) {
       ctx.beginPath();
       ctx.moveTo(item.cx, item.cy);
       ctx.arc(item.cx, item.cy, item.r, item.a0, item.a1);
+      ctx.closePath();
+      ctx.fillStyle = item.fill;
+      ctx.fill();
+    } else if (item.t === 'diamond') {
+      // 1.0.9（用户 2026-12-06）：共享日历的图例色点用菱形，与全站共享标记一致。
+      const r = item.r;
+      ctx.beginPath();
+      ctx.moveTo(item.cx, item.cy - r);
+      ctx.lineTo(item.cx + r, item.cy);
+      ctx.lineTo(item.cx, item.cy + r);
+      ctx.lineTo(item.cx - r, item.cy);
       ctx.closePath();
       ctx.fillStyle = item.fill;
       ctx.fill();

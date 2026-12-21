@@ -151,7 +151,15 @@ export function createAnnualApi({ store, tags = null, auth }) {
         // 顺序沿用侧栏顺序（并列冠军取靠前者）
         metas = requested.filter((id) => existing.has(id)).map((id) => {
           const meta = existing.get(id);
-          return { id: meta.id, name: meta.displayName || meta.name || meta.id, color: meta.color || '' };
+          return {
+            id: meta.id,
+            name: meta.displayName || meta.name || meta.id,
+            color: meta.color || '',
+            // 1.0.9（用户 2026-12-06）：年度总结里共享日历的图例色点要画菱形，
+            // 判定口径与前端 isSharedCalendar 一致（自己发起且已有人接受也算）。
+            shared: meta.shared === true || (Array.isArray(meta.shares) && meta.shares.length > 0),
+            shares: Array.isArray(meta.shares) ? meta.shares : [],
+          };
         });
       }
 

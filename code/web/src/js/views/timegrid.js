@@ -14,7 +14,7 @@ import { segmentEnds } from '../lib/segment.js';
 import { dayLunarText, lunarEnabled } from '../lib/lunar-view.js';
 import { colorHex, colorFg, DEFAULT_COLOR } from '../colors.js';
 // 0.7.0（用户）：事件条显示标签「emoji 名称」。
-import { tagForRecord } from '../store.js';
+import { tagForRecord, isSharedCalendar } from '../store.js';
 import { applyTagDisplayTier, splitTagTitle } from '../tag-display.js';
 import { t } from '../../i18n/index.js';
 import { buildEmptyState } from './empty-state.js';
@@ -1485,8 +1485,9 @@ function buildTimedEvent(event, colIndex, colCount, dayStart, dayEnd, ctx, grid)
   const isShort = alloc.short;
 
   const hex = colorHex(source.color);
+  // 1.0.0（用户 2026-12-05）：共享日历下的所有日程都带斜线纹理。
   const node = el('div', {
-    class: `tevent${isShort ? ' is-short' : ''}${source.ooo ? ' is-ooo' : ''}${source.declined ? ' is-declined' : ''}`,
+    class: `tevent${isShort ? ' is-short' : ''}${source.ooo ? ' is-ooo' : ''}${source.declined ? ' is-declined' : ''}${isSharedCalendar(ctx.store?.getCalendar?.(source.calendarId)) ? ' tevent--shared' : ''}`,
     style: {
       top: `${top}px`,
       height: `${height}px`,
@@ -1872,7 +1873,7 @@ function buildAllDayChip(event, ctx, day, bounds, slot = null) {
     // 0.2.20（E20，口径 A）：按**列位置**而不是段位置决定是否吃边距——第一列那一段
     // 不吃 margin-left、最后一列那一段不吃 margin-right（事件是否继续出去都一样，
     // 继续出去由 ‹ › 箭头表达），于是跨天条的端头与同一天的单日 chip 同一内边距对齐。
-    class: `allday-chip${span ? ` chip--span-${span.position}` : ''}${slot && slot.index === 0 ? ' allday-chip--row-start' : ''}${slot && slot.count > 0 && slot.index === slot.count - 1 ? ' allday-chip--row-end' : ''}${ends.contBefore ? ' chip--cont-before' : ''}${ends.contAfter ? ' chip--cont-after' : ''}${event.ooo ? ' is-ooo' : ''}${event.declined ? ' is-declined' : ''}`,
+    class: `allday-chip${span ? ` chip--span-${span.position}` : ''}${slot && slot.index === 0 ? ' allday-chip--row-start' : ''}${slot && slot.count > 0 && slot.index === slot.count - 1 ? ' allday-chip--row-end' : ''}${ends.contBefore ? ' chip--cont-before' : ''}${ends.contAfter ? ' chip--cont-after' : ''}${event.ooo ? ' is-ooo' : ''}${event.declined ? ' is-declined' : ''}${isSharedCalendar(ctx.store?.getCalendar?.(event.calendarId)) ? ' allday-chip--shared' : ''}`,
     style: { '--chip-color': colorHex(event.color), '--ev-fg': colorFg(event.color) },
     tabindex: '0',
     role: 'button',

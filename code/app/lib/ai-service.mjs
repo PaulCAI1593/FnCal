@@ -23,6 +23,7 @@ import {
   canDelete,
   canTagWrite,
   deleteModeOf,
+  fieldVisible,
   grantLevel,
   isReadable,
   isWritable,
@@ -65,10 +66,51 @@ import {
   normalizeTagName,
   tagCategoryLabel,
 } from './tags.mjs';
+import { EVENT_COLOR_KEYS, EVENT_COLOR_PALETTE, normalColorValue } from './colors.mjs';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** 事件 UID：字母数字开头，允许 `._-@`，总长 ≤255（与 store 的文件名约束一致）。 */
 export const UID_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$/;
+/**
+ * 1.0.18：MCP 搜索筛选用的调色板键（与网页 `web/src/js/colors.js` 的 EVENT_COLORS 同口径）。
+ * `colors` 入参只收这 9 个键；记录自身的颜色（手动色或日历色）再反查成键。
+ */
+/** 1.0.22（E4）：色表统一到 colors.mjs，这里只导出键清单给调用方。 */
+export const SEARCH_COLOR_KEYS = EVENT_COLOR_KEYS;
+const SEARCH_HEX_TO_KEY = new Map(EVENT_COLOR_KEYS.map((key) => [EVENT_COLOR_PALETTE[key], key]));
+
+/**
+ * 把记录上的颜色值归一成调色板键：已是键（忽略大小写）返回键；是调色板色值（#rrggbb）返回键；
+ * 其它（自定义色、8 位带透明度色值、空）返回 ''。与网页 `paletteKey` / `colorKeyOfHex` 一致。
+ */
+function searchColorKey(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw) return '';
+  if (SEARCH_COLOR_KEYS.includes(raw)) return raw;
+  if (!/^#[0-9a-f]{6}$/.test(raw)) return '';
+  return SEARCH_HEX_TO_KEY.get(raw) || '';
+}
+
+/**
+ * 1.0.22（E4）：MCP 写事件 / 任务时的手动颜色入参 → 模型字段。
+ * - `undefined`：不改；
+ * - `null` 或空串：清除手动色（colorOverride=false，去掉 color），恢复跟随日历色；
+ * - 其它：必须是 9 个调色板键或 #RRGGBB / #RRGGBBAA，落盘时键名归一成 hex；非法值报参数错误。
+ */
+function applyColorParam(model, body) {
+  if (!body || body.color === undefined) return;
+  if (body.color === null || body.color === '') {
+    model.colorOverride = false;
+    delete model.color;
+    return;
+  }
+  const value = normalColorValue(String(body.color));
+  if (!value) {
+    throw invalidError('color', 'color 只接受 9 个调色板键（blue / indigo / violet / pink / red / orange / green / teal / graphite）或 #RRGGBB / #RRGGBBAA');
+  }
+  model.color = value;
+  model.colorOverride = true;
+}
 /** 事件写入允许的草稿字段（结构化写法）；缺 `ics` 时用它生成 iCalendar。 */
 const DRAFT_FIELDS = Object.freeze([
   'uid', 'title', 'start', 'end', 'allDay', 'location', 'description', 'note', 'status', 'timezone',
@@ -492,6 +534,166 @@ export function createAiService({
     return wanted.some((ref) => (fields.tagId && fields.tagId === ref) || (name && name === ref));
   }
 
+  /* ------------------------------------------- 1.0.18：搜索筛选（与网页搜索框同口径） */
+
+  /** `colors` 入参：调色板键数组；空/缺省 = 不筛；不认识的键报参数错误。 */
+  function requestedColorKeys(input) {
+    if (input === undefined || input === null) return [];
+    const list = Array.isArray(input) ? input : [input];
+    const keys = [];
+    for (const item of list) {
+      const raw = String(item ?? '').trim().toLowerCase();
+      if (!raw) continue;
+      if (!SEARCH_COLOR_KEYS.includes(raw)) {
+        throw invalidError('colors', `colors 只接受调色板键：${SEARCH_COLOR_KEYS.join(' / ')}`);
+      }
+      if (!keys.includes(raw)) keys.push(raw);
+    }
+    return keys;
+  }
+
+  /**
+   * 记录实际显示颜色对应的调色板键（网页 `effectiveColorKeys` 同口径）：
+   * 手动指定颜色（colorOverride）时只算自己的；否则自己的颜色与日历颜色都算。
+   */
+  function searchColorKeysOf(record, calendarColor) {
+    const own = searchColorKey(record && record.color);
+    if (record && record.colorOverride) return own ? [own] : [];
+    const keys = [];
+    if (own) keys.push(own);
+    const inherited = searchColorKey(calendarColor);
+    if (inherited && !keys.includes(inherited)) keys.push(inherited);
+    return keys;
+  }
+
+  function colorFilterMatches(keys, wanted) {
+    if (!wanted.length) return true;
+    return keys.some((key) => wanted.includes(key));
+  }
+
+  /* ------------------------------------------- 1.0.22：来源筛选（个人 / 共享） */
+
+  /** `source` 入参：personal / shared；空/缺省 = 不筛；其它值报参数错误。 */
+  function requestedSource(input) {
+    if (input === undefined || input === null) return '';
+    if (typeof input !== 'string') throw invalidError('source', 'source 只接受 personal 或 shared');
+    const value = input.trim().toLowerCase();
+    if (!value) return '';
+    if (value !== 'personal' && value !== 'shared') {
+      throw invalidError('source', 'source 只接受 personal 或 shared');
+    }
+    return value;
+  }
+
+  /** 日历算共享：已接受的共享日历，或自有日历带至少一个本地账号成员。 */
+  function sourceCalendarIsShared(meta) {
+    if (!meta) return false;
+    if (meta.shared === true) return true;
+    const shares = Array.isArray(meta.shares) ? meta.shares : [];
+    return shares.some((item) => item && typeof item === 'object' && String(item.uid || '').trim());
+  }
+
+  /** 个人日历里的日程算共享：带其他本地账号参与人（pending / accepted；排除 declined、外部邮箱、灰名）。 */
+  function sourceEventIsShared(record, selfUid = '') {
+    const guests = Array.isArray(record && record.guests) ? record.guests : [];
+    const organizerUid = record && record.organizer && typeof record.organizer.uid === 'string'
+      ? record.organizer.uid.trim()
+      : '';
+    const ownUid = String(selfUid ?? '').trim();
+    return guests.some((guest) => {
+      if (!guest || typeof guest !== 'object') return false;
+      const uid = typeof guest.uid === 'string' ? guest.uid.trim() : '';
+      if (!uid) return false;
+      if (typeof guest.email === 'string' && guest.email.trim()) return false;
+      if (organizerUid && uid === organizerUid) return false;
+      if (ownUid && uid === ownUid) return false;
+      const status = guest.status || 'needs-action';
+      return status === 'needs-action' || status === 'accepted';
+    });
+  }
+
+  /**
+   * 关键词匹配文本（网页 hay 同口径）：事件 = 标题 / 地点 / 描述，任务 = 标题 / 备注；
+   * 但只拼入凭据字段掩码允许返回的字段，避免用关键词反推被掩码的内容。
+   */
+  function searchHayOf(credential, parts) {
+    return parts
+      .filter((part) => !part.field || fieldVisible(credential, part.field))
+      .map((part) => String(part.text ?? ''))
+      .join('\n')
+      .toLowerCase();
+  }
+
+  /* ------------------------------------------- 1.0.18：搜索结果排序与前十条 */
+
+  const LIST_DEFAULT_LIMIT = 10;
+  const LIST_MAX_LIMIT = 100;
+
+  /** `limit` 入参：1–100 的整数，缺省 10（返回前十条）。 */
+  function listLimitOf(limit) {
+    if (limit === undefined || limit === null) return LIST_DEFAULT_LIMIT;
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > LIST_MAX_LIMIT) {
+      throw invalidError('limit', `limit 必须是 1–${LIST_MAX_LIMIT} 的整数`);
+    }
+    return n;
+  }
+
+  /** 关键词相关度（网页 `matchRank` 同口径）：标题前缀 0，标题包含 1，其余 2。 */
+  function searchTitleRank(title, keyword) {
+    const text = String(title ?? '').toLowerCase();
+    if (text.startsWith(keyword)) return 0;
+    if (text.includes(keyword)) return 1;
+    return 2;
+  }
+
+  /**
+   * 带关键词时的结果排序（网页搜索同口径）：相关度优先；同为「现在或未来」
+   * （结束时刻 > 现在）的排在已过去之前；未来按时间正序，过去按时间倒序。
+   */
+  function sortSearchHits(items, keyword, nowMs, timeOf) {
+    items.sort((a, b) => {
+      const ra = searchTitleRank(a.title, keyword);
+      const rb = searchTitleRank(b.title, keyword);
+      if (ra !== rb) return ra - rb;
+      const ta = timeOf(a);
+      const tb = timeOf(b);
+      const au = ta.end > nowMs;
+      const bu = tb.end > nowMs;
+      if (au !== bu) return au ? -1 : 1;
+      const diff = au ? ta.start - tb.start : tb.start - ta.start;
+      return (Number.isFinite(diff) ? diff : 0) || String(a.uid).localeCompare(String(b.uid));
+    });
+  }
+
+  /**
+   * 标签存在性判定（网页 `tagForRecord` 同口径）：ID 在注册表里，或首行分类名
+   * 匹配注册表里的标签名，才算挂了标签；未登记的旧分类名不算。
+   */
+  async function tagPresenceMatcher(ctx) {
+    if (!tagStore) return () => false;
+    let rows = [];
+    try {
+      const data = await aiStore.withUser(ctx.userId, () => tagStore.list());
+      rows = Array.isArray(data && data.tags) ? data.tags : [];
+    } catch {
+      rows = [];
+    }
+    const ids = new Set();
+    const names = new Set();
+    for (const tag of rows) {
+      if (!tag) continue;
+      if (tag.id) ids.add(String(tag.id));
+      if (tag.name) names.add(String(tag.name));
+    }
+    return (fields) => {
+      if (fields && fields.tagId && ids.has(String(fields.tagId))) return true;
+      const first = fields && Array.isArray(fields.categories) ? fields.categories[0] : '';
+      const name = categoryTagName(first);
+      return Boolean(name && names.has(name));
+    };
+  }
+
   /**
    * `tag` 入参三种含义：`undefined` 未指定（不改）、空串 null（清空）、
    * 名称或 id（写成 CATEGORIES + X-FNCAL-TAG）。
@@ -521,7 +723,10 @@ export function createAiService({
   async function withTag(ics, ref, ctx) {
     const tag = await resolveTagRef(ref, ctx);
     if (tag === undefined) return { ics, tag: undefined };
-    const model = await eventFromIcs(ics);
+    // 0.7.0 标签写入对事件与任务都走这里：VTODO 必须用 taskFromIcs/taskToIcs
+    // 往返，eventFromIcs 只解析 VEVENT，会把任务重写成空事件并丢掉到期日/备注。
+    const isTask = /^BEGIN:VTODO\s*$/m.test(String(ics));
+    const model = isTask ? taskFromIcs(ics) : await eventFromIcs(ics);
     const next = { ...model };
     // 0.7.1 K：分类只写标签名；标题补/换/删 emoji 前缀（AI 传纯名称即可）。
     const prevTag = await previousTagById(model.tagId, ctx);
@@ -538,7 +743,7 @@ export function createAiService({
     // 补 `@caldav.local`（M3.9 导出规则），而对象文件名用的是裸 UID，补域名后 store 会拒绝
     // （`app/store/file-store.mjs:53` 的 UID_RE 不含 `@`）。这里把原文的 UID 行贴回去。
     const uidLine = /^UID:(.*)$/im.exec(String(ics));
-    let out = eventToIcs(next);
+    let out = isTask ? taskToIcs(next) : eventToIcs(next);
     if (uidLine) out = out.replace(/^UID:[^\r\n]*/m, `UID:${uidLine[1].trim()}`);
     return { ics: out, tag: tag || null };
   }
@@ -938,11 +1143,38 @@ export function createAiService({
 
   /* --------------------------------------------------------------- 读端点 */
 
-  async function listEvents(ctx, { fromMs = null, toMs = null, calendar = '', tags: tagFilter = [] } = {}) {
+  async function listEvents(ctx, {
+    fromMs = null,
+    toMs = null,
+    calendar = '',
+    tags: tagFilter = [],
+    q = '',
+    noTag = false,
+    colors: colorFilter = [],
+    source: sourceFilter = '',
+    limit = LIST_DEFAULT_LIMIT,
+  } = {}) {
     const wanted = (Array.isArray(tagFilter) ? tagFilter : []).map((item) => String(item || '').trim()).filter(Boolean);
+    const wantedColors = requestedColorKeys(colorFilter);
+    const wantedSource = requestedSource(sourceFilter);
+    const keyword = String(q ?? '').trim().toLowerCase();
+    const max = listLimitOf(limit);
+    if (noTag && wanted.length) throw invalidError('noTag', 'tags 与 noTag 不能同时使用');
     const range = effectiveRange(ctx, { fromMs, toMs });
     const ids = await targetCalendars(ctx, calendar);
     if (!ids) return null;
+    const hasRegisteredTag = noTag ? await tagPresenceMatcher(ctx) : null;
+    const calendarColors = new Map();
+    const calendarShared = new Map();
+    if (wantedColors.length || wantedSource) {
+      const metas = await aiStore.listCalendarMetasFor(ctx.userId);
+      for (const meta of Array.isArray(metas) ? metas : []) {
+        if (meta && meta.id) {
+          calendarColors.set(String(meta.id), meta.color || '');
+          calendarShared.set(String(meta.id), sourceCalendarIsShared(meta));
+        }
+      }
+    }
     const events = [];
     if (!range.empty) {
       for (const calendarId of ids) {
@@ -951,6 +1183,7 @@ export function createAiService({
           if (!object || typeof object.content !== 'string') continue;
           const tagFields = tagFieldsOfText(object.content);
           if (!tagMatches(tagFields, wanted)) continue;
+          if (noTag && hasRegisteredTag(tagFields)) continue;
           let parsed = [];
           try {
             parsed = await eventsOf(object.content);
@@ -958,8 +1191,25 @@ export function createAiService({
             continue;
           }
           const masterFields = await ruleFieldsOfText(object.content);
+          if (wantedColors.length
+            && !colorFilterMatches(searchColorKeysOf(masterFields, calendarColors.get(calendarId)), wantedColors)) {
+            continue;
+          }
           for (const event of parsed) {
             if (!Number.isFinite(event.start)) continue;
+            if (wantedSource) {
+              const shared = Boolean(calendarShared.get(calendarId))
+                || sourceEventIsShared(masterFields || event, ctx.userId);
+              if (wantedSource === 'shared' ? !shared : shared) continue;
+            }
+            if (keyword) {
+              const hay = searchHayOf(ctx.credential, [
+                { text: event.title, field: null },
+                { text: event.location, field: 'location' },
+                { text: event.description, field: 'description' },
+              ]);
+              if (!hay.includes(keyword)) continue;
+            }
             attachRuleFields(event, masterFields);
             const end = Number.isFinite(event.end) ? event.end : event.start;
             // 0.8.40：农历重复不写 RRULE，`matchesTimeRange` 只回答「区间内有没有落点」，
@@ -982,7 +1232,8 @@ export function createAiService({
                 shown.push(instance);
               }
               for (const item of shown) {
-                events.push(withTagPayload(eventPayload(ctx.credential, item, calendarId, object.uid), tagFields, undefined));
+                const payload = withTagPayload(eventPayload(ctx.credential, item, calendarId, object.uid), tagFields, undefined);
+                events.push(payload);
               }
               continue;
             }
@@ -993,13 +1244,27 @@ export function createAiService({
               : overlapsRange(event.start, end, range.startMs, range.endMs + 1)
                 && isWithinWindow(ctx.credential, event.start, end, ctx.nowMs);
             if (!overlaps) continue;
-            events.push(withTagPayload(eventPayload(ctx.credential, event, calendarId, object.uid), tagFields, undefined));
+            const payload = withTagPayload(eventPayload(ctx.credential, event, calendarId, object.uid), tagFields, undefined);
+            events.push(payload);
           }
         }
       }
     }
-    events.sort((a, b) => String(a.start).localeCompare(String(b.start)) || String(a.uid).localeCompare(String(b.uid)));
-    return { from: isoOf(range.startMs), to: isoOf(range.endMs), events };
+    if (keyword) {
+      sortSearchHits(events, keyword, ctx.nowMs, (item) => {
+        const start = Date.parse(item.start);
+        const end = Date.parse(item.end);
+        return {
+          start: Number.isFinite(start) ? start : 0,
+          end: Number.isFinite(end) ? end : (Number.isFinite(start) ? start : 0),
+        };
+      });
+    } else {
+      events.sort((a, b) => String(a.start).localeCompare(String(b.start)) || String(a.uid).localeCompare(String(b.uid)));
+    }
+    const total = events.length;
+    const shown = events.slice(0, max);
+    return { from: isoOf(range.startMs), to: isoOf(range.endMs), total, truncated: total > shown.length, events: shown };
   }
 
   /**
@@ -1169,9 +1434,14 @@ export function createAiService({
     let baseIcs = buildIcs(body);
     // 0.8.37（§A）：先把结构化字段落成模型，再交给同一份 eventToIcs 写重复与农历行，
     // 这样 MCP 写出来的 RRULE / RDATE 与网页保存的完全一致。
-    if (body.lunar !== undefined || body.recurrence !== undefined) {
+    if (body.lunar !== undefined || body.recurrence !== undefined || body.color !== undefined) {
       const model = await eventFromIcs(baseIcs);
-      if (applyRuleParams(model, body, { hasIcs })) {
+      let changed = applyRuleParams(model, body, { hasIcs });
+      if (body.color !== undefined) {
+        applyColorParam(model, body);
+        changed = true;
+      }
+      if (changed) {
         const uidLine = /^UID:[^\r\n]*/m.exec(baseIcs);
         let next = eventToIcs(model);
         // eventToIcs 会给裸 uid 补 `@caldav.local`；文件名必须与请求里的 UID 逐字一致。
@@ -1262,7 +1532,14 @@ export function createAiService({
       // 0.8.37（§A）：重复与农历参数走同一份模型；序列化统一走 icsForUid，
       // 它会把 UID 行固定回原值（eventToIcs 会给裸 uid 补 @caldav.local）。
       applyRuleParams(merged, payload, { hasIcs: false });
-      ics = icsForUid(merged, uid);    }
+      ics = icsForUid(merged, uid);
+    }
+    // 1.0.22（E4）：手动颜色（结构化字段或 ics 入参都允许同时给 color）；null/空串 = 清除手动色。
+    if (payload.color !== undefined) {
+      const model = await eventFromIcs(ics);
+      applyColorParam(model, payload);
+      ics = icsForUid(model, uid);
+    }
 
     const tagged = await withTag(ics, payload.tag, ctx);
     ics = tagged.ics;
@@ -1475,18 +1752,50 @@ export function createAiService({
     return true;
   }
 
-  async function listTasks(ctx, { fromMs = null, toMs = null, calendar = '', tags: tagFilter = [], done = null } = {}) {
+  async function listTasks(ctx, {
+    fromMs = null,
+    toMs = null,
+    calendar = '',
+    tags: tagFilter = [],
+    done = null,
+    q = '',
+    noTag = false,
+    colors: colorFilter = [],
+    source: sourceFilter = '',
+    limit = LIST_DEFAULT_LIMIT,
+  } = {}) {
     const wantedTags = (Array.isArray(tagFilter) ? tagFilter : []).map((item) => String(item || '').trim()).filter(Boolean);
+    const wantedColors = requestedColorKeys(colorFilter);
+    const wantedSource = requestedSource(sourceFilter);
+    const keyword = String(q ?? '').trim().toLowerCase();
+    const max = listLimitOf(limit);
+    if (noTag && wantedTags.length) throw invalidError('noTag', 'tags 与 noTag 不能同时使用');
     const range = effectiveRange(ctx, { fromMs, toMs });
     const targets = await targetCalendarsOfType(ctx, calendar, 'vtodo');
     if (!targets) return null;
+    const hasRegisteredTag = noTag ? await tagPresenceMatcher(ctx) : null;
+    const calendarColors = new Map();
+    const calendarShared = new Map();
+    if (wantedColors.length || wantedSource) {
+      for (const meta of Array.isArray(targets.metas) ? targets.metas : []) {
+        if (meta && meta.id) {
+          calendarColors.set(String(meta.id), meta.color || '');
+          calendarShared.set(String(meta.id), sourceCalendarIsShared(meta));
+        }
+      }
+    }
     const tasks = [];
     for (const calendarId of targets.ids) {
+      if (wantedSource) {
+        const shared = Boolean(calendarShared.get(calendarId));
+        if (wantedSource === 'shared' ? !shared : shared) continue;
+      }
       const objects = await aiStore.listObjectsFor(ctx.userId, calendarId);
       for (const object of Array.isArray(objects) ? objects : []) {
         if (!object || typeof object.content !== 'string') continue;
         const tagFields = tagFieldsOfText(object.content);
         if (!tagMatches(tagFields, wantedTags)) continue;
+        if (noTag && hasRegisteredTag(tagFields)) continue;
         let task = null;
         try {
           task = await taskFromIcs(object.content);
@@ -1495,14 +1804,36 @@ export function createAiService({
         }
         if (!task || !task.isTask) continue;
         if (done !== null && Boolean(task.done) !== done) continue;
+        if (wantedColors.length
+          && !colorFilterMatches(searchColorKeysOf(task, calendarColors.get(calendarId)), wantedColors)) {
+          continue;
+        }
+        if (keyword) {
+          const hay = searchHayOf(ctx.credential, [
+            { text: task.title, field: null },
+            { text: task.notes, field: 'description' },
+          ]);
+          if (!hay.includes(keyword)) continue;
+        }
         // 有到期日的落在范围内才算；没有到期日的任务始终返回（不进时间窗判定）。
         if (taskHasDue(object.content) && !range.empty && (task.due < range.startMs || task.due > range.endMs)) continue;
-        tasks.push(withTagPayload(taskPayload(ctx.credential, task, calendarId, object.uid), tagFields, undefined));
+        const payload = withTagPayload(taskPayload(ctx.credential, task, calendarId, object.uid), tagFields, undefined);
+        tasks.push(payload);
       }
     }
-    tasks.sort((a, b) => (a.due ? String(a.due) : '\uffff').localeCompare(b.due ? String(b.due) : '\uffff')
-      || String(a.uid).localeCompare(String(b.uid)));
-    return { from: isoOf(range.startMs), to: isoOf(range.endMs), generatedAt: isoOf(ctx.nowMs), tasks };
+    if (keyword) {
+      sortSearchHits(tasks, keyword, ctx.nowMs, (item) => {
+        const at = item.due ? Date.parse(item.due) : Number.POSITIVE_INFINITY;
+        const time = Number.isFinite(at) ? at : Number.POSITIVE_INFINITY;
+        return { start: time, end: time };
+      });
+    } else {
+      tasks.sort((a, b) => (a.due ? String(a.due) : '\uffff').localeCompare(b.due ? String(b.due) : '\uffff')
+        || String(a.uid).localeCompare(String(b.uid)));
+    }
+    const total = tasks.length;
+    const shown = tasks.slice(0, max);
+    return { from: isoOf(range.startMs), to: isoOf(range.endMs), generatedAt: isoOf(ctx.nowMs), total, truncated: total > shown.length, tasks: shown };
   }
 
   async function getTask(ctx, uid, { calendarId = '' } = {}) {
@@ -1569,6 +1900,7 @@ export function createAiService({
     };
     applyDueFields(task, payload);
     applyTaskRules(task, payload);
+    applyColorParam(task, payload);
     if (!isWithinWindow(ctx.credential, task.due, task.due, nowMs)) throw writeReject('out-of-window');
     const tagged = await withTag(taskToIcs(task), payload.tag, ctx);
     const saved = await taskFromIcs(tagged.ics);
@@ -1628,6 +1960,7 @@ export function createAiService({
     else if (!hadDue) throw new AiInputError('task_due_required', '任务没有到期日，请先设置 due');
     if (payload.done !== undefined) merged.done = Boolean(payload.done);
     applyTaskRules(merged, payload);
+    applyColorParam(merged, payload);
     merged.status = merged.done ? 'COMPLETED' : 'NEEDS-ACTION';
     merged.updatedAt = ctx.nowMs;
     if (!isWithinWindow(ctx.credential, merged.due, merged.due, ctx.nowMs)) throw writeReject('out-of-window');

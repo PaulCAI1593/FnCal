@@ -13,14 +13,12 @@ import path from 'node:path';
 import http from 'node:http';
 
 import { userQuotaMessage, userQuotaWarnMessage } from '../lib/attachment-limits.mjs';
+import { testTmp } from './_tmp.mjs';
 
 const GB = 1024 * 1024 * 1024;
 const MB = 1024 * 1024;
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0917-d1d4-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0917-d1d4');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;

@@ -13,8 +13,9 @@
 import { el, clear, linkify } from './dom.js';
 import { switchNode } from './switch-field.js';
 import { icon } from './icons.js';
+import { openContextMenu } from './context-menu.js';
 // 0.7.0：详情卡标题前显示「emoji 名称」；注册表镜像由 store.loadTags() 维护。
-import { categoryTagName, tagCategoryLabel, tagForRecord, tagDisplayName, titleWithoutTagEmoji } from './store.js';
+import { categoryTagName, isSharedCalendar, tagCategoryLabel, tagForRecord, tagDisplayName, titleWithoutTagEmoji } from './store.js';
 import { splitTagTitle } from './tag-display.js';
 // 0.8.39：农历日期 / 规则说明的唯一实现（详情卡与搜索结果共用）。
 import { lunarHintText } from './lunar-text.js';
@@ -25,6 +26,7 @@ import { enhanceSelect, closeAllOpenMenus } from './select-listbox.js';
 import { createTextSuggest, stripLeadingEmoji } from './text-suggest.js';
 import { toast } from './toast.js';
 import { closeOnBackdrop } from './scrim.js';
+import { guestLabel, sharedMemberRows } from './lib/shared-members.js';
 import { EVENT_COLORS, DEFAULT_COLOR, categoryLabel, colorHex, customColorSwatch } from './colors.js';
 import { openCalendarName } from './calendar-dialog.js';
 import {
@@ -110,6 +112,9 @@ export function createEventModal({
   // 0.5.13：弹窗打开期间订阅可视视口变化（键盘开合），关闭时退订。
   let stopKeyboardWatch = null;
   let current = null; // the event/task being edited, or null for new
+// 1.0.11（用户 2026-12-06）：「转让发起人」在新建事件（current 为 null）时也要生效，
+// 所以单独记一份本次打开期间的发起人覆盖，保存时优先用它。
+let hostOverride = null;
   let mode = 'event'; // 'event' | 'ooo' (out of office) | 'task'
   let color = DEFAULT_COLOR;
   // 0.2.2（⑨）：用户是否在本次编辑里手动选过颜色——只有点过色块才写
@@ -119,6 +124,13 @@ export function createEventModal({
   let reminders = []; // minutes-before values for this event (timed events only)
   let guests = []; // RSVP guest list [{ email, name?, status }] (events only)
   let openedGuestsJson = '[]'; // guests as shown at open, to detect a change on save
+  // 1.0.17（用户 2026-12-19）：共享日历自动预填的参与者快照。改选日历时用它区分
+  // 「自动预填」与「用户自己加的参与者」，避免把预填成员写进非共享日历。
+  let prefilledGuestsJson = null;
+  // 1.0.17（用户 2026-12-19）：本次编辑的事件是否按「共享日程」显示参与者字段。
+  // 首次确认（保存）后的共享日历事件改选到「我的日历」时，它成为该日历里的
+  // 共享日程；编辑个人日历里自带参与者的已有事件同样成立。
+  let sharedEventEditing = false;
   let meeting = null; // the meeting link on this event { url, code? }, or null
   let openedMeetingJson = 'null'; // the link as shown at open, to detect a change on save
   let selfRemoved = false; // the user took themself off the list — don't re-add this open
@@ -145,6 +157,9 @@ export function createEventModal({
   // 没有则留空（不弹任何权限框）。
   let selfEmail =
     user && typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  // 用户 2026-12-06（m01387）：本地账号没有邮箱，「组织者」判定与「转让发起人」
+  // 要用账号 id（/api/v1/me 的 uid 就是 user.id）。
+  const selfUid = user && typeof user.id === 'string' ? user.id : '';
   let preOooState = null; // event-mode config snapshot, so returning from OOO restores it
   let lastRepeatValue = 'none'; // last committed <select> value (to revert on cancel)
   let openedRuleJson = 'null'; // the rule as shown at open, to detect a Repeat change on save
@@ -208,12 +223,19 @@ export function createEventModal({
     const all = (store.getCalendars() || []).filter((c) =>
       mode === 'task' ? c.type === 'vtodo' : c.type !== 'vtodo',
     );
+    // 1.0.0 P1：只读共享日历不出现在下拉里——选了也写不进去（后端 403）。
+    // 1.0.19 G2/G4：共享日历成员（读写与只读）不能新建，新建时下拉不出现成员共享日历；
+    // 编辑已有日程时保留，便于把事件移到自己有写权限的日历（共享日历内的日程本身锁日历）。
+    const creating = !current;
+    const writable = all.filter((c) =>
+      !(c.shared === true && (c.role === 'read' || creating)),
+    );
     if (mode === 'task') {
-      const sys = all.filter((c) => c.id === 'tasks');
+      const sys = writable.filter((c) => c.id === 'tasks');
       if (sys.length) return sys;
-      return all.slice(0, 1);
+      return writable.slice(0, 1);
     }
-    return all;
+    return writable;
   }
 
   function currentCalendar() {
@@ -221,12 +243,19 @@ export function createEventModal({
     return (typeof store.getCalendar === 'function' ? store.getCalendar(calendarId) : null) || null;
   }
 
+  /** 2026-12-06（用户）：共享日历里的附件只能查看，不能新增或删除 —— 不论读写档。
+   *  参与者视角的日历带 shared:true；发起人看自己的日历是 owner，可正常管理附件。 */
+  function attachViewOnly() {
+    const cal = currentCalendar();
+    return Boolean(cal && cal.shared === true);
+  }
+
   /** 日历是否有共享用户（meta.shares，0.2.1 才写入）。0.2.0 没有共享入口，
    *  因此个人日历的参与者字段整块不显示（需求收敛），但事件里已有的
    *  参与者数据与 ICS ATTENDEE 读写保持不变。 */
   function calendarShared() {
-    const cal = currentCalendar();
-    return Boolean(cal && Array.isArray(cal.shares) && cal.shares.length);
+    // 1.0.0 P1：发起人侧看 shares、参与者侧看 shared，两者都算共享日历。
+    return isSharedCalendar(currentCalendar());
   }
 
   /** 打开编辑器时确定起始日历：编辑取对象自身日历；新建事件取默认日历/上次使用；
@@ -247,9 +276,11 @@ export function createEventModal({
     const wanted = settings.defaultCalendarId || settings.lastCalendarId;
     if (wanted) {
       const cal = all.find((c) => c.id === wanted);
-      if (cal && cal.type !== 'vtodo') return wanted;
+      // 1.0.0 P1：只读共享日历不能当新建目标——跳过它，落到下一个可写日历。
+      // 1.0.19 G2：共享日历成员不能新建，跳过全部成员共享日历。
+      if (cal && cal.type !== 'vtodo' && !(cal.shared === true)) return wanted;
     }
-    const first = all.find((c) => c.type !== 'vtodo');
+    const first = all.find((c) => c.type !== 'vtodo' && !(c.shared === true));
     return (first && first.id) || '';
   }
 
@@ -260,14 +291,21 @@ export function createEventModal({
     // 0.7.2（用户）：编辑器保留「我的日历」兜底，不再显示「已删除的日历」
     // 这一项；记录级 calendarId 损坏交给 设置 → 数据 → 检查数据 修复。
     fields.calendarDot.style.background = cal ? colorHex(cal.color) : 'transparent';
+    // 1.0.8（用户 2026-12-06）：触发器上的色点跟随日历是否共享（菱形 / 圆点）。
+    fields.calendarDot.classList.toggle('cal-select__dot--shared', isSharedCalendar(cal));
     fields.calendarName.textContent = cal ? cal.displayName : '';
     fields.calendarName.title = cal ? cal.displayName : '';
     // 0.3.9：系列事件也能改所属日历（store.updateSeries / updateFuture 会重写
     // 键空间）。只有「任务日历唯一」时才锁死。
     const singleTaskCalendar = mode === 'task' && calendarOptions().length <= 1;
-    fields.calendarTrigger.disabled = singleTaskCalendar;
-    fields.calendarTrigger.setAttribute('aria-disabled', String(singleTaskCalendar));
-    fields.calendarHint.style.display = mode === 'task' && singleTaskCalendar ? '' : 'none';
+    // 1.0.19 B5/G4：共享日历内的日程不能换日历（后端 403），触发器锁死并显示说明。
+    const lockedShared = Boolean(current && cal && cal.shared === true);
+    fields.calendarTrigger.disabled = singleTaskCalendar || lockedShared;
+    fields.calendarTrigger.setAttribute('aria-disabled', String(singleTaskCalendar || lockedShared));
+    fields.calendarHint.textContent = lockedShared
+      ? t('calendar.sharedLockHint')
+      : mode === 'task' && singleTaskCalendar ? t('calendar.taskFixed') : '';
+    fields.calendarHint.style.display = lockedShared || (mode === 'task' && singleTaskCalendar) ? '' : 'none';
     // 0.3.9：系列被移到另一个日历时，给一行说明（未改时隐藏）。
     const movedSeries = Boolean(
       current && current.seriesId && seriesCalendarId && calendarId !== seriesCalendarId,
@@ -289,6 +327,7 @@ export function createEventModal({
   }
 
   function pickCalendar(id) {
+    const previousId = calendarId;
     calendarId = id;
     // 0.2.4（真机 P0-5）：切换日历后编辑器颜色跟随该日历色（回到「继承」，
     // 不算事件级手动色）。
@@ -301,6 +340,49 @@ export function createEventModal({
     syncCalendarField();
     closeCalendarList();
     fields.calendarTrigger.focus();
+    if (previousId === id) return;
+    const shared = isSharedCalendar(cal);
+    // 1.0.17（用户 2026-12-19）：共享成员的自动预填只在首次打开编辑器时做一次
+    // （「只是首次确认时如此」），改选日历不重新预填。
+    // - 尚未首次确认的新建事件：改选到非共享日历 → 清空隐藏（普通个人日程）；
+    //   改选到另一本共享日历 → 去掉上一本日历的自动预填，用户自己加的人保留。
+    // - 首次确认（保存）后的事件：参与者属于事件本身。改选到非共享日历 →
+    //   成为该日历里的共享日程（「则为我的日历里的共享日程」），参与者保留
+    //   并继续显示，不清空。
+    if (mode === 'event' && current === null) {
+      if (!shared) {
+        // 非共享日历没有参与者入口：新建事件的参与者（含共享日历的自动预填）
+        // 不能留在隐藏字段里随保存写进个人日历。
+        setGuestInputOpen(false);
+        fields.guestInput.value = '';
+        fields.guestInput.removeAttribute('aria-invalid');
+        guests = [];
+        prefilledGuestsJson = null;
+        selfRemoved = false;
+        sharedEventEditing = false;
+        renderGuests();
+      } else if (prefilledGuestsJson !== null) {
+        // 换到另一本共享日历：首次打开时按原日历预填的成员不再沿用；
+        // 用户自己加的参与者保留。不重新预填。
+        let prefilled = [];
+        try {
+          prefilled = JSON.parse(prefilledGuestsJson) || [];
+        } catch {
+          prefilled = [];
+        }
+        const keyOf = (g) =>
+          `${String((g && g.uid) || '')}\u0000${String((g && g.name) || '')}\u0000${String((g && g.email) || '')}`;
+        const prefillKeys = new Set(prefilled.map(keyOf));
+        const before = guests.length;
+        guests = guests.filter((g) => !prefillKeys.has(keyOf(g)));
+        prefilledGuestsJson = null;
+        if (guests.length !== before) renderGuests();
+      }
+    } else if (mode === 'event' && current !== null && !shared && guests.length > 0) {
+      // 首次确认后的事件改选到非共享日历：成为该日历里的共享日程。
+      sharedEventEditing = true;
+    }
+    applyMode();
   }
 
   /** 展开日历列表（role=listbox），当前项带 ✓ 与 accent-soft 底色。 */
@@ -330,6 +412,7 @@ export function createEventModal({
     );
     options.forEach((cal, i) => {
       const selected = cal.id === calendarId;
+      // 1.0.8（用户 2026-12-06）：共享日历的色点画菱形（.cal-select__dot--shared）。
       const row = el('button', {
         class: 'cal-select__item',
         type: 'button',
@@ -340,7 +423,10 @@ export function createEventModal({
           click: () => pickCalendar(cal.id),
         },
       }, [
-        el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } }),
+        el('span', {
+          class: `cal-select__dot${isSharedCalendar(cal) ? ' cal-select__dot--shared' : ''}`,
+          style: { background: colorHex(cal.color) },
+        }),
         el('span', { class: 'cal-select__label', text: cal.displayName }),
         selected ? el('span', { class: 'cal-select__check', html: icon('check', { size: 'sm' }) }) : null,
       ]);
@@ -495,7 +581,10 @@ export function createEventModal({
     // the same rule: you don't video-call your own absence.
     // 参与者：外出一律没有；任务属个人。0.2.0 的个人日历没有共享用户，
     // 整块隐藏（需求收敛）；0.2.1 共享日历才显示（候选=该日历可访问用户）。
-    fields.guestsField.style.display = isOoo || isTask || !calendarShared() ? 'none' : '';
+    // 1.0.17（用户 2026-12-19）：首次确认后的共享日程（自带参与者，或改选到
+    // 个人日历后成为共享日程）即使不在共享日历里也显示参与者字段。
+    fields.guestsField.style.display =
+      isOoo || isTask || !(calendarShared() || sharedEventEditing) ? 'none' : '';
     syncMeetingVisibility();
     fields.descLabel.textContent = isTask ? t('editor.label.notes') : t('editor.label.description');
     fields.description.placeholder = isTask
@@ -1293,22 +1382,39 @@ export function createEventModal({
     renderMeeting();
 
     // --- Guests (events only) ---
-    // 手动输入邮箱即可加入参与者列表（云端联系人联想已随 Puter 一并移除）。
+    // 用户 2026-12-06（m00729）：参与者不再是常驻文本框——先是一个「+」按钮，
+    // 点一次才出现一行输入；回车加一个胶囊，可接着再加下一个。
     fields.guestInput = el('input', {
-      class: 'input',
+      class: 'input guests__chip-input',
       type: 'text',
       inputmode: 'email',
       placeholder: t('editor.placeholder.guest'),
       autocomplete: 'off',
       'aria-label': t('editor.guestAdd'),
+      hidden: true,
     });
+    fields.guestAddBtn = el('button', {
+      class: 'guests__add',
+      type: 'button',
+      'aria-label': t('editor.guestAdd'),
+      title: t('editor.guestAdd'),
+      html: icon('plus', { size: 'sm' }),
+    });
+    fields.guestAddBtn.addEventListener('click', () => setGuestInputOpen(true));
     fields.guestInput.addEventListener('keydown', (e) => {
       // Enter 添加参与者，不提交表单；逗号同样提交。
       // （IME 组字中的 Enter 只是确认候选，不算提交。）
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' || e.key === ',') {
         e.preventDefault();
-        commitGuestInput();
+        // 加成功就清空并留在输入态，方便连续加下一个。
+        if (commitGuestInput()) fields.guestInput.focus();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        fields.guestInput.value = '';
+        fields.guestInput.removeAttribute('aria-invalid');
+        setGuestInputOpen(false);
       }
     });
     fields.guestInput.addEventListener('input', () => {
@@ -1317,14 +1423,32 @@ export function createEventModal({
     // 离开输入框时静默提交合法地址（这样「输入后直接点保存」也会带上）。
     fields.guestInput.addEventListener('blur', () => {
       commitGuestInput({ quiet: true });
+      // 没留下文字就收起输入框，回到「+」。
+      if (!fields.guestInput.value.trim()) setGuestInputOpen(false);
     });
-    fields.guestList = el('div', { class: 'guests' });
-    // 输入框在上、已添加的参与者列在下面。
+    // 用户 2026-12-06：参与者改成「胶囊 + 加号」，输入回车多一个胶囊。
+    fields.guestList = el('div', { class: 'guests guests__chips' });
     fields.guestsField = el('div', { class: 'field' }, [
       el('span', { class: 'field__label', text: t('editor.guests') }),
-      el('div', { class: 'guests__entry' }, [fields.guestInput]),
       fields.guestList,
     ]);
+    // 用户 2026-12-06：输入 `@` 就要出候选（账号列表），选中后按账号加入；
+    // 候选统一显示成「@名称」，与胶囊上的 @ 前缀一致。
+    fields.guestSuggest = createTextSuggest({
+      input: fields.guestInput,
+      container: fields.guestsField,
+      max: 6,
+      source: guestSuggestCandidates,
+      emptyText: t('editor.guestNoMatch'),
+      onPick: (value) => {
+        const key = String(value || '').trim();
+        const picked = suggestAccountMap.get(key);
+        fields.guestInput.value = '';
+        fields.guestInput.removeAttribute('aria-invalid');
+        if (picked) addAccountGuest(picked);
+        else addLocalGuest(key.replace(/^@/, ''));
+      },
+    });
 
     // --- Description / notes ---
     fields.description = el('textarea', {
@@ -1731,44 +1855,256 @@ export function createEventModal({
 
   /* ---- Guests --------------------------------------------------------- */
 
-  /** 当前登录用户是不是这条事件的组织者（未指定组织者时视为是）。 */
+  /** 当前登录用户是不是这条事件的组织者（未指定组织者时视为是）。
+   *  用户 2026-12-06：本地账号没有邮箱，组织者可能只带 uid（转让发起人之后）。 */
   function selfIsHost() {
-    return Boolean(
-      selfEmail && !(current && current.organizer && current.organizer.email !== selfEmail),
+    const org = eventOrganizer();
+    if (org) {
+      if (org.email) return Boolean(selfEmail) && org.email === selfEmail;
+      if (org.uid) return Boolean(selfUid) && org.uid === selfUid;
+      return false;
+    }
+    return Boolean(selfEmail || selfUid);
+  }
+
+  /** 这条事件当前的发起人（转让发起人之后以 `hostOverride` 为准）。 */
+  function eventOrganizer() {
+    return hostOverride || (current && current.organizer) || null;
+  }
+
+  /** 这一行是不是当前的发起人（有邮箱按邮箱，本地账号按 uid）。 */
+  function guestIsHost(g) {
+    const org = eventOrganizer();
+    if (!org || !g) return false;
+    if (org.email && g.email) return org.email === g.email;
+    if (org.uid && g.uid) return org.uid === g.uid;
+    return false;
+  }
+
+  /** 能不能改参与者。1.0.19 G4/H2：只有事件发起人可以；读写成员不能增删参与人、
+   *  不能改参与人权限。共享日历下日历成员是锁定的，发起人只能管理纯文字记录的名字。 */
+  function canManageGuests() {
+    return selfIsHost();
+  }
+
+  /** 1.0.19 §4.2/§5.2：共享日历下本地账号成员（uid）以锁定的 @ 胶囊显示，
+   *  不能移除也不能改权限；纯邮箱/仅记录名字的参与者不在锁内，由发起人管理。 */
+  function guestLockedByCalendar(g) {
+    return calendarShared() && Boolean(g && g.uid);
+  }
+
+  /**
+   * 能不能在日程里转让发起人（用户 2026-12-06）。
+   *
+   * 共享日历（整本日历共享给别人）的发起人是日历级的概念，只能整本转让，
+   * 日历下的单条日程不提供转让；只有个人日历里单独共享出去的「共享日程」
+   * 才允许逐条转让。
+   */
+  function canTransferHost() {
+    // 1.0.19 G7：共享日历下的日程不提供交接入口；共享日程需已保存且有 uid。
+    return !isSharedCalendar(currentCalendar())
+      && Boolean(current && current.id)
+      && Boolean(selfIsHost());
+  }
+
+
+  /** 「+」输入态：点加号才出现输入行，回车加一个后继续留着。 */
+  let guestInputOpen = false;
+
+  function setGuestInputOpen(open) {
+    // 1.0.19 G4：非发起人不能增删参与人，输入入口不打开。
+    if (open && !canManageGuests()) return;
+    guestInputOpen = Boolean(open);
+    if (!fields.guestInput || !fields.guestAddBtn) return;
+    const manage = canManageGuests();
+    fields.guestInput.hidden = !manage || !guestInputOpen;
+    fields.guestAddBtn.hidden = !manage || guestInputOpen;
+    if (guestInputOpen) {
+      fields.guestInput.focus();
+      // 点「+」就把账号列表拉起来；慢的时候列表回来会按输入框内容重开候选。
+      void ensureShareUsers();
+    } else {
+      fields.guestInput.value = '';
+      fields.guestInput.removeAttribute('aria-invalid');
+    }
+  }
+
+  /** 这一行是不是「我」自己（有邮箱按邮箱，本地账号按 uid）。 */
+  function guestIsSelf(g) {
+    if (!g) return false;
+    if (g.email) return Boolean(selfEmail) && g.email === selfEmail;
+    return Boolean(selfUid) && g.uid === selfUid;
+  }
+
+  /** 「我」在参与者列表里的那一行（转让发起人后自己会留在列表里）。 */
+  function selfGuestRow() {
+    if (selfEmail) return { email: selfEmail, status: 'accepted' };
+    if (selfUid) {
+      return { uid: selfUid, name: (user && user.displayName) || '', status: 'accepted' };
+    }
+    return null;
+  }
+
+  /** 移除一位参与者（原来的 ✕ 行为）。 */
+  function removeGuest(index) {
+    const g = guests[index];
+    if (!g) return;
+    if (guestIsSelf(g)) selfRemoved = true;
+    guests.splice(index, 1);
+    renderGuests();
+  }
+
+  /** 单个参与者的权限：读写 / 只读。存在 `role` 上，随事件一起保存。 */
+  function setGuestRole(index, role) {
+    const g = guests[index];
+    if (!g) return;
+    g.role = role === 'read' ? 'read' : 'write';
+    renderGuests();
+    toast(
+      t('editor.guestPermSet', {
+        name: guestLabel(g),
+        perm: role === 'read' ? t('editor.guestPermRead') : t('editor.guestPermWrite'),
+      }),
+      { variant: 'success' },
     );
+  }
+
+  /** 1.0.19 G7：把发起人交接给一位账号参与者——改为发出交接请求，对方在铃铛同意后生效。 */
+  function transferHost(index) {
+    const g = guests[index];
+    if (!g || !g.uid || !current || !current.id) return;
+    if (typeof store.createEventShareTransfer !== 'function') return;
+    const targetCalId = calendarId || (current && current.calendarId) || lastEventCalendarId || 'default';
+    void Promise.resolve(store.createEventShareTransfer(targetCalId, current.id, g.uid))
+      .then(
+        () => {
+          toast(t('share.dialog.transferSent'), { variant: 'success' });
+        },
+        (err) => {
+          toast((err && (err.message || err.code)) || t('share.error.transfer'), { variant: 'error' });
+        },
+      );
+  }
+
+  /** 账号胶囊尾部的三角菜单：转让发起人 / 权限设置 / 删除。 */
+  function guestMenuButton(g, index) {
+    const name = guestLabel(g);
+    const btn = el('button', {
+      class: 'guest-chip__menu',
+      type: 'button',
+      'aria-haspopup': 'menu',
+      'aria-label': t('editor.guestMenu', { name }),
+      title: t('editor.guestMenu', { name }),
+      html: icon('chevron-down', { size: 'sm' }),
+    });
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rect = btn.getBoundingClientRect();
+      const items = [];
+      if (guestLockedByCalendar(g)) return;
+      const isHostRow = guestIsHost(g);
+      const manage = canManageGuests();
+      // 发起人那一行不提供转让（转给自己没意义）；权限设置两边都留，
+      // 转让之后要能改新发起人的权限（用户 m01758）。
+      if (manage && !isHostRow && g.uid && canTransferHost()) {
+        items.push({ label: t('editor.guestTransfer'), action: () => transferHost(index) });
+      }
+      if (manage) {
+        const role = g.role === 'read' ? 'read' : 'write';
+        items.push({
+          label: t('editor.guestPerm'),
+          submenu: [
+            {
+              label: t('editor.guestPermWrite'),
+              checked: role === 'write',
+              action: () => setGuestRole(index, 'write'),
+            },
+            {
+              label: t('editor.guestPermRead'),
+              checked: role === 'read',
+              action: () => setGuestRole(index, 'read'),
+            },
+          ],
+        });
+      }
+      // 0.2.x 起：发起人那一行不提供删除；其他行发起人可移除。
+      if (manage && !isHostRow) {
+        items.push('-');
+        items.push({ label: t('editor.guestRemove'), danger: true, action: () => removeGuest(index) });
+      }
+      if (!items.length) return;
+      openContextMenu(
+        { clientX: rect.left, clientY: rect.bottom + 4, preventDefault() {} },
+        items,
+        { source: 'pointer' },
+      );
+    });
+    return btn;
   }
 
   /** Rebuild the editor's guest rows from the `guests` array. */
   function renderGuests() {
     const host = selfIsHost();
-    clear(fields.guestList);
+    // 只清胶囊，保留输入行：连输入框一起清掉会把它从 DOM 摘下来，
+    // 正在打字时触发 blur，把刚输入的「@」当成提交清空、候选框也没了（m01915）。
+    [...fields.guestList.children].forEach((node) => {
+      if (node !== fields.guestInput && node !== fields.guestAddBtn) node.remove();
+    });
     guests.forEach((g, i) => {
-      const remove = el('button', {
-        class: 'icon-btn reminders__remove',
-        type: 'button',
-        'aria-label': t('editor.removingGuest', { email: g.email }),
-        title: t('editor.guestRemove'),
-        html: icon('close', { size: 'sm' }),
-        on: {
-          click: () => {
-            if (g.email === selfEmail) selfRemoved = true;
-            guests.splice(i, 1);
-            renderGuests();
-          },
-        },
-      });
-      const isSelfHost = host && g.email === selfEmail;
+      const label = guestLabel(g);
+      // 历史数据里可能留下没有名字的空条目：不渲染空胶囊。
+      if (!label) return;
+      const isSelfHost = guestIsHost(g) || (host && guestIsSelf(g));
+      const isAccount = Boolean(g.email || g.uid);
+      const manage = canManageGuests();
+      // 1.0.19 §5.1：受邀的本地账号参与者显示「@名字（待确认）/（已接受）」；
+      // 发起人显示「发起人」，不显示括号状态（G15）。
+      const statusRaw = isSelfHost ? t('editor.organizer') : guestStatusLabel(g.status);
+      const statusText = isAccount && !isSelfHost ? `（${statusRaw}）` : statusRaw;
+      // 用户 2026-12-06（m01387）：真实账号的名称前加 @，尾部换成三角菜单
+      // （转让发起人 / 权限设置 / 删除）；普通名字没有状态、没有菜单，只留 ✕。
+      const parts = [
+        el('span', {
+          class: 'guest-chip__text',
+          text: isAccount && !isSelfHost ? `@${label}` : label,
+        }),
+      ];
+      if (isAccount) parts.push(el('span', { class: 'guest-chip__status', text: statusText }));
+      parts.push(
+        isAccount
+          ? (manage && !guestLockedByCalendar(g) ? guestMenuButton(g, i) : document.createTextNode(''))
+          : (manage ? el('button', {
+              class: 'guest-chip__x',
+              type: 'button',
+              'aria-label': t('editor.removingGuest', { email: label }),
+              title: t('editor.guestRemove'),
+              html: icon('close', { size: 'sm' }),
+              on: { click: () => removeGuest(i) },
+            }) : document.createTextNode('')),
+      );
       fields.guestList.append(
-        el('div', { class: 'guests__row' }, [
-          el('span', { class: 'guests__email', text: g.name ? `${g.name} — ${g.email}` : g.email }),
-          el('span', {
-            class: 'guests__status',
-            text: isSelfHost ? t('editor.organizer') : guestStatusLabel(g.status),
-          }),
-          remove,
-        ]),
+        el(
+          'span',
+          {
+            class: isAccount ? 'guest-chip guest-chip--user' : 'guest-chip guest-chip--name',
+            title: g.email ? `${statusText} · ${g.email}` : label,
+          },
+          parts,
+        ),
       );
     });
+    // 输入行与「+」永远排最后：隐藏的那个不占位，顺手把状态同步一次。
+    const manageInputs = canManageGuests();
+    fields.guestInput.hidden = !manageInputs || !guestInputOpen;
+    fields.guestAddBtn.hidden = !manageInputs || guestInputOpen;
+    // 已经在里面就不要重复搬动：搬动聚焦中的输入框会让它 blur，把刚打的
+    // 「@」当成提交清掉，候选框也随之消失（用户 m01915「还是没有候选框」）。
+    if (fields.guestInput.parentElement !== fields.guestList) {
+      fields.guestList.append(fields.guestInput, fields.guestAddBtn);
+    } else if (fields.guestAddBtn.parentElement !== fields.guestList) {
+      fields.guestList.append(fields.guestAddBtn);
+    }
   }
 
   /** The organizer is implicitly a participant (that's how Google models it):
@@ -1777,6 +2113,9 @@ export function createEventModal({
    *  safe to call any time. */
   function maybeAddSelfGuest() {
     if (!scrim || viewing || mode !== 'event' || !selfIsHost() || selfRemoved) return;
+    // 本地账号没有邮箱：发起人不自动进参与者列表（与 1.0.9 之前的观感一致），
+    // 否则会渲染出一枚没有名字、只剩 ✕ 的空胶囊。
+    if (!selfEmail) return;
     if (!guests.length || guests.some((g) => g.email === selfEmail)) return;
     guests.unshift({ email: selfEmail, status: 'accepted' });
     renderGuests();
@@ -1787,13 +2126,123 @@ export function createEventModal({
     return Promise.resolve(selfEmail);
   }
 
-  /** 添加一位参与者（已存在则不重复添加）。 */
-  function addGuest(email, name = '') {
+  /** 添加一位参与者（已存在则不重复添加）。 */  function addGuest(email, name = '') {
     if (guests.some((g) => g.email === email)) return;
     guests.push(name ? { email, name, status: 'needs-action' } : { email, status: 'needs-action' });
     renderGuests();
     // 组织者默认也是参与者：把自己加入自己事件的参与者列表。
     ensureSelfEmail().then(maybeAddSelfGuest);
+  }
+
+  /**
+   * 添加一位「本地账号」参与者：只有名称、没有邮箱（用户 2026-12-06 定的口径）。
+   *
+   * 共享日历里的成员本来就是本地账号，导出 ICS 时 ics.js 会跳过没有邮箱的项，
+   * 所以不会写出 `mailto:undefined`。共享日历内的默认状态是「已同意」。
+   */
+  function addLocalGuest(name, status = 'accepted') {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    if (guests.some((g) => !g.email && String(g.name || '').trim() === clean)) return;
+    guests.push({ email: '', name: clean, status });
+    renderGuests();
+  }
+
+  /** 一级缓存：本机账号列表（显示名 + id），给参与者候选框用。 */
+  let sharedUsersCache = [];
+
+  /** 候选里「@名称」→ { uid, name } 的对照表，选中后据此建账号参与者。 */
+  const suggestAccountMap = new Map();
+
+  /** 载入本机账号列表（只在第一次打开参与者字段时请求一次）。 */
+  async function ensureShareUsers() {
+    if (sharedUsersCache.length) return sharedUsersCache;
+    try {
+      const users = typeof store.listShareUsers === 'function' ? await store.listShareUsers() : [];
+      sharedUsersCache = Array.isArray(users) ? users : [];
+    } catch {
+      sharedUsersCache = [];
+    }
+    // 列表回来时输入框里已经有字：按当前内容重开一次候选。
+    if (
+      fields.guestInput &&
+      fields.guestInput.value.trim() &&
+      document.activeElement === fields.guestInput
+    ) {
+      fields.guestInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return sharedUsersCache;
+  }
+
+  /**
+   * 参与者候选（用户 2026-12-06）：
+   *  - 只列本机账号，显示成「@名称」，与胶囊上的 @ 前缀一致；
+   *  - 已经加进参与者的人不再出现；
+   *  - 打 `@` 就该出全部账号，所以候选的 key 也带 `@`。
+   */
+  function guestSuggestCandidates() {
+    suggestAccountMap.clear();
+    // 1.0.19 §4.2：共享日历的本地账号参与者只能是日历成员（已锁定在胶囊里），不再给账号候选。
+    if (calendarShared()) return [];
+    const takenUid = new Set(guests.map((g) => String(g.uid || "")).filter(Boolean));
+    const takenName = new Set(
+      guests.map((g) => String(g.name || "").trim().toLowerCase()).filter(Boolean),
+    );
+    const out = [];
+    for (const u of sharedUsersCache || []) {
+      if (!u) continue;
+      const name = String(u.displayName || u.username || u.name || "").trim();
+      if (!name) continue;
+      const uid = String(u.id || u.uid || "");
+      if (uid && takenUid.has(uid)) continue;
+      if (takenName.has(name.toLowerCase())) continue;
+      const text = `@${name}`;
+      suggestAccountMap.set(text, { uid, name });
+      out.push({ text, key: text });
+    }
+    return out;
+  }
+
+  /** 把一位本机账号加进参与者（只存 uid + 名称，不写邮箱）。 */
+  function addAccountGuest({ uid, name }) {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    if (uid && guests.some((g) => String(g.uid || '') === String(uid))) return;
+    if (guests.some((g) => !g.uid && String(g.name || '').trim().toLowerCase() === clean.toLowerCase())) {
+      return;
+    }
+    const status = isSharedCalendar(currentCalendar()) ? 'accepted' : 'needs-action';
+    guests.push({ email: '', uid: String(uid || ''), name: clean, status });
+    renderGuests();
+  }
+
+  /**
+   * 1.0.0 P1（用户 2026-12-06）：共享日历的「参与者」默认带上共享成员。
+   *
+   * 本地账号没有邮箱，成员按 `{ uid, name, status }` 存，导出 ICS 时由 ics.js
+   * 的 `if (!g.email) continue` 跳过，不写 ATTENDEE。只在新建事件且参与者为空时
+   * 预填一次；用户加过人或已有参与者就不动。
+   */
+  async function prefillSharedMembers() {
+    if (mode !== 'event' || viewing || !multiCalendar() || guests.length) return;
+    const cal = currentCalendar();
+    if (!isSharedCalendar(cal)) return;
+    const targetCalendarId = calendarId;
+    // 发起人视角要查名称，参与者视角只知道发起人，不必请求。
+    const users = cal.shared === true ? sharedUsersCache : await ensureShareUsers();
+    sharedUsersCache = users;
+    // 1.0.17（用户 2026-12-19）：等账号列表期间可能已改选日历或关窗。
+    // 回来时不是同一本共享日历就不再预填，否则隐藏的参与者会被写进个人日历。
+    if (!scrim || guests.length || calendarId !== targetCalendarId) return;
+    if (!isSharedCalendar(currentCalendar())) return;
+    const rows = sharedMemberRows(cal, users);
+    if (!rows.length) return;
+    guests = rows;
+    openedGuestsJson = JSON.stringify(guests);
+    prefilledGuestsJson = JSON.stringify(guests);
+    selfRemoved = false;
+    renderGuests();
+    maybeAddSelfGuest();
   }
 
   /** 参与者输入框的文本，按邮箱处理。 */
@@ -1804,13 +2253,34 @@ export function createEventModal({
   /** Turn the guest input's text into a guest entry. Returns false (and marks
    *  the field, unless quiet) when the text isn't an email. */
   function commitGuestInput({ quiet } = {}) {
-    const email = typedGuestEmail();
-    if (!email) return true;
-    if (!GUEST_EMAIL_RE.test(email)) {
+    const value = typedGuestEmail();
+    if (!value) return true;
+    // 用户 2026-12-06：回车一次加一个胶囊。有邮箱的是真实账号；`@名称` 命中
+    // 本机账号就按账号加（主题色胶囊），否则 `@` 去掉按普通名字加（灰胶囊）。
+    if (GUEST_EMAIL_RE.test(value)) {
+      addGuest(value);
+    } else if (isSharedCalendar(currentCalendar()) || sharedEventEditing) {
+      // 1.0.17（用户 2026-12-19）：我的日历里的共享日程与共享日历一样，
+      // 参与者可以按本机账号名称或普通名字添加。
+      const name = value.replace(/^@/, '').trim();
+      const account = (sharedUsersCache || []).find(
+        (u) =>
+          String((u && (u.displayName || u.username)) || '')
+            .trim()
+            .toLowerCase() === name.toLowerCase(),
+      );
+      if (account) {
+        addAccountGuest({
+          uid: String(account.id || ''),
+          name: String(account.displayName || account.username || '').trim(),
+        });
+      } else {
+        addLocalGuest(name);
+      }
+    } else {
       if (!quiet) fields.guestInput.setAttribute('aria-invalid', 'true');
       return quiet;
     }
-    addGuest(email);
     fields.guestInput.value = '';
     fields.guestInput.removeAttribute('aria-invalid');
     return true;
@@ -2336,6 +2806,7 @@ export function createEventModal({
     // becomes you the moment it has guests (that's what ICS export emits); an
     // imported invitation keeps its original organizer.
     const organizer =
+      hostOverride ||
       (current && current.organizer) ||
       (!isOoo && guests.length && selfEmail ? { email: selfEmail } : null);
     // The host is implicitly going: adding yourself to your own event must not
@@ -2784,6 +3255,20 @@ export function createEventModal({
     // the field's own handler, so it has to step aside here rather than rely
     // on the field stopping propagation.
     if (e.key === 'Escape' && ownsEscape(e.target)) return;
+    // 1.0.19 R2：参与人输入框自己吃掉 Escape——候选开着先收候选，否则清空并收起输入框，
+    // 不关闭整个编辑器（捕获阶段必须先让开，光 stopPropagation 来不及）。
+    if (e.key === 'Escape' && fields.guestInput && e.target === fields.guestInput) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (fields.guestSuggest && fields.guestSuggest.isOpen && fields.guestSuggest.isOpen()) {
+        fields.guestSuggest.close();
+        return;
+      }
+      fields.guestInput.value = '';
+      fields.guestInput.removeAttribute('aria-invalid');
+      setGuestInputOpen(false);
+      return;
+    }
     // 0.8.35 §9：日期弹层开着时 Escape 先归它（关年月选择器 → 关弹层），
     // 不能把整个编辑器一起关掉。弹层自己的 capture 监听在它打开时才挂上，
     // 排在本监听之后，所以这里必须主动让开。
@@ -3047,7 +3532,8 @@ export function createEventModal({
     fields.attachFolderPane.hidden = attachMode !== 'folder';
     if (attachMode === 'files') {
       // 从 B 态切回来时恢复上传入口（B 态曾把它们藏起来）。
-      fields.attachActions.hidden = false;
+      // 2026-12-06：共享日历的参与者一律不给上传入口，只看已有附件。
+      fields.attachActions.hidden = attachViewOnly();
     }
     clear(fields.attachmentList);
     fields.attachmentFrom.hidden = true;
@@ -3089,7 +3575,8 @@ export function createEventModal({
       return;
     }
     fields.attachmentProgress.style.display = 'none';
-    const linkedRead = attachStorage === 'linked';
+    // 2026-12-06：共享日历的附件只读展示（无删除按钮）。
+    const linkedRead = attachStorage === 'linked' || attachViewOnly();
     const files = attachItems.filter((item) => item && item.type !== 'dir' && item.id);
     // 0.9.15 任务 C（规格 1 §7）：三态文案按存储形态分开——B 态空目录与截断各有话说。
     let hintText = '';
@@ -3307,6 +3794,11 @@ export function createEventModal({
 
   async function handleAttachmentUpload() {
     if (attachBusy) return;
+    // 2026-12-06（用户）：共享日历的附件只能查看。
+    if (attachViewOnly()) {
+      fields.attachmentHint.textContent = t('editor.attachmentSharedViewOnly');
+      return;
+    }
     const files = Array.from(fields.attachmentInput.files || []);
     if (!files.length) return;
     const key = attachmentKeyOf(current);
@@ -3409,10 +3901,29 @@ export function createEventModal({
       if (defaults && defaults.onClose) defaults.onClose();
       return;
     }
+    // 1.0.0 P1：只读共享日历不能新建/编辑——所有打开路径都走这里，
+    // 一次拦住（store.saveEvent / deleteEvent 另有兜底）。
+    const guardCalendarId = (event && event.calendarId) || initialCalendarId(event, defaults);
+    if (multiCalendar() && guardCalendarId && typeof store.isCalendarWritable === 'function'
+      && !store.isCalendarWritable(guardCalendarId)) {
+      toast(t('share.readOnlyToast'));
+      if (defaults && defaults.onClose) defaults.onClose();
+      return;
+    }
+    // 1.0.19 G2/B5：共享日历成员（读写与只读）不能新建日程，入口直接拦住。
+    const guardCal = typeof store.getCalendar === 'function' ? store.getCalendar(guardCalendarId) : null;
+    if (!event && guardCal && guardCal.shared === true) {
+      toast(t('share.error.createForbidden'));
+      if (defaults && defaults.onClose) defaults.onClose();
+      return;
+    }
     // 上一次打开留下的保存态/冲突面板不能带进新窗口。
     setSaving(false);
     hideConflict();
     close();
+    hostOverride = null;
+    // 每次打开都重新拉本机账号：同一页面里换账号登录后，用户名册不能沿用旧的。
+    sharedUsersCache = [];
     current = event;
     onCloseCb = (defaults && defaults.onClose) || null;
     if (event && event.isTask) mode = 'task';
@@ -3488,9 +3999,19 @@ export function createEventModal({
     reminders = event && Array.isArray(event.reminders) ? [...event.reminders] : [];
     guests = event && Array.isArray(event.guests) ? event.guests.map((g) => ({ ...g })) : [];
     openedGuestsJson = JSON.stringify(guests);
+    prefilledGuestsJson = null;
+    // 1.0.17（用户 2026-12-19）：已有事件自带参与者时，它本身就是共享日程
+    // （包括「我的日历里的共享日程」），本次编辑显示参与者字段。
+    sharedEventEditing = Boolean(
+      event && !event.isTask && !event.ooo && Array.isArray(event.guests) && event.guests.length > 0,
+    );
     meeting = event && event.meeting && event.meeting.url ? { ...event.meeting } : null;
     openedMeetingJson = JSON.stringify(meeting ?? null);
     selfRemoved = false;
+    // 1.0.0 P1：共享日历里新建事件时把共享成员预填进参与者（用户 2026-12-06）。
+    void prefillSharedMembers();
+    // 用户 2026-12-06：参与者输入 `@` 要有账号候选，先把这个列表取回来。
+    void ensureShareUsers();
 
     // The Event / Out of office / Task switch is offered only while creating —
     // you can't convert an existing item between the event and task stores.
@@ -3585,6 +4106,7 @@ export function createEventModal({
     lastDayCount = fields.allDay.checked ? allDaySpanDays() : 1;
 
     syncSwatches();
+    setGuestInputOpen(false);
     renderGuests();
     renderMeeting();
     refreshRepeatOptions();
@@ -3603,7 +4125,15 @@ export function createEventModal({
     showError('');
     anchorTop();
 
-    requestAnimationFrame(() => fields.title.focus());
+    // 打开后把焦点放到标题；但如果用户已经点到别处（例如参与者输入框）就别抢，
+    // 抢焦点会把正在输入的「@」blur 掉、候选框一起消失（用户 m01915）。
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && scrim && scrim.contains(active) && active !== fields.title) {
+        return;
+      }
+      fields.title.focus();
+    });
   }
 
   /** Freeze the modal's top edge at its opened (centered) position, so that a
@@ -3916,8 +4446,9 @@ export function createEventModal({
       el('span', { class: 'view__row-icon', html: icon('calendar', { size: 'sm' }) }),
       el('div', { class: 'view__row-main' }, [
         el('div', { class: 'view__cal-row' }, [
+          // 1.0.8（用户 2026-12-06）：共享日历在详情卡里也画菱形色点。
           el('span', {
-            class: 'view__cal-dot',
+            class: `view__cal-dot${isSharedCalendar(cal) ? ' view__cal-dot--shared' : ''}`,
             style: { background: cal ? cal.colorHex : 'var(--text-3)' },
             'aria-hidden': 'true',
           }),
@@ -3977,7 +4508,7 @@ export function createEventModal({
           'aria-label': guestStatusLabel(g.status),
         }),
         el('div', { class: 'view__guest-main' }, [
-          el('span', { class: 'view__guest-who', text: g.name ? `${g.name} — ${g.email}` : g.email }),
+          el('span', { class: 'view__guest-who', text: guestLabel(g) }),
           g.comment
             ? el('span', { class: 'view__muted view__guest-note', text: `“${g.comment}”` })
             : null,
@@ -3999,6 +4530,24 @@ export function createEventModal({
     ];
   }
 
+  /** 共享日历的成员行：先占位，异步把 uid 换成显示名（发起人视角要查用户表）。 */
+  function viewSharedMembersRow(cal) {
+    const line = el('div', { class: 'view__muted', text: t('share.info.membersLoading') });
+    const row = viewRow('users', [line]);
+    void (async () => {
+      let users = [];
+      if (cal.shared !== true) {
+        try {
+          users = await store.listShareUsers();
+        } catch {
+          users = [];
+        }
+      }
+      const names = sharedMemberRows(cal, users).map((g) => g.name).filter(Boolean);
+      line.textContent = names.length ? names.join('、') : t('share.info.membersEmpty');
+    })();
+    return row;
+  }
   /** 我在这条事件的参与者列表里的那一项（按账号邮箱匹配）。 */
   function findSelfGuest(item) {
     const guests = (item && item.guests) || [];
@@ -4348,10 +4897,27 @@ export function createEventModal({
 
   /** 0.9.30 R54：`plan` 是 beginViewAttachments 的结果（null = 无附件区）；
    *  `ctx` 把 head / 附件槽位交回调用方，挂载后再 hydrate。 */
+  /** 1.0.0 P1：只读共享日历里的对象不给写入口（后端对写请求也会回 403）。 */
+  function canWriteItem(item) {
+    if (!item || !item.calendarId) return true;
+    if (typeof store.isCalendarWritable !== 'function') return true;
+    return store.isCalendarWritable(item.calendarId);
+  }
+
   function buildViewCard(item, plan = null, ctx = null) {
     if (item.holiday || item.term) return buildHolidayCard(item);
     const isTask = Boolean(item.isTask);
-    const kind = isTask ? t('editor.mode.task') : item.ooo ? t('editor.kind.ooo') : t('editor.mode.event');
+    // 1.0.0 P1（用户 2026-12-06）：共享日历里的日程在详情卡标成「事件（共享）」，
+    // 并且即使事件本身没存参与者，也要列出共享成员。
+    const viewCal = store.getCalendar ? store.getCalendar(item.calendarId) : null;
+    const sharedEvent = !isTask && !item.ooo && isSharedCalendar(viewCal);
+    const kind = isTask
+      ? t('editor.mode.task')
+      : item.ooo
+        ? t('editor.kind.ooo')
+        : sharedEvent
+          ? t('editor.kind.eventShared')
+          : t('editor.mode.event');
 
     // 0.9.24（R13）：附件回调不再改头部结构，事件 id 的显示位置改到 R14 单独处理。
     // 0.9.31 R64：id 行在挂载时就占位（空文本 + hidden），hydrate 只填文本、不往 head
@@ -4359,22 +4925,27 @@ export function createEventModal({
     const head = el('div', { class: 'modal__head modal__head--view' }, [
       el('span', { class: 'view__kind', text: kind }),
       plan ? el('span', { class: 'view__storage-id', hidden: true }) : null,
-      el('button', {
-        class: 'icon-btn',
-        type: 'button',
-        'aria-label': t('editor.editKind', { kind }),
-        title: t('editor.editHint'),
-        html: icon('edit', { size: 'sm' }),
-        on: { click: () => openWith(item, null) },
-      }),
-      el('button', {
-        class: 'icon-btn',
-        type: 'button',
-        'aria-label': t('editor.deleteKind', { kind }),
-        title: t('common.delete'),
-        html: icon('trash', { size: 'sm' }),
-        on: { click: handleDelete },
-      }),
+      // 1.0.0 P1：只读共享日历的日程不给改/删按钮（后端也会 403），只留关闭。
+      canWriteItem(item)
+        ? el('button', {
+          class: 'icon-btn',
+          type: 'button',
+          'aria-label': t('editor.editKind', { kind }),
+          title: t('editor.editHint'),
+          html: icon('edit', { size: 'sm' }),
+          on: { click: () => openWith(item, null) },
+        })
+        : null,
+      canWriteItem(item)
+        ? el('button', {
+          class: 'icon-btn',
+          type: 'button',
+          'aria-label': t('editor.deleteKind', { kind }),
+          title: t('common.delete'),
+          html: icon('trash', { size: 'sm' }),
+          on: { click: handleDelete },
+        })
+        : null,
       el('button', {
         class: 'icon-btn',
         type: 'button',
@@ -4434,6 +5005,10 @@ export function createEventModal({
     // 参与者区块：有参与者就显示（无则不占位）；编辑器入口在个人日历里整块隐藏。
     if (!isTask && Array.isArray(item.guests) && item.guests.length) {
       rows.push(viewRow('users', viewGuests(item)));
+    }
+    // 共享日历里的日程默认就带共享成员：旧日程没存 guests 也补一行「参与人」。
+    if (sharedEvent && !(Array.isArray(item.guests) && item.guests.length)) {
+      rows.push(viewSharedMembersRow(viewCal));
     }
     const desc = isTask ? item.notes : item.description;
     if (desc) rows.push(viewRow('align-left', [el('div', { class: 'view__desc' }, linkify(desc))]));

@@ -24,6 +24,7 @@ import { randomUUID } from 'node:crypto';
 
 import { sendJsonEtag } from '../lib/etag.mjs';
 import { currentContext } from '../lib/request-context.mjs';
+import { ACTION, decideCalendar } from '../lib/share-policy.mjs';
 import {
   MAX_SUBSCRIPTIONS_PER_USER,
   SUBSCRIPTION_INTERVALS,
@@ -31,10 +32,10 @@ import {
   syncSubscription,
   validateSubscriptionUrl,
 } from '../lib/subscriptions.mjs';
+import { CALENDAR_COLOR_HINT, normalizeCalendarColor } from '../lib/colors.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
-const COLOR_RE = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
 const DEFAULT_EVENT_COLOR = '#3272d9';
 const NAME_MAX = 100;
 const DESC_MAX = 2000;
@@ -103,6 +104,20 @@ export function publicCalendarView(meta, counts = null) {
     lastSyncError: meta.lastSyncError || '',
     readOnly: meta.readOnly === true || Boolean(meta.subscriptionUrl),
   };
+  // 1.0.0 P1：共享日历对接受方只读或读写；发起人自己的视图带 shares 名单。
+  if (meta.shared === true) {
+    view.shared = true;
+    view.sharedBy = meta.sharedBy || '';
+    view.role = meta.role === 'write' ? 'write' : 'read';
+    view.ownerId = meta.ownerId || '';
+    if (view.role === 'read') view.readOnly = true;
+  }
+  // 1.0.0 P1 审查 M3：原先用 role===undefined 判断「是不是自己发起的」，
+  // 自己发起的日历也可能带 role 字段（如登录者查看自己被共享的日历列表时
+  // 混合了两种来源），改成按 shared 标记判断。
+  if (Array.isArray(meta.shares) && meta.shared !== true) {
+    view.shares = (meta.shares || []).map((item) => ({ uid: item.uid, role: item.perm }));
+  }
   if (counts) {
     view.eventCount = counts.eventCount;
     view.taskCount = counts.taskCount;
@@ -110,9 +125,21 @@ export function publicCalendarView(meta, counts = null) {
   return view;
 }
 
-export function createCalendarsApi({ store, logger = null, config = {}, version = '', subscriptions = { sync: syncSubscription }, onSubscriptionCreated = null }) {
+export function createCalendarsApi({ store, logger = null, config = {}, version = '', subscriptions = { sync: syncSubscription }, onSubscriptionCreated = null, accounts = null }) {
   function logEvent(event, detail = {}) {
     if (logger && typeof logger.event === 'function') logger.event(event, detail);
+  }
+
+  /** 1.0.0 P1：共享日历的发起人显示名（取账号展示名，取不到回 uid）。 */
+  async function displayNameOf(userId) {
+    try {
+      // accounts.listPublic() 是异步的（返回 Promise）。
+      const list = accounts && typeof accounts.listPublic === 'function' ? await accounts.listPublic() : [];
+      const account = list.find((item) => item.id === userId);
+      return (account && (account.displayName || account.username)) || userId;
+    } catch {
+      return userId;
+    }
   }
 
   async function countsOf(calendarId) {
@@ -138,6 +165,20 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
     for (const meta of metas) {
       calendars.push(publicCalendarView(meta, withCounts ? await countsOf(meta.id) : null));
     }
+    // 1.0.0 P1：自己 + 已接受的共享。「未接受」只存在于邀请文件里，不在这里出现。
+    if (typeof store.listSharedCalendars === 'function') {
+      const shared = await store.listSharedCalendars();
+      for (const item of shared) {
+        const meta = {
+          ...item.meta,
+          shared: true,
+          role: item.role,
+          ownerId: item.ownerId,
+          sharedBy: await displayNameOf(item.ownerId),
+        };
+        calendars.push(publicCalendarView(meta, withCounts ? await countsOf(meta.id) : null));
+      }
+    }
     return calendars;
   }
 
@@ -145,8 +186,8 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
     const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
     if (!displayName) return { error: 'invalid_display_name', message: '请填写日历名称' };
     if (displayName.length > NAME_MAX) return { error: 'invalid_display_name', message: `日历名称最多 ${NAME_MAX} 个字符` };
-    const color = body.color === undefined ? DEFAULT_EVENT_COLOR : String(body.color);
-    if (!COLOR_RE.test(color)) return { error: 'invalid_color', message: '颜色格式应为 #RRGGBB' };
+    const color = body.color === undefined ? DEFAULT_EVENT_COLOR : normalizeCalendarColor(String(body.color));
+    if (!color) return { error: 'invalid_color', message: CALENDAR_COLOR_HINT };
     const description = body.description === undefined ? '' : String(body.description).slice(0, DESC_MAX);
     const value = { displayName, color, description };
     if (body.subscriptionUrl !== undefined && body.subscriptionUrl !== null && String(body.subscriptionUrl).trim() !== '') {
@@ -172,8 +213,8 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
       patch.displayName = name;
     }
     if (body.color !== undefined) {
-      const color = String(body.color);
-      if (!COLOR_RE.test(color)) return { error: 'invalid_color', message: '颜色格式应为 #RRGGBB' };
+      const color = normalizeCalendarColor(String(body.color));
+      if (!color) return { error: 'invalid_color', message: CALENDAR_COLOR_HINT };
       patch.color = color;
     }
     if (body.description !== undefined) patch.description = String(body.description).slice(0, DESC_MAX);
@@ -281,8 +322,21 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
 
   async function handleOne(req, res, url, calendarId) {
     if (!ID_RE.test(calendarId)) return json(res, 400, { ok: false, code: 'invalid_id' });
-    if (!(await store.calendarExists(calendarId))) {
+    // 1.0.0 P1：共享日历对接受方也要能 GET；改设置/删除只允许发起人。
+    const access = typeof store.resolveCalendarAccess === 'function'
+      ? await store.resolveCalendarAccess(calendarId)
+      : ((await store.calendarExists(calendarId)) ? { role: 'owner' } : null);
+    if (!access) {
       return json(res, 404, { ok: false, code: 'not_found', message: '日历不存在' });
+    }
+    const viewer = (currentContext() && currentContext().userId) || req.fncalUserId || '';
+    if (req.method !== 'GET'
+      && !decideCalendar({ viewerId: viewer, access, action: ACTION.MANAGE }).allowed) {
+      return json(res, 403, {
+        ok: false,
+        code: 'calendar_forbidden',
+        message: '只有日历发起人可以修改设置',
+      });
     }
 
     if (req.method === 'PATCH') {
@@ -411,6 +465,7 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
 
     if (req.method === 'GET') {
       const meta = await store.readCalendarMeta(calendarId);
+      if (meta.shared === true) meta.sharedBy = await displayNameOf(meta.ownerId);
       return json(res, 200, { ok: true, calendar: publicCalendarView(meta, await countsOf(calendarId)) });
     }
 
@@ -433,10 +488,21 @@ export function createCalendarsApi({ store, logger = null, config = {}, version 
   async function handleClear(req, res, calendarId) {
     if (req.method !== 'POST') return json(res, 405, { ok: false, code: 'method_not_allowed' });
     if (!ID_RE.test(calendarId)) return json(res, 400, { ok: false, code: 'invalid_id' });
-    // readCalendarMeta 对不存在的 id 会合成默认 meta，这里以 listCalendars 判定存在性。
-    const ids = await store.listCalendars();
-    if (!ids.includes(calendarId)) {
+    // readCalendarMeta 对不存在的 id 会合成默认 meta，这里以访问解析判定存在性。
+    const access = typeof store.resolveCalendarAccess === 'function'
+      ? await store.resolveCalendarAccess(calendarId)
+      : ((await store.listCalendars()).includes(calendarId) ? { role: 'owner' } : null);
+    if (!access) {
       return json(res, 404, { ok: false, code: 'not_found', message: '日历不存在' });
+    }
+    // 1.0.0 P1：清空是发起人的操作，共享写档也不能把别人的日历清空。
+    const viewer = (currentContext() && currentContext().userId) || req.fncalUserId || '';
+    if (!decideCalendar({ viewerId: viewer, access, action: ACTION.DELETE }).allowed) {
+      return json(res, 403, {
+        ok: false,
+        code: 'calendar_forbidden',
+        message: '只有日历发起人可以清空日历',
+      });
     }
     const objects = await store.listObjects(calendarId);
     const uids = [];

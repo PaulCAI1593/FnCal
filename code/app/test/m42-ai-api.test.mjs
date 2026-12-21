@@ -14,11 +14,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0243-ai-api-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0243-ai-api');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -345,6 +343,6 @@ console.log(`SUMMARY: pass=${pass} fail=${fail}`);
 try {
   fs.rmSync(TMP, { recursive: true, force: true });
 } catch {
-  /* 偶发占用：残留目录在本机 build-tmp，可手工删 */
+  /* 偶发占用：残留目录在系统临时目录下，可手工删 */
 }
 if (fail !== 0) process.exit(1);

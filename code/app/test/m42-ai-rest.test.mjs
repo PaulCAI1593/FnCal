@@ -21,11 +21,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0243-ai-rest-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0243-ai-rest');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -606,16 +604,19 @@ try {
   eq('0.4.12 全天日期（缺省按 +08:00）', '20261121', dateDigitsInZone(Date.parse('2026-11-21T00:00:00+08:00'), undefined));
   eq('0.4.12 全天次日（+08:00 口径）', '20261122', dateDigitsInZone(Date.parse('2026-11-21T00:00:00+08:00') + DAY, undefined));
   // 端到端：走 ai-service 生成 ICS → 用户侧提案列表，全天不再丢时间行。
+  // 1.0.21：书写日期改取当前时间窗内（NOW+4 天），避免写死日期过期后被凭据时间窗 404。
+  const allDayYmd = new Date(NOW + 4 * DAY).toISOString().slice(0, 10);
+  const allDayNextYmd = new Date(Date.parse(`${allDayYmd}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
   const allDayProp = await ai('/api/ai/v1/events', {
     method: 'POST', token: tokenC,
-    body: { calendarId: 'default', uid: 'ai-allday', title: '全天提案', start: '2026-11-21T00:00:00+08:00', allDay: true },
+    body: { calendarId: 'default', uid: 'ai-allday', title: '全天提案', start: `${allDayYmd}T00:00:00+08:00`, allDay: true },
   });
   eq('0.4.12 全天提案 → 202', 202, allDayProp.status);
   const afterAllDayList = (await raw('/api/v1/ai/proposals?status=pending', { cookie: admin.cookie })).body.proposals || [];
   const allDayRow = afterAllDayList.find((row) => row.uid === 'ai-allday') || { after: null };
   eq('0.4.12 全天提案 allDay=true', true, allDayRow.after && allDayRow.after.allDay);
-  eq('0.4.12 全天提案 start = 书写日期', '2026-11-21T00:00:00Z', allDayRow.after && allDayRow.after.start);
-  eq('0.4.12 全天提案 end = 次日（排他）', '2026-11-22T00:00:00Z', allDayRow.after && allDayRow.after.end);
+  eq('0.4.12 全天提案 start = 书写日期', `${allDayYmd}T00:00:00Z`, allDayRow.after && allDayRow.after.start);
+  eq('0.4.12 全天提案 end = 次日（排他）', `${allDayNextYmd}T00:00:00Z`, allDayRow.after && allDayRow.after.end);
   // D：徽标前缀的凭据名（列表页一次批量取名；查不到 → null）。
   eq('0.4.12 提案带凭据名（REST 提案写）', 'REST 提案写', allDayRow.credentialName);
   const missingCredFile = readProposalsFile(userId);
@@ -805,6 +806,29 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   ok('0.4.12 修剪写日志 ai-proposals-pruned removed=2', prunedLogged);
+
+  /* ------------------------------------ B1（1.0.21）：非法档位值改 400，不静默回退 */
+  const modeUpdateCred = await mintCredential(admin, { label: '档位更新', grants: { default: 'read' } });
+  const badModeCases = [
+    ['create writeMode', 'POST', '/api/v1/ai/credentials', { label: '非法档位', grants: { default: 'read' }, writeMode: 'always' }, 'writeMode'],
+    ['create deleteMode', 'POST', '/api/v1/ai/credentials', { label: '非法档位', grants: { default: 'read' }, deleteMode: 'always' }, 'deleteMode'],
+    ['create tagWriteMode', 'POST', '/api/v1/ai/credentials', { label: '非法档位', grants: { default: 'read' }, tagWriteMode: 'always' }, 'tagWriteMode'],
+    ['create tagDeleteMode', 'POST', '/api/v1/ai/credentials', { label: '非法档位', grants: { default: 'read' }, tagDeleteMode: 'always' }, 'tagDeleteMode'],
+    ['create shareInviteMode', 'POST', '/api/v1/ai/credentials', { label: '非法档位', grants: { default: 'read' }, shareInviteMode: 'always' }, 'shareInviteMode'],
+    ['update writeMode', 'PATCH', '/api/v1/ai/credentials/credA', { writeMode: 'always' }, 'writeMode'],
+    ['update deleteMode', 'PATCH', '/api/v1/ai/credentials/credA', { deleteMode: 'always' }, 'deleteMode'],
+    ['update tagWriteMode', 'PATCH', '/api/v1/ai/credentials/credA', { tagWriteMode: 'always' }, 'tagWriteMode'],
+    ['update tagDeleteMode', 'PATCH', '/api/v1/ai/credentials/credA', { tagDeleteMode: 'always' }, 'tagDeleteMode'],
+    ['update shareInviteMode', 'PATCH', '/api/v1/ai/credentials/credA', { shareInviteMode: 'always' }, 'shareInviteMode'],
+  ];
+  for (const [label, method, url, body, field] of badModeCases) {
+    const pathUrl = url.replace('credA', modeUpdateCred.credential.id);
+    const res = await raw(pathUrl, {
+      method, cookie: admin.cookie, csrf: admin.csrf, body,
+    });
+    eq(`B1 非法档位 ${label} → 400`, 400, res.status, res.text.slice(0, 160));
+    eq(`B1 非法档位 ${label} 字段`, field, res.body && res.body.field);
+  }
   /* ------------------------------------------------------------ 收尾：关闸 */
   const disable = await raw('/api/v1/ai/settings', {
     method: 'PUT', cookie: admin.cookie, csrf: admin.csrf, body: { enabled: false },
@@ -823,6 +847,6 @@ console.log(`SUMMARY: pass=${pass} fail=${fail}`);
 try {
   fs.rmSync(TMP, { recursive: true, force: true });
 } catch {
-  /* 偶发占用：残留目录在本机 build-tmp，可手工删 */
+  /* 偶发占用：残留目录在系统临时目录下，可手工删 */
 }
 if (fail !== 0) process.exit(1);

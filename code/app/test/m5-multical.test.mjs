@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -29,7 +30,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const VAR_DIR = `.var-m5-test${process.env.CALDAV_TEST_VAR_SUFFIX || ''}`;
 const USER = 'admin';
 const PASS = 'M5-Pass-123';
-const VAR = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+const VAR = testTmp(VAR_DIR);
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
 
 const results = [];
@@ -222,7 +223,7 @@ async function phase1() {
   check('空名称 -> 400', '400 invalid_display_name', `${noName.status} ${noName.json && noName.json.code}`,
     noName.status === 400 && noName.json && noName.json.code === 'invalid_display_name');
 
-  const badColor = await rest(session, 'POST', '/api/v1/calendars', { body: { displayName: 'X', color: 'red' } });
+  const badColor = await rest(session, 'POST', '/api/v1/calendars', { body: { displayName: 'X', color: 'not-a-color' } });
   check('非法颜色 -> 400', '400 invalid_color', `${badColor.status} ${badColor.json && badColor.json.code}`,
     badColor.status === 400 && badColor.json && badColor.json.code === 'invalid_color');
 

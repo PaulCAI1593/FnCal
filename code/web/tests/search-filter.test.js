@@ -120,7 +120,7 @@ describe('B6 搜索筛选', () => {
   it('日历 chip 默认选中所有可见日历（隐藏日历不出现）', () => {
     open();
     filterBtn().click();
-    const chips = [...document.querySelectorAll('.search__chip')];
+    const chips = [...document.querySelectorAll('.search__chip[data-calendar-id]')];
     expect(chips.map((c) => c.textContent)).toEqual(['我的日历', '工作', '任务']);
     expect(chips.every((c) => c.getAttribute('aria-pressed') === 'true')).toBe(true);
   });

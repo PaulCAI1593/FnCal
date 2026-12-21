@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -78,7 +79,7 @@ async function waitForServer() {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+  const varPath = testTmp(VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: appRoot,
@@ -280,7 +281,7 @@ async function main() {
   } finally {
     child.kill();
     await new Promise((resolve) => setTimeout(resolve, 300));
-    await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true }).catch(() => {});
+    await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true }).catch(() => {});
   }
 
   const passed = results.length - failures;

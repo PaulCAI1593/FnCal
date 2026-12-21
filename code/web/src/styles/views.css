@@ -591,18 +591,34 @@
 }
 .chip__cont {
   position: absolute;
-  top: 50%;
+  /* 2026-12-06（用户）：跨行延续的 < / > 要与文字同一条中线。
+     贴满整条高度、靠 flex 居中，比 top:50% + translateY(-50%) 稳：
+     不论段高 26 还是 44、行高怎么变，箭头都在正中。 */
+  top: 0;
+  bottom: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 13px;
-  height: 13px;
-  max-height: 100%;
+  height: auto;
+  max-height: none;
   opacity: 0.92;
   color: var(--ev-fg, #101216);
   pointer-events: none;
 }
 .chip__cont svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+/* 1.0.9（用户 2026-12-06 第三次报）：箭头仍然偏高。
+   原因不在 .chip__cont 的 top/bottom，而在它里面那层 .icon：
+   .icon 是 16px 的 inline-flex、默认 align-items:stretch，里面的 svg 被
+   显式设成 13px，于是贴在 16px 盒子的**顶边**，整条箭头就比中线高了 1.5px。
+   这里把 .icon 改成居中、svg 明确 block，箭头才与文字同一条中线。 */
+.chip__cont .icon {
+  align-items: center;
+  justify-content: center;
   width: 13px;
   height: 13px;
 }
@@ -613,13 +629,11 @@
 /* 截断在左（上一行还有）：箭头贴该段左端，字形朝左（「<」）。 */
 .chip__cont--before {
   left: 3px;
-  transform: translateY(-50%);
 }
 /* 截断在右（下一行还有）：箭头贴该段右端，字形朝右（「>」）。 */
 .chip__cont--after {
   right: 3px;
   left: auto;
-  transform: translateY(-50%);
 }
 .chip.chip--cont-before,
 .allday-chip.chip--cont-before {
@@ -1359,6 +1373,70 @@ body.is-dragging .tevent--resizing * {
 }
 }
 
+/* ---- Shared calendars (1.0.0, 用户 2026-12-05) ----------------------- */
+/* 口径：共享日历下的**所有**日程都是共享日程，一律带斜线纹理。
+   实心底（全天条、时间网格块）用白色 45° 斜线 6px；浅底的月视图定时 chip
+   与日程列表行改用日历色自身加深，保证浅底上也能看出斜线。
+   与上面「外出」的斜线不冲突：.is-ooo 选择器权重更高，外出仍走虚化。 */
+.chip--shared,
+.allday-chip--shared,
+.tevent--shared,
+.agenda__event--shared {
+  --shared-stripe: color-mix(in srgb, #fff 28%, transparent);
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 6px,
+    var(--shared-stripe) 6px,
+    var(--shared-stripe) 12px
+  );
+}
+.chip--shared:not(.chip--filled) {
+  --shared-stripe: color-mix(in srgb, var(--chip-color) 32%, transparent);
+}
+.agenda__event--shared {
+  /* 1.0.8（用户 2026-12-06 截图）：日程列表行的斜线原来 24% 太重、整行发灰，
+     压到 14%——仍能看出是共享日程，但不再抢标题与时间的对比度。 */
+  --shared-stripe: color-mix(in srgb, var(--chip-color, var(--accent)) 14%, transparent);
+}
+/* 2026-12-06（用户）：年视图里共享日历的填色也要斜线 —— 单日圆点与多日条各一条，
+   底色仍由 --year-day-color 给，这里只叠纹理。 */
+.year__day--shared.has-events .year__daynum {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 6px,
+    color-mix(in srgb, #fff 28%, transparent) 6px,
+    color-mix(in srgb, #fff 28%, transparent) 12px
+  );
+}
+.year__bar--shared {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 6px,
+    color-mix(in srgb, #fff 28%, transparent) 6px,
+    color-mix(in srgb, #fff 28%, transparent) 12px
+  );
+}
+/* 悬停时 `.chip:hover` 用 background 简写换底色，会连带把 background-image
+   清成 none，斜线就消失了（用户 2026-12-06 报的真 bug）。这里按同一批次补回纹理，
+   只声明 background-image，底色仍由上面的 hover 规则给出。 */
+@media (hover: hover) {
+  .chip--shared:hover,
+  .allday-chip--shared:hover,
+  .tevent--shared:hover,
+  .agenda__event--shared:hover {
+    background-image: repeating-linear-gradient(
+      45deg,
+      transparent 0,
+      transparent 6px,
+      var(--shared-stripe) 6px,
+      var(--shared-stripe) 12px
+    );
+  }
+}
+
 .chip__ooo-icon,
 .allday-chip__icon,
 .agenda__event-icon {
@@ -2000,6 +2078,12 @@ body.is-dragging .tevent--resizing * {
   border-radius: 50%;
   flex: none;
   background: var(--chip-color);
+}
+/* 1.0.8（用户 2026-12-06 截图）：搜索结果里共享日程的色点改成菱形点——
+   与侧栏日历色点同一口径（圆=自己的，菱形=共享的）。 */
+.search__dot--shared {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 /* Task marker: the same ring-with-check the calendar chips use, sized to sit
    where the event colour dot does so rows stay aligned. Display only — the
@@ -3250,3 +3334,23 @@ button.year__day {
   }
 }
 
+/* ---- 年视图：共享纹理（1.0.14 修正） ------------------------------- */
+/* 用户 2026-12-06：「年视图的共享日程斜线纹理还是没有」。
+   根因是层叠顺序，不是少了样式：
+   - `.year__day.has-events .year__daynum`（本文件年视图段）与
+     `.year__day--shared.has-events .year__daynum` 同权重（0,3,0），后者写在前面，
+     被前者的 `background:` 简写清掉了 background-image；
+   - `.year__bar { background: … }` 与 `.year__bar--shared` 同为 0,1,0，也被后写的简写清掉。
+   这里把两条纹理放到文件末尾（顺序在后即可胜出）并各加一级权重，
+   同时把条纹收紧到 3px/6px、白色 34%——年视图的圆只有 16px 左右，
+   月视图那套 6px/12px 的疏条纹在小圆上几乎看不见。 */
+.year__day.has-events.year__day--shared .year__daynum,
+.year__bar.year__bar--shared {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 3px,
+    color-mix(in srgb, #fff 34%, transparent) 3px,
+    color-mix(in srgb, #fff 34%, transparent) 6px
+  );
+}

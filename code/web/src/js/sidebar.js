@@ -18,6 +18,7 @@ import {
   formatFullDate,
   WEEKDAYS_NARROW,
 } from './date-utils.js';
+import { isSharedCalendar } from './store.js';
 import { t } from '../i18n/index.js';
 import { openYearMonthPicker } from './year-month-picker.js';
 import { isMultiDayBar, compareLaneOrder } from './event-layout.js';
@@ -27,7 +28,7 @@ import { isMultiDayBar, compareLaneOrder } from './event-layout.js';
 import { miniRunStyle } from './lib/segment.js';
 // 0.2.19（D11）：单日圆点的颜色 = 当天最高优先级事件色，与年视图圆填色**同一实现**
 // （lib/day-color.js）。之前这里用 currentColor（格子文字色 = 灰），跟事件色无关。
-import { dayColorFor } from './lib/day-color.js';
+import { dayColorFor, topEventForDay } from './lib/day-color.js';
 export function renderSidebar(ctx) {
   const { store, settings, cursor, miniCursor, now, actions } = ctx;
 
@@ -96,8 +97,10 @@ function buildCalendars(ctx) {
     section.append(list);
     return section;
   }
-  const personal = calendars.filter((cal) => !cal.shared);
-  const shared = calendars.filter((cal) => cal.shared);
+  // 1.0.0 P1（用户 2026-12-05）：自己发起且已有接受方的日历也算共享日历，
+  // 与接受方一致进「共享日历」组；纯个人日历仍进「个人日历」组。
+  const personal = calendars.filter((cal) => !isSharedCalendar(cal));
+  const shared = calendars.filter((cal) => isSharedCalendar(cal));
   list.append(
     calendarGroup('personal', t('sidebar.calendars.personal'), personal, ctx, collapsed.has('personal')),
   );
@@ -401,6 +404,8 @@ function calendarRow(cal, { store, actions }) {
       text: cal.displayName,
       on: { click: () => actions.calendarSettings(cal) },
     }),
+    // 1.0.0 P1（W20，用户改口径）：侧栏共享行与个人日历行完全一致，只显示日历名；
+    // 发起人与权限改在日历设置弹窗里只读展示（calendar-dialog.js）。
     el('button', {
       class: 'icon-btn cal-row__more',
       type: 'button',
@@ -497,6 +502,8 @@ function buildMini(ctx) {
     const mark = marks.get(startOfDay(day).getTime());
     if (mark) classes.push('has-events');
     if (mark?.line) classes.push('has-line');
+    // 1.0.8：共享日历的单日标记画菱形（CSS 读 .is-shared-event）。
+    if (mark?.dotShared && !mark?.line) classes.push('is-shared-event');
     const node = el(
       'button',
       {
@@ -546,6 +553,8 @@ function buildMini(ctx) {
       bleedAfter,
       color: line.color,
       muted,
+      // 1.0.8：共享日历的跨天点线画菱形。
+      shared: Boolean(line.shared),
     });
     cells[i].node.append(el('span', { class: run.className, style: run.style, 'aria-hidden': 'true' }));
     // 0.2.20（E5）：选中日落在这一条 run 里时，再叠一层**被圆裁剪**的白色点线。
@@ -557,7 +566,7 @@ function buildMini(ctx) {
       const whiteLeft =
         k === 0 ? run.style.left : `calc(${run.style.left} - ${k} * (100% + 1px))`;
       const whiteRun = el('span', {
-        class: `mini__run mini__run--white${run.className.includes('mini__run--dot') ? ' mini__run--dot' : ''}`,
+        class: `mini__run mini__run--white${run.className.includes('mini__run--dot') ? ' mini__run--dot' : ''}${run.className.includes('mini__run--shared') ? ' mini__run--shared' : ''}`,
         style: { ...run.style, left: whiteLeft },
         'aria-hidden': 'true',
       });
@@ -595,16 +604,21 @@ function miniDayMarks(store, days) {
   for (const [key, evs] of perDay) {
     // 一天只画一条线：跨天事件按 §19.3 同一套比较器取第一条，避免同一天跳色。
     const line = evs.filter((ev) => isMultiDayBar(ev)).sort(compareLaneOrder)[0] || null;
+    // 1.0.8（用户 2026-12-06）：共享日历的标记改成菱形——单日菱形点与跨天菱形点线。
+    // 判定沿用全站唯一的 isSharedCalendar()，与斜线纹理同一口径。
+    const top = topEventForDay(evs);
     marks.set(key, {
       hasEvents: true,
       // 0.2.19（D11）：单日圆点用「当天最高优先级事件」的颜色——与年视图圆填色
       // 完全同一套规则（同一天既有全天又有定时 → 取全天色）。
       dotColor: dayColorFor(evs),
+      dotShared: top ? isSharedCalendar(store.getCalendar?.(top.calendarId)) : false,
       line: line
         ? {
             color: colorHex(line.color),
             contBefore: startOfDay(new Date(line.start)).getTime() < key,
             contAfter: startOfDay(new Date(line.end - 1)).getTime() > key,
+            shared: isSharedCalendar(store.getCalendar?.(line.calendarId)),
           }
         : null,
     });

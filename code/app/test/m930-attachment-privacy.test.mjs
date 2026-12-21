@@ -21,11 +21,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0930-privacy-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0930-privacy');
 const SDR = path.join(TMP, 'vol');
 const LIB = path.join(SDR, 'library');
 const NOTES = path.join(SDR, 'notes');

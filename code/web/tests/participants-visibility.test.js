@@ -2,8 +2,10 @@
  * 0.2.0 UI 收敛：个人日历不显示「参与者」。
  *
  * 规则（用户拍板）：
- *   - 事件编辑器的「参与者」字段只在日历存在共享用户（meta.shares）时显示；
+ *   - 新建事件：事件编辑器的「参与者」字段只在日历存在共享用户（meta.shares）时显示；
  *     0.2.0 没有共享入口 → 所有日历都是个人日历 → 字段整块隐藏；
+ *   - 1.0.17（用户 2026-12-19）：「我的日历」里自带参与者的已有事件是共享日程，
+ *     编辑时显示参与者字段；
  *   - 数据层与 ICS `ATTENDEE` 导入导出保持不变（不破坏既有数据）；
  *   - 日程详情卡片无参与者时不显示参与者区块。
  */
@@ -84,7 +86,7 @@ describe('个人日历隐藏「参与者」字段', () => {
     expect(guestsField().style.display).toBe('');
   });
 
-  it('编辑已有参与者的事件：保存时原样保留 guests（数据不丢）', async () => {
+  it('编辑我的日历里已有参与者的事件（共享日程）：参与者字段显示，保存时原样保留 guests（数据不丢）', async () => {
     let saved = null;
     modal = createEventModal({
       store: makeStore({
@@ -96,7 +98,7 @@ describe('个人日历隐藏「参与者」字段', () => {
       user: { email: 'me@x.com' },
     });
     modal.openEdit(eventWithGuests());
-    expect(guestsField().style.display).toBe('none');
+    expect(guestsField().style.display).not.toBe('none');
     document.querySelector('input[aria-label="事件标题"]').value = '评审会（改）';
     document.querySelector('form.modal').dispatchEvent(new Event('submit', { cancelable: true }));
     await Promise.resolve();

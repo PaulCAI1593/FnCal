@@ -55,6 +55,14 @@ export function centeredBox({ segmentLeft = 0, segmentWidth, size = 10 }) {
 export const MINI_LINE_DOT = { diameter: 3, gap: 2, period: 5 };
 
 /**
+ * 1.0.8（用户 2026-12-06）：「共享」用菱形标记，自己的日历仍是圆点。
+ * 菱形是旋转 45° 的方点。宽度取 4px（圆点 3px）：菱形面积约为同外接方框的一半，
+ * 4px 菱形的观感重量与 3px 圆点接近；而且必须小于点距（≈5.8px），
+ * 否则点线会连成一条实心带、看不出菱形。单日菱形与跨天点线共用这一份尺寸。
+ */
+export const MINI_LINE_DIAMOND = { width: 4 };
+
+/**
  * 0.2.18（C3）：一条多日线在迷你月历里**每跨一格放几个点间期**。
  *
  * 0.2.17 是「每格一个 `::before`，各自从自己的左缘/右缘起排点」——相位逐格重置，
@@ -118,24 +126,29 @@ export function miniRunBox({
  * 是横向重复份数（整数），`tiles <= 1` 时退化成**一个圆点**（只有一天可见的片段，
  * 与单日圆点同一语言）。
  * @param {{span?: number, gap?: number, lineWidth?: number, bleedBefore?: boolean,
- *          bleedAfter?: boolean, color?: string, muted?: boolean}} input
+ *          bleedAfter?: boolean, color?: string, muted?: boolean, shared?: boolean}} input
  * @returns {{className: string, style: Record<string, string>}}
  */
 export function miniRunStyle({
   span = 1,
   gap = 1,
-  lineWidth = MINI_LINE_DOT.diameter,
+  lineWidth,
   bleedBefore = false,
   bleedAfter = false,
   color = '',
   muted = false,
+  shared = false,
 } = {}) {
-  const box = miniRunBox({ span, gap, lineWidth, bleedBefore, bleedAfter });
-  const className = `mini__run${box.tiles <= 1 ? ' mini__run--dot' : ''}${muted ? ' mini__run--muted' : ''}`;
+  // 1.0.8（用户 2026-12-06）：共享日历的跨天线用菱形点，点径比圆点大一档；
+  // 点距公式不变（仍由 width 与份数决定），所以只换形状、不改相位。
+  const width = lineWidth ?? (shared ? MINI_LINE_DIAMOND.width : MINI_LINE_DOT.diameter);
+  const box = miniRunBox({ span, gap, lineWidth: width, bleedBefore, bleedAfter });
+  const className = `mini__run${box.tiles <= 1 ? ' mini__run--dot' : ''}${muted ? ' mini__run--muted' : ''}${shared ? ' mini__run--shared' : ''}`;
   const style = {
     left: box.left,
     width: box.width,
     '--mini-run-tiles': String(Math.max(1, box.tiles)),
+    '--mini-run-width': `${width}px`,
   };
   if (color) style['--mini-line-color'] = color;
 
@@ -144,7 +157,7 @@ export function miniRunStyle({
      left/width 的取整改动）。周期 = 一个点的间距 = (宽 - 点径) / 份数，与
      background-size 用的是同一个表达式，所以裁掉的位置正好是「一个点」。 */
   if (bleedBefore || bleedAfter) {
-    const period = 'calc((100% - 3px) / var(--mini-run-tiles, 1))';
+    const period = `calc((100% - ${width}px) / var(--mini-run-tiles, 1))`;
     const right = bleedAfter ? period : '0px';
     const left = bleedBefore ? period : '0px';
     style['clip-path'] = `inset(0 ${right} 0 ${left})`;

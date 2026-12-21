@@ -18,6 +18,7 @@ import { t } from '../../i18n/index.js';
 import { colorFg } from '../colors.js';
 import { spanDayCount } from '../event-layout.js';
 import { dayColorFor, topEventForDay } from '../lib/day-color.js';
+import { isSharedCalendar } from '../store.js';
 import { yearFillSize } from '../lib/segment.js';
 import {
   getMonthGrid,
@@ -183,6 +184,9 @@ function buildDay(day, ctx, dayEvents, top, prevTop, nextTop, atRowStart = false
   // 单日画圆点（节假日只在没有真实事件时着色）；多日画胶囊。
   const dotEvent = top && !isBar ? top : null;
   if (dotEvent) classes.push('has-events');
+  // 2026-12-06（用户）：共享日历的填色带斜线纹理，年视图与月/周/日程一致。
+  const topShared = top ? isSharedCalendar(ctx.store?.getCalendar?.(top.calendarId)) : false;
+  if (dotEvent && topShared) classes.push('year__day--shared');
   // 0.2.11（C1）：胶囊日也把事件前景色带上——数字要和单日圆点**同位置、同字号、
   // 白字**，所以中栏/胶囊两种状态共用同一套 `.year__daynum` 几何（见 lib/segment.js
   // 的 yearNumberBox / yearBarBox，两者中心都等于格子中心）。
@@ -242,6 +246,7 @@ function buildDay(day, ctx, dayEvents, top, prevTop, nextTop, atRowStart = false
     const cardLeft = atRowStart && continuesBefore && !isSameMonth(prevDay, day);
     const cardRight = atRowEnd && continuesAfter && !isSameMonth(nextDay, day);
     const barClasses = ['year__bar'];
+    if (top && isSharedCalendar(ctx.store?.getCalendar?.(top.calendarId))) barClasses.push('year__bar--shared');
     if (contLeft) barClasses.push('year__bar--cont-left');
     if (contRight) barClasses.push('year__bar--cont-right');
     if (breakLeft) barClasses.push('year__bar--break-left');

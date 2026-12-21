@@ -42,6 +42,22 @@ const DATA_MUTATORS = [
   'reorderTags',
   // 0.7.2：数据体检的修复写事件/任务，与 offline.js 的名单保持一致。
   'repairCalendarIntegrity',
+  // 1.0.0 P1：共享邀请与成员写操作（与 offline.js 的 DATA_MUTATORS 一致）。
+  'acceptShareInvite',
+  'rejectShareInvite',
+  'addCalendarShare',
+  'updateCalendarShare',
+  'removeCalendarShare',
+  // 1.0.0 P1 补口：撤销未接受的邀请同样写服务端。
+  'revokeShareInvite',
+  // 1.0.19 阶段 4：退出共享、交接确认流与通知已读都写服务端，离线态一律拦。
+  'leaveCalendarShare',
+  'createCalendarShareTransfer',
+  'createEventShareTransfer',
+  'acceptShareTransfer',
+  'declineShareTransfer',
+  'withdrawShareTransfer',
+  'readNotifications',
 ];
 
 const READS = [
@@ -79,6 +95,16 @@ const READS = [
   'checkCalendarIntegrity',
   // 0.7.4（N）：下拉与标签页共用的分组视图只读注册表，不写盘。
   'getTagsForDisplay',
+  // 1.0.0 P1：共享日历只读判定与共享读取面（GET，不写盘）。
+  'isCalendarWritable',
+  'listShareUsers',
+  'listShareInvites',
+  'listCalendarShares',
+  // 1.0.19 阶段 4：交接请求与通知列表都是只读 GET，不写盘。
+  'listShareTransfers',
+  'listNotifications',
+  // 1.0.19 阶段 4：共享视图偏好是本人 settings 的本地偏好，离线也允许（与 saveSettings 同口径）。
+  'saveSharedCalendarView',
 ];
 
 function makeStore() {

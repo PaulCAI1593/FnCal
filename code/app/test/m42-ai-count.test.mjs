@@ -10,17 +10,15 @@
  *   ④ 开关：AI 关闭 → enabled:false；开启 → enabled:true（与是否登录的角色无关，普通用户也读得到）；
  *   ⑤ 形状：响应体只允许 ok/pending/enabled 三个键，不得带提案正文、标题、ICS、uid。
  *
- * 运行：cd code && node app/test/m42-ai-count.test.mjs（临时目录必须落在 code/build-tmp）。
+ * 运行：cd code && node app/test/m42-ai-count.test.mjs（临时目录默认落在系统临时目录，可用 FNCAL_TEST_TMP 覆盖）。
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0243-ai-count-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0243-ai-count');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -217,6 +215,6 @@ console.log(`SUMMARY: pass=${pass} fail=${fail}`);
 try {
   fs.rmSync(TMP, { recursive: true, force: true });
 } catch {
-  /* 偶发占用：残留目录在本机 build-tmp，可手工删 */
+  /* 偶发占用：残留目录在系统临时目录下，可手工删 */
 }
 if (fail !== 0) process.exit(1);

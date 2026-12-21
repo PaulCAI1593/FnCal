@@ -480,22 +480,22 @@
 </header>
 <main>
   <section class="hero wrap">
-    <p class="eyebrow"><span class="dot"></span>飞牛OS 应用 · 自托管日历 · v0.9.38</p>
+    <p class="eyebrow"><span class="dot"></span>飞牛OS 应用 · 自托管日历 · v1.0.23</p>
     <h1 class="hero__title"><img class="hero__logo" src="logo/fncal-256.png" alt="" width="56" height="56">FnCal</h1>
     <p class="hero__tag">日历留在自己的 NAS 上</p>
     <p class="lede">FnCal 是跑在飞牛 OS 上的日历应用，自带 CalDAV 服务：手机和电脑上的日历客户端直接读写同一批日程。AI 助手能帮你读、帮你记，但写进日历之前要先过你这一关。运行时不访问任何第三方云。</p>
     <div class="actions">
-      <a class="btn btn--primary" href="https://github.com/PaulCAI1593/FnCal/releases/download/v0.9.38/FnCal-0.9.38.fpk">下载安装包 0.9.38</a>
+      <a class="btn btn--primary" href="https://github.com/PaulCAI1593/FnCal/releases/download/v1.0.23/FnCal-1.0.23.fpk">下载安装包 1.0.23</a>
       <a class="btn" href="https://github.com/PaulCAI1593/FnCal/releases">查看全部版本与安卓 APK</a>
-      <a class="btn" href="https://github.com/PaulCAI1593/FnCal/releases/download/mcp-skill-v0.9.29/FnCal-MCP-Skill-0.9.29.zip">下载 AI 技能包</a>
+      <a class="btn" href="https://github.com/PaulCAI1593/FnCal/releases/download/mcp-skill-v1.0.22/FnCal-MCP-Skill-1.0.22.zip">下载 AI 技能包</a>
     </div>
     <p style="margin-top:12px;font-size:var(--t-sm);color:var(--ink-3)">国内访问慢时可用 <a href="https://gitee.com/Paul1593/FnCal/releases">Gitee 镜像</a>，内容与 GitHub 相同。</p>
-    <p style="margin-top:16px;font-size:var(--t-md);color:var(--ink-3)">安装包 22,288,733 B · 技能包 40,203 B（0.9.29）· 安卓 APK 随 0.4.3 发布。先看 <a href="#ai-abilities">两条 AI 能力</a>、<a href="#ai">提案与审批</a> 与 <a href="#features">六条特色</a>。</p>
+    <p style="margin-top:16px;font-size:var(--t-md);color:var(--ink-3)">安装包 22,536,679 B · 技能包 48,107 B（1.0.22）· 安卓 APK 随 0.4.3 发布。先看 <a href="#ai-abilities">两条 AI 能力</a>、<a href="#ai">提案与审批</a> 与 <a href="#features">六条特色</a>。</p>
     <dl class="spec">
       <div><dt>协议</dt><dd>CalDAV · RFC 4791</dd></div>
       <div><dt>数据</dt><dd>本机 <code>/vol1/<wbr>@appdata/<wbr>FnCal/</code></dd></div>
       <div><dt>许可</dt><dd>MIT</dd></div>
-      <div><dt>体积</dt><dd>22,288,733 B</dd></div>
+      <div><dt>体积</dt><dd>22,536,679 B</dd></div>
     </dl>
     <figure class="shot">
       <div class="shot__frame">
@@ -775,7 +775,11 @@
         </div>
         <div class="feat__row">
           <dt>搜索与批量修改</dt>
-          <dd>搜索可按关键词与时间范围筛选；重复事件可改所属日历，选「整个系列」或「此事件及以后」。</dd>
+          <dd>搜索可按关键词、时间范围与「来源」（全部 / 个人 / 共享）筛选；MCP 同步支持 <code>q</code>、<code>colors</code>、<code>noTag</code> 等搜索筛选；重复事件可改所属日历，选「整个系列」或「此事件及以后」。</dd>
+        </div>
+        <div class="feat__row">
+          <dt>共享与协作</dt>
+          <dd>可把日历共享给同设备上的其他本地账号，权限分「读写 / 只读」两档；对方在铃铛里接受或拒绝邀请，也可主动退出。共享日历可整本交接发起人，共享日程可交接发起人，交接需对方同意；共享标记用菱形色点与浅色斜线纹理。</dd>
         </div>
         <div class="feat__row">
           <dt>年度总结</dt>
@@ -798,7 +802,7 @@
           <p>飞牛 OS 用户走应用中心；其他环境用 Docker。装之前先核对包的 SHA-256。</p>
         </div>
         <ol class="steps">
-          <li><div><strong>下载并核对哈希</strong><br>从 <a href="https://github.com/PaulCAI1593/FnCal/releases/download/v0.9.38/FnCal-0.9.38.fpk">Release 下载 <code>FnCal-0.9.38.fpk</code></a>（国内慢可用 <a href="https://gitee.com/Paul1593/FnCal/releases">Gitee 镜像</a>），核对哈希后再装。</div></li>
+          <li><div><strong>下载并核对哈希</strong><br>从 <a href="https://github.com/PaulCAI1593/FnCal/releases/download/v1.0.23/FnCal-1.0.23.fpk">Release 下载 <code>FnCal-1.0.23.fpk</code></a>（国内慢可用 <a href="https://gitee.com/Paul1593/FnCal/releases">Gitee 镜像</a>），核对哈希后再装。</div></li>
           <li><div><strong>安装向导</strong><br>填一个空闲端口（1024 以上，避开 5232）与管理员用户名、密码；两步都必填。</div></li>
           <li><div><strong>打开并登录</strong><br>装完点桌面图标，浏览器新标签打开 <code>http://&lt;NAS-IP&gt;:&lt;端口&gt;/</code>，用刚设的账号登录。</div></li>
         </ol>
@@ -808,21 +812,21 @@
           <li>依赖 Node.js 22，安装时由应用中心一并带上。</li>
           <li>端口范围 1024–65535；避开系统保留端口，不要用 5232。</li>
         </ul>
-        <p style="margin-top:22px;font-size:var(--t-md);color:var(--ink-2)">0.8.0 及以后的版本：升级在应用中心覆盖安装即可，数据保留。早于 0.8.0 的版本不能直接覆盖升级（0.8.0 起应用账号体系有变更）：先在应用中心卸载、卸载时选「保留资料」，再重装 0.9.38，安装向导里填与原来完全相同的管理员账号、密码与端口，数据与设置都接着用，等于无损更新。源码构建需要 Node.js 22，步骤见仓库 <a href="https://github.com/PaulCAI1593/FnCal/blob/main/BUILD.md">BUILD.md</a>。</p>
+        <p style="margin-top:22px;font-size:var(--t-md);color:var(--ink-2)">0.8.0 及以后的版本：升级在应用中心覆盖安装即可，数据保留。早于 0.8.0 的版本不能直接覆盖升级（0.8.0 起应用账号体系有变更）：先在应用中心卸载、卸载时选「保留资料」，再重装 1.0.23，安装向导里填与原来完全相同的管理员账号、密码与端口，数据与设置都接着用，等于无损更新。源码构建需要 Node.js 22，步骤见仓库 <a href="https://github.com/PaulCAI1593/FnCal/blob/main/BUILD.md">BUILD.md</a>。</p>
       </div>
       <div>
         <pre class="code"><span># 先核对哈希（Linux / macOS）</span>
-sha256sum FnCal-0.9.38.fpk
+sha256sum FnCal-1.0.23.fpk
 
 <span># Windows PowerShell</span>
-Get-FileHash .\FnCal-0.9.38.fpk -Algorithm SHA256
+Get-FileHash .\FnCal-1.0.23.fpk -Algorithm SHA256
 
 <span># 期望值</span>
-9FCE44A96958A025D9E1200292EE0C544EDD38B2A559AD9C9972D3C11B57DAFD</pre>
+EECF1704FCBFFF64A81783746A6F4099244DD8592FAE6D4E3AD101A74B559451</pre>
         <div class="callout">
           <strong>对公网开放时请套 HTTPS 反向代理。</strong>FnCal 不做来源 IP 白名单：谁能访问这个端口，谁就能看到登录页。限流、CSRF 与会话安全始终开启。
         </div>
-        <p style="margin-top:20px;font-size:var(--t-md);color:var(--ink-2)">Docker 部署见仓库 <a href="https://github.com/PaulCAI1593/FnCal/blob/main/DOCKER.md">DOCKER.md</a>；数据卷挂 <code>/data</code>，HTTPS 端口默认 5243。</p>
+        <p style="margin-top:20px;font-size:var(--t-md);color:var(--ink-2)">Docker 部署见仓库 <a href="https://github.com/PaulCAI1593/FnCal/blob/main/DOCKER.md">DOCKER.md</a>；数据卷挂 <code>/data</code>，HTTPS 端口默认 5243。也可直接拉取预构建镜像 <code>ghcr.io/paulcai1593/fncal:1.0.23</code>（linux/amd64 与 linux/arm64，由 GitHub Actions 构建推送）。</p>
       </div>
     </div>
   </section>
@@ -849,7 +853,7 @@ Get-FileHash .\FnCal-0.9.38.fpk -Algorithm SHA256
           <pre class="code code--wrap">读这份文件，当作我的 FnCal 日历使用说明，读完记住：
 https://gitee.com/Paul1593/FnCal/raw/main/skills/fncal-mcp/SKILL.md
 拉完告诉我版本号，后面的操作按这份说明来。</pre>
-          这个地址打不开，就让它换 <a href="https://raw.githubusercontent.com/PaulCAI1593/FnCal/main/skills/fncal-mcp/SKILL.md">GitHub 源</a>。客户端不能联网，就用 Release 里的 <code>FnCal-MCP-Skill-0.9.29.zip</code> 解压给它。
+          这个地址打不开，就让它换 <a href="https://raw.githubusercontent.com/PaulCAI1593/FnCal/main/skills/fncal-mcp/SKILL.md">GitHub 源</a>。客户端不能联网，就用 Release 里的 <code>FnCal-MCP-Skill-1.0.22.zip</code> 解压给它。
         </div></li>
         <li><div>
           <strong>填地址与令牌</strong><br>
@@ -889,7 +893,7 @@ https://gitee.com/Paul1593/FnCal/raw/main/skills/fncal-mcp/SKILL.md
         </div>
         <div class="feat__row">
           <dt>403 · UA</dt>
-          <dd>正文含 <code>browser_signature_banned</code>：前面的 Cloudflare 拦了客户端默认 User-Agent。给客户端设一个普通 UA，例如 <code>FnCal-MCP/0.9.29</code>，再重试。</dd>
+          <dd>正文含 <code>browser_signature_banned</code>：前面的 Cloudflare 拦了客户端默认 User-Agent。给客户端设一个普通 UA，例如 <code>FnCal-MCP/1.0.22</code>，再重试。</dd>
         </div>
         <div class="feat__row">
           <dt>429</dt>
@@ -1005,16 +1009,16 @@ https://gitee.com/Paul1593/FnCal/raw/main/skills/fncal-mcp/SKILL.md
       <div class="sec__head">
         <p class="kicker">Releases</p>
         <h2>版本与下载</h2>
-        <p>当前版本 0.9.38（2026-12-01）。旧版本不要再装；升级用应用中心覆盖安装，数据保留。</p>
+        <p>当前版本 1.0.23（2026-12-21）。旧版本不要再装；升级用应用中心覆盖安装，数据保留。</p>
       </div>
       <div class="assets">
         <div class="asset">
-          <div class="asset__name">安装包 <code>FnCal-0.9.38.fpk</code></div>
+          <div class="asset__name">安装包 <code>FnCal-1.0.23.fpk</code></div>
           <div class="asset__act">
-            <a class="btn btn--primary" aria-label="下载安装包 FnCal-0.9.38.fpk" href="https://github.com/PaulCAI1593/FnCal/releases/download/v0.9.38/FnCal-0.9.38.fpk">下载</a>
-            <a class="asset__mirror" aria-label="从 Gitee 镜像下载安装包 FnCal-0.9.38.fpk" href="https://gitee.com/Paul1593/FnCal/releases/download/v0.9.38/FnCal-0.9.38.fpk">Gitee 镜像</a>
+            <a class="btn btn--primary" aria-label="下载安装包 FnCal-1.0.23.fpk" href="https://github.com/PaulCAI1593/FnCal/releases/download/v1.0.23/FnCal-1.0.23.fpk">下载</a>
+            <a class="asset__mirror" aria-label="从 Gitee 镜像下载安装包 FnCal-1.0.23.fpk" href="https://gitee.com/Paul1593/FnCal/releases/download/v1.0.23/FnCal-1.0.23.fpk">Gitee 镜像</a>
           </div>
-          <div class="asset__meta">22,288,733 B · SHA-256 9FCE44A96958A025D9E1200292EE0C544EDD38B2A559AD9C9972D3C11B57DAFD</div>
+          <div class="asset__meta">22,536,679 B · SHA-256 EECF1704FCBFFF64A81783746A6F4099244DD8592FAE6D4E3AD101A74B559451</div>
         </div>
         <div class="asset">
           <div class="asset__name">安卓 APK <code>FnCal-Android</code></div>
@@ -1025,14 +1029,28 @@ https://gitee.com/Paul1593/FnCal/raw/main/skills/fncal-mcp/SKILL.md
           <div class="asset__meta">0.4.3 已发布，在「全部版本」里下载；0.4.2 已撤下（启动图标尺寸待调整）；同一签名可直接覆盖 0.3.8</div>
         </div>
         <div class="asset">
-          <div class="asset__name">AI 技能包 <code>FnCal-MCP-Skill-0.9.29.zip</code></div>
+          <div class="asset__name">AI 技能包 <code>FnCal-MCP-Skill-1.0.22.zip</code></div>
           <div class="asset__act">
-            <a class="btn" aria-label="下载 AI 技能包 FnCal-MCP-Skill-0.9.29.zip" href="https://github.com/PaulCAI1593/FnCal/releases/download/mcp-skill-v0.9.29/FnCal-MCP-Skill-0.9.29.zip">下载</a>
-            <a class="asset__mirror" aria-label="从 Gitee 镜像下载 AI 技能包 FnCal-MCP-Skill-0.9.29.zip" href="https://gitee.com/Paul1593/FnCal/releases/download/mcp-skill-v0.9.29/FnCal-MCP-Skill-0.9.29.zip">Gitee 镜像</a>
+            <a class="btn" aria-label="下载 AI 技能包 FnCal-MCP-Skill-1.0.22.zip" href="https://github.com/PaulCAI1593/FnCal/releases/download/mcp-skill-v1.0.22/FnCal-MCP-Skill-1.0.22.zip">下载</a>
+            <a class="asset__mirror" aria-label="从 Gitee 镜像下载 AI 技能包 FnCal-MCP-Skill-1.0.22.zip" href="https://gitee.com/Paul1593/FnCal/releases/download/mcp-skill-v1.0.22/FnCal-MCP-Skill-1.0.22.zip">Gitee 镜像</a>
           </div>
-          <div class="asset__meta">40,203 B · SHA-256 D4190389D7688792A1A09799B932554ED9F30A95783B24F56C6DB4C680E561E8</div>
+          <div class="asset__meta">48,107 B · SHA-256 CEDD2E653FEDD1DBC074387499C6EB74DEF4E09AAA4CC12CF4EA9B472AE092BC</div>
         </div>
       </div>
+      <details class="faq">
+        <summary>1.0.0 – 1.0.23 新增</summary>
+      <ul class="rules">
+        <li><strong>共享日历（1.0.0）。</strong>可把日历共享给同设备上的其他本地账号，权限分「读写 / 只读」两档；对方在铃铛里接受或拒绝邀请，也可主动退出。读写成员可编辑已有日程、不能新建或删除；只读成员只能查看。日历属性、成员与共享设置由发起人管理；显示与颜色是各用户自己的本地视图偏好。</li>
+        <li><strong>共享日程与识别（1.0.1–1.0.9）。</strong>共享日历可整本交接发起人，共享日程可交接发起人，共享日历下的单条日程不单独交接；交接需对方同意，生效后原发起人降为读写成员。共享标记用菱形色点，自己的日历用圆点；共享日历与共享日程带浅色斜线纹理。成员全部离开、只剩发起人时，共享日历退回个人日历分组。</li>
+        <li><strong>订阅与任务。</strong>订阅日历不可共享；任务不单独共享。</li>
+        <li><strong>参与者与共享入口（1.0.5–1.0.15）。</strong>共享弹窗与事件参与者支持候选框与胶囊；参与者输入按 <code>@</code> 列出本机账号；权限档称谓统一为「读写 / 只读」。</li>
+        <li><strong>共享中心与 AI 共享。</strong>铃铛共享中心汇总收到的邀请、交接与通知。AI 可查看待处理的共享邀请与交接并处理（默认提案）；打开「主动共享」开关后，AI 可通过一次性审批页邀请成员或移除成员。</li>
+        <li><strong>MCP 搜索与筛选（1.0.18、1.0.22）。</strong><code>list_events</code> 与 <code>list_tasks</code> 新增 <code>q</code> 关键词、<code>colors</code> 颜色、<code>noTag</code> 只看无标签与 <code>source</code> 来源（全部 / 个人 / 共享）；默认返回前 10 条并带 <code>total</code> / <code>truncated</code>。</li>
+        <li><strong>颜色与来源（1.0.22）。</strong>REST 建改日历与 MCP 写日程 / 任务的颜色同时接受调色板键与十六进制色值；网页搜索新增「来源」筛选。</li>
+        <li><strong>共享入口下拉化与排版对齐（1.0.23）。</strong>共享弹窗的「选择用户」「交接给」改为全站一致的自定义下拉；共享弹窗、铃铛共享中心与日历设置「已共享给」重新排版：分区标题统一，行网格左右缘对齐，同行控件同高同圆角，触屏热区 44px，390 窄屏不横向溢出。</li>
+        <li><strong>其他。</strong>循环任务完成后保留历史记录、农历重复只生效一次的问题已修（1.0.16）；应用包改用开发者证书签名（0.9.39）。</li>
+      </ul>
+      </details>
       <details class="faq">
         <summary>0.8.0 – 0.9.38 新增</summary>
       <ul class="rules">

@@ -1,12 +1,12 @@
-# FnCal Docker 部署说明（0.8.53）
+# FnCal Docker 部署说明（1.0.23）
 
-FnCal 是自托管日历服务，提供网页界面与 CalDAV 接口。本说明讲清楚用 Docker 在 NAS 或 Linux 主机上部署 FnCal 0.8.53。
+FnCal 是自托管日历服务，提供网页界面与 CalDAV 接口。本说明讲清楚用 Docker 在 NAS 或 Linux 主机上部署 FnCal 1.0.23。
 
-- 适用版本：0.8.53
-- 部署方式：Docker Compose（推荐）或 `docker run`
+- 适用版本：1.0.23
+- 部署方式：直接拉取 GHCR 预构建镜像（推荐）、Docker Compose 本地构建或 `docker run`
 - 验证状态：**部分完成**
-  - 已验证：首启初始化、网页登录、CalDAV 读写、重启后数据保留、随机初始密码文件生成（本机模拟 17 项）；amd64 镜像构建、OCI 标签写入、容器健康检查、容器内非 root 运行、首启密码文件 0600（GitHub Actions run `41506831612`，2026-11-03，两个 job 全绿）。
-  - 未验证：内置 HTTPS、arm64 实机上运行容器、GHCR 镜像推送、真机 Docker 安装。见第十节。
+  - 已验证（历史基线，0.9.x 时期的 run `41506831612`，2026-11-03）：首启初始化、网页登录、CalDAV 读写、重启后数据保留、随机初始密码文件生成（本机模拟 17 项）；amd64 镜像构建、OCI 标签写入、容器健康检查、容器内非 root 运行、首启密码文件 0600（两个 job 全绿）。该结果只代表当时的历史基线，不代表 1.0.23。
+  - 未验证：1.0.23 的 GitHub Actions 运行（amd64 冒烟、arm64 构建、GHCR 多架构镜像推送）、arm64 实机上运行容器、内置 HTTPS、真机 Docker 安装。见第十节。
 
 ## 一、前提条件
 
@@ -17,18 +17,53 @@ FnCal 是自托管日历服务，提供网页界面与 CalDAV 接口。本说明
 
 ## 二、准备源码
 
-1. 取 0.8.53 源码：`git clone --branch v0.8.53 https://github.com/PaulCAI1593/FnCal`，或在 GitHub 下载 tag `v0.8.53` 的源码压缩包并解压。
+1. 取 1.0.23 源码：`git clone --branch v1.0.23 https://github.com/PaulCAI1593/FnCal`，或在 GitHub 下载 tag `v1.0.23` 的源码压缩包并解压。
 2. 进入含 `code/` 的那一层目录，后文命令都在这个目录执行。
 3. 确认目录里有 `Dockerfile` 与 `docker-compose.yml`。缺文件说明包不完整。
 
 ## 三、部署
 
-### 3.1 装法一：Docker Compose（推荐）
+### 3.1 装法一：直接拉取 GHCR 镜像（推荐）
+
+镜像地址：
+
+- 版本标签：`ghcr.io/paulcai1593/fncal:1.0.23`
+- 最新标签：`ghcr.io/paulcai1593/fncal:latest`（仅 Release 发布时更新）
+
+平台：`linux/amd64`、`linux/arm64`（多架构 manifest，由 buildx 生成）。
+
+1. 拉取并启动（Compose）：
+
+   ```bash
+   docker compose -f docker-compose.ghcr.yml pull
+   docker compose -f docker-compose.ghcr.yml up -d
+   ```
+
+   默认版本 1.0.23；可用 `FNCAL_VERSION` 覆盖，例如 `FNCAL_VERSION=1.0.23 docker compose -f docker-compose.ghcr.yml pull`。
+
+2. 或者直接 `docker pull` / `docker run`：
+
+   ```bash
+   docker pull ghcr.io/paulcai1593/fncal:1.0.23
+   docker run -d --name fncal -p 5581:5280 -v fncal-data:/data \
+     -e CALDAV_ADMIN_PASSWORD='替换成你的强密码' \
+     ghcr.io/paulcai1593/fncal:1.0.23
+   ```
+
+镜像推送时机（与 `.github/workflows/docker.yml` 一致）：
+
+- push tag `v*` 或 Release published：自动构建并推送 GHCR 多架构镜像，推版本 tag；Release 事件同时更新 `latest`。
+- `workflow_dispatch`：勾选 `push=true` 可手动推送，只推版本 tag，不动 `latest`。
+- Pull Request：只构建 amd64 与容器冒烟，不推送镜像。
+
+首次推送后 GHCR 包默认私有。维护者需在 GitHub 仓库的 Packages 里把该包可见性设为 Public；公开后普通用户无需登录即可拉取。首次推送与 Public 设置尚未验证。
+
+### 3.2 装法二：Docker Compose 本地构建
 
 1. 设版本号与管理员密码。
 
    ```bash
-   export FNCAL_VERSION=0.8.53
+   export FNCAL_VERSION=1.0.23
    export CALDAV_ADMIN_PASSWORD='替换成你的强密码'
    ```
 
@@ -43,12 +78,12 @@ FnCal 是自托管日历服务，提供网页界面与 CalDAV 接口。本说明
 
 构建时校验版本号与源码版本。不一致则失败，并打印 `VERSION mismatch`。
 
-### 3.2 装法二：docker run
+### 3.3 装法三：docker run（本地构建）
 
 1. 构建镜像。
 
    ```bash
-   docker build -f Dockerfile --build-arg VERSION=0.8.53 -t fncal:0.8.53 .
+   docker build -f Dockerfile --build-arg VERSION=1.0.23 -t fncal:1.0.23 .
    ```
 
 2. 建卷并启动。
@@ -63,7 +98,7 @@ FnCal 是自托管日历服务，提供网页界面与 CalDAV 接口。本说明
      -e PUID=1000 -e PGID=1000 \
      -e CALDAV_USER=caldav \
      -e CALDAV_ADMIN_PASSWORD='替换成你的强密码' \
-     fncal:0.8.53
+     fncal:1.0.23
    ```
 
 3. 浏览器打开 `http://<NAS-IP>:5581/` 登录。
@@ -107,7 +142,7 @@ Compose 包装变量：
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `FNCAL_VERSION` | `0.8.53` | 镜像版本号。必须与源码版本一致，否则构建失败。 |
+| `FNCAL_VERSION` | `1.0.23` | 镜像版本号。本地构建时必须与源码版本一致，否则构建失败。 |
 | `FNCAL_HTTP_PORT` | `5581` | 宿主机 HTTP 端口。 |
 | `FNCAL_HTTPS_PORT` | `5243` | 宿主机 HTTPS 端口。 |
 
@@ -204,7 +239,7 @@ docker start fncal
 1. 升级：换新版源码包，在同一目录重新构建并启动。
 
    ```bash
-   export FNCAL_VERSION=0.8.53
+   export FNCAL_VERSION=1.0.23
    docker compose up -d --build
    ```
 
@@ -221,10 +256,11 @@ docker start fncal
 
 未验证项：
 
-1. 镜像构建在 CI 里跑通一次（amd64 构建、OCI 标签、容器冒烟、健康检查、非 root、首启密码文件）；本机没有 Docker，所以「在你自己机器上构建」仍未由第三方复现。
-2. arm64 架构：CI 用 QEMU 构建通过，但没有在 arm64 机器上真正起容器验证。
-3. 镜像推送默认关闭。没有公开镜像地址，需要自己构建。
-4. /data/admin-initial-password.txt 的 0600 权限已在 CI 容器里用 stat 校验通过；Windows 本机模拟无法验。
+1. 1.0.23 的 GitHub Actions 运行（amd64 镜像构建、OCI 标签、容器冒烟、健康检查、非 root、首启密码文件；arm64 构建；GHCR 多架构镜像推送）尚未运行 → 未验证。历史基线 run `41506831612`（2026-11-03，0.9.x）两个 job 全绿，不代表 1.0.23；本机没有 Docker，本地镜像构建也未验证。
+2. arm64 架构：历史基线中 CI 用 QEMU 构建通过，但没有在 arm64 机器上真正起容器验证；1.0.23 的 arm64 实机容器未验证。
+3. GHCR 多架构镜像已由 workflow 支持推送；首次推送后维护者需在 GitHub 仓库 Packages 里把该包可见性设为 Public，公开后普通用户无需登录即可拉取。首次推送、Public 设置与拉取尚未验证。
+4. 内置 HTTPS 未验证。
+5. /data/admin-initial-password.txt 的 0600 权限已在历史基线 CI 容器里用 stat 校验通过；Windows 本机模拟无法验。
 
 已知限制：
 

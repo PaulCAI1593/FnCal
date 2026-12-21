@@ -23,11 +23,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0929-r40-mcp-grants-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0929-r40-mcp-grants');
 const ROOT_A = path.join(TMP, 'vol-a');
 const ROOT_B = path.join(TMP, 'vol-b');
 fs.rmSync(TMP, { recursive: true, force: true });

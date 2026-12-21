@@ -219,7 +219,8 @@ export function createSecurityApi({ accounts, auth, security, audit = null, logg
           to: url.searchParams.get('to') || '',
           limit: url.searchParams.get('limit') || 200,
         });
-        return json(res, 200, { ok: true, records }), true;
+        // 1.0.22（E6）：同时回 entries 与 records，内容相同，兼容按 entries 读取的调用方。
+        return json(res, 200, { ok: true, records, entries: records }), true;
       }
 
       // 手动解锁

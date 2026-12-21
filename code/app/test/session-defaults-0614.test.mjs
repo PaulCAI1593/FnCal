@@ -16,8 +16,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createSecurityStore, normalizeSecurity } from '../security/config.mjs';
 import { createSecurityService } from '../security/service.mjs';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0614-session-${process.pid}`);
+const TMP = testTmp('tmp-0614-session');
 fs.mkdirSync(TMP, { recursive: true });
 
 const silentLogger = { info() {}, warn() {}, error() {}, log() {} };

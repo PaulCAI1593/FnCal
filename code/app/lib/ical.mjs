@@ -35,6 +35,7 @@ import {
   vtimezoneLines,
   wallDigits,
 } from './vtimezone.mjs';
+import { COLOR_HEX_RE, COLOR_PALETTE_KEYS, normalColorValue } from './colors.mjs';
 
 const MODULE_BASE = new URL('../vendor/ical/', import.meta.url);
 
@@ -877,6 +878,10 @@ function propertyLines(record, titleFallback = '') {
       push(`ATTENDEE${cn};PARTSTAT=${partstat};ROLE=REQ-PARTICIPANT;RSVP=TRUE`, `mailto:${guest.email}`);
     }
   }
+  // 1.0.19（A2/R3）：本地账号发起人（uid / 名称）与无 email 的本地账号参与人。
+  // 外部客户端会原样保留 X- 属性；读回见 organizerUidOf / localGuestsOf。
+  for (const [name, value] of organizerIdLines(record)) push(name, value);
+  for (const [name, value] of localGuestLines(record)) push(name, value);
   if (Number.isFinite(record.createdAt)) push('CREATED', utcDigits(record.createdAt));
   if (Number.isFinite(record.updatedAt)) push('LAST-MODIFIED', utcDigits(record.updatedAt));
   void titleFallback;
@@ -906,7 +911,7 @@ function alarmLines(record) {
 }
 
 /** RRULE from a store.js recurrence rule (or the preserved raw rule). */
-function rruleText(record) {
+export function rruleText(record) {
   if (record.rruleRaw) return String(record.rruleRaw).trim();
   const rule = record.recurrence;
   if (!rule || !rule.freq) return '';
@@ -1310,20 +1315,8 @@ function recordAllDay(event) {
  * `dataset.color === color` 比对键名（`web/src/js/modal.js` 的 `syncSwatches`）。
  */
 const COLOR_PROP = 'X-FNCAL-COLOR';
-const COLOR_HEX_RE = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
-// 与 `web/src/js/colors.js` 的 EVENT_COLORS 一一对应，两边改动必须同步。
-const COLOR_PALETTE_KEYS = new Set([
-  'blue', 'indigo', 'violet', 'pink', 'red', 'orange', 'green', 'teal', 'graphite',
-]);
-
-function normalColorValue(raw) {
-  if (typeof raw !== 'string') return '';
-  const value = raw.trim();
-  // HEX 统一大写、键名统一小写；其它一律空串（= 没有手动色）。
-  if (COLOR_HEX_RE.test(value)) return value.toUpperCase();
-  const key = value.toLowerCase();
-  return COLOR_PALETTE_KEYS.has(key) ? key : '';
-}
+// 1.0.22（E4）：颜色表与 normalColorValue 从 `colors.mjs` 导入（唯一权威表，与
+// `web/src/js/colors.js` 一一对应）；这里保留 `COLOR_HEX_RE`/`COLOR_PALETTE_KEYS` 同名引用。
 
 /** 写出端：只有 `colorOverride === true` 且颜色合法才返回值，否则空串。 */
 function colorOfRecord(record) {
@@ -1374,6 +1367,83 @@ function createdByOf(block) {
     username: unescapeIcsText(String((name || {}).value || '').trim()),
     displayName: unescapeIcsText(String((display || {}).value || '').trim()),
   };
+}
+
+/**
+ * 1.0.19（A2 / R3）：本地账号发起人与无 email 的本地账号参与人。
+ *
+ * 写出：发起人 `X-FNCAL-ORGANIZER-UID` / `-NAME`；参与人
+ * `X-FNCAL-PARTICIPANT;UID=..;ROLE=write|read;STATUS=<guest.status>:<显示名>`。
+ * 没有这些属性的旧数据仍按「仅记录」处理（没有 uid 就不是本地账号）。
+ */
+const PARTICIPANT_PROP = 'X-FNCAL-PARTICIPANT';
+const ORGANIZER_UID_PROP = 'X-FNCAL-ORGANIZER-UID';
+const ORGANIZER_NAME_PROP = 'X-FNCAL-ORGANIZER-NAME';
+const LOCAL_GUEST_STATUS = new Set(['needs-action', 'accepted', 'declined', 'tentative']);
+
+/** 属性参数值：去引号与控制字符；空值给空串。 */
+function icsParamValue(raw) {
+  const s = String(raw == null ? '' : raw).replace(/["\u0000-\u001f\u007f]/g, ' ').trim();
+  return s ? `"${s}"` : '';
+}
+
+function organizerIdLines(record) {
+  const org = record && record.organizer;
+  if (!org || typeof org !== 'object') return [];
+  const uid = String(org.uid || '').trim();
+  if (!uid) return [];
+  const name = String(org.name || '').trim();
+  const out = [[ORGANIZER_UID_PROP, escapeIcsText(uid)]];
+  if (name) out.push([ORGANIZER_NAME_PROP, escapeIcsText(name)]);
+  return out;
+}
+
+function localGuestLines(record) {
+  const out = [];
+  for (const g of (Array.isArray(record && record.guests) ? record.guests : [])) {
+    if (!g || g.email) continue;
+    const uid = String(g.uid || '').trim();
+    const name = String(g.name || '').trim();
+    if (!uid && !name) continue;
+    const role = g.role === 'read' ? 'read' : 'write';
+    const rawStatus = String(g.status || 'needs-action');
+    const status = LOCAL_GUEST_STATUS.has(rawStatus) ? rawStatus : 'needs-action';
+    out.push([
+      `${PARTICIPANT_PROP};UID=${icsParamValue(uid)};ROLE=${role};STATUS=${status}`,
+      escapeIcsText(name),
+    ]);
+  }
+  return out;
+}
+
+function organizerUidOf(block) {
+  if (!block) return '';
+  const prop = propNamed(block, ORGANIZER_UID_PROP);
+  return prop ? unescapeIcsText(String(prop.value || '').trim()) : '';
+}
+
+function organizerNamePropOf(block) {
+  if (!block) return '';
+  const prop = propNamed(block, ORGANIZER_NAME_PROP);
+  return prop ? unescapeIcsText(String(prop.value || '').trim()) : '';
+}
+
+function localGuestsOf(block) {
+  const out = [];
+  if (!block) return out;
+  for (const prop of propsNamed(block, PARTICIPANT_PROP)) {
+    const params = prop.params || {};
+    const uid = String(params.UID || '').trim();
+    const name = unescapeIcsText(String(prop.value || '').trim());
+    if (!uid && !name) continue;
+    const role = String(params.ROLE || 'write').toLowerCase() === 'read' ? 'read' : 'write';
+    const rawStatus = String(params.STATUS || 'needs-action').toLowerCase();
+    const status = LOCAL_GUEST_STATUS.has(rawStatus) ? rawStatus : 'needs-action';
+    const guest = { email: '', name, status, role };
+    if (uid) guest.uid = uid;
+    out.push(guest);
+  }
+  return out;
 }
 
 /** 0.7.0：本机标签 id（`X-FNCAL-TAG`），没有就返回空串。 */
@@ -1455,6 +1525,16 @@ export async function eventFromIcs(text) {
       || Date.now(),
     updatedAt: parseIcsDate((propNamed(masterBlock || {}, 'LAST-MODIFIED') || {}).value) || Date.now(),
   };
+  // 1.0.19（A2/R3）：本地账号发起人与无 email 参与人从 X- 属性读回。
+  const orgUid = organizerUidOf(masterBlock);
+  if (orgUid) {
+    const orgName = organizerNamePropOf(masterBlock);
+    const merged = { ...(model.organizer || {}), uid: orgUid };
+    if (!merged.name && orgName) merged.name = orgName;
+    model.organizer = merged;
+  }
+  const localGuests = localGuestsOf(masterBlock);
+  if (localGuests.length) model.guests = [...(model.guests || []), ...localGuests];
   if (allDay) {
     // 0.4.12：读入也统一成 8 位，旧数据/外部 ICS 的 `2026-11-21` 不会再流进写出端。
     model.startDate = (startInfo && startInfo.kind === 'DATE' ? compactDate(startInfo.raw) : '')

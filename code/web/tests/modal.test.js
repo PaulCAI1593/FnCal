@@ -19,6 +19,17 @@ function makeStore(overrides = {}) {
 
 const $ = (sel) => document.querySelector('.modal-scrim ' + sel);
 const fire = (node, type) => node.dispatchEvent(new Event(type, { bubbles: true }));
+/** 1.0.11：账号胶囊的删除在三角菜单里，点开菜单再点「移除参与者」。 */
+const removeGuestByMenu = (name) => {
+  const chip = [...document.querySelectorAll('.guest-chip')].find((c) =>
+    c.textContent.includes(name),
+  );
+  chip.querySelector('.guest-chip__menu').click();
+  const item = [...document.querySelectorAll('.ctx-menu__item')].find(
+    (b) => b.textContent.trim() === '移除参与者',
+  );
+  item.click();
+};
 /** The "HH:MM" a time field holds (its text box shows the formatted time). */
 const timeOf = (input) => input.closest('.time-field').dataset.value;
 
@@ -962,7 +973,10 @@ describe('event modal — guests & RSVP', () => {
     document.body.innerHTML = '';
   });
 
-  it('editor adds guests on Enter and blocks save on invalid text', () => {
+  it('editor adds guests on Enter and blocks save on invalid text', async () => {
+    // 2026-12-06：共享日历里普通名字也算参与者（灰胶囊），所以这条「非法文本拦保存」
+    // 的用例改用个人日历，口径才对得上。
+    store.getCalendar = () => ({ id: 'default', displayName: '我的日历', color: 'blue', type: 'vevent' });
     let saved = null;
     store.saveEvent = async (e) => {
       saved = e;
@@ -972,6 +986,8 @@ describe('event modal — guests & RSVP', () => {
     const input = $('input[aria-label="添加参与者"]');
     input.value = 'ada@x.com';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    // 1.0.7：组织者（自己）是补在参与者之前的异步一步，保存前要等它落地。
+    await tick();
     expect($('.guests').textContent).toContain('ada@x.com');
 
     // Invalid leftover text blocks the save and marks the field.
@@ -1004,13 +1020,13 @@ describe('event modal — guests & RSVP', () => {
     input.value = 'ada@x.com';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await tick(); // the self-add is chained behind the email lookup
-    const rows = [...document.querySelectorAll('.guests__row')];
+    const rows = [...document.querySelectorAll('.guest-chip')];
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain('nj@example.com');
     expect(rows[0].textContent).toContain('组织者');
 
     // Taking myself off sticks: later adds (and the save) must not re-add me.
-    $('[aria-label="移除 nj@example.com"]').click();
+    removeGuestByMenu('nj@example.com');
     input.value = 'bob@x.com';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await tick();
@@ -1027,17 +1043,19 @@ describe('event modal — guests & RSVP', () => {
   });
 
   it('editor removes a guest row', () => {
-    modal.openEdit(invite());
-    expect($('.guests').textContent).toContain('nj@example.com');
-    $('[aria-label="移除 nj@example.com"]').click();
-    expect($('.guests').textContent).not.toContain('nj@example.com');
+    // 1.0.19 G4：只有发起人能移除参与者；这里以发起人 nj 的身份编辑。
+    modal.openEdit({ ...invite(), organizer: { email: 'nj@example.com' } });
+    expect($('.guests').textContent).toContain('jane@corp.com');
+    // 1.0.11：账号胶囊的删除移到三角菜单里（转让发起人 / 权限设置 / 删除）。
+    removeGuestByMenu('jane@corp.com');
+    expect($('.guests').textContent).not.toContain('jane@corp.com');
   });
 
   it('card lists guests with a summary and tags the organizer', () => {
     modal.openView(invite());
     const card = $('.modal--view');
     expect(card.textContent).toContain('2 位参与者');
-    expect(card.textContent).toContain('1 人已接受，1 人待回复');
+    expect(card.textContent).toContain('1 人已接受，1 人待确认');
     expect(card.textContent).toContain('组织者');
     expect(card.querySelectorAll('.view__guest').length).toBe(2);
   });

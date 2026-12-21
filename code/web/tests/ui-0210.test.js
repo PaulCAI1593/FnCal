@@ -244,13 +244,17 @@ describe('1-15 跨周延续箭头（0.2.11 C2 起只在行首/行尾）', () => 
     const cont = rule(viewsCss, '.chip__cont');
     expect(cont).toContain('opacity: 0.92');
     expect(cont).toContain('var(--ev-fg');
-    expect(cont).toContain('top: 50%');
+    // 1.0.8（用户 2026-12-06「< > 上下居中」）：垂直不再用 top:50% + translateY(-50%)，
+    // 改成贴满段高（top:0 / bottom:0）+ flex 居中——段高 26 或 44 都在正中。
+    expect(cont).toContain('top: 0');
+    expect(cont).toContain('bottom: 0');
+    expect(cont).toContain('align-items: center');
     // 水平不居中：被截断的一侧贴边，字形朝条外（继续方向）。
     // 0.2.18（C4）：方向由 JS 发的 chevron 图标决定（行首 chevron-left、行末
     // chevron-right），CSS 不再用 scaleX(-1) 翻转。
-    expect(rule(viewsCss, '.chip__cont--before')).toMatch(/left: 3px[\s\S]*translateY\(-50%\)/);
+    expect(rule(viewsCss, '.chip__cont--before')).toMatch(/left: 3px/);
     expect(rule(viewsCss, '.chip__cont--before')).not.toContain('scaleX(-1)');
-    expect(rule(viewsCss, '.chip__cont--after')).toMatch(/right: 3px[\s\S]*translateY\(-50%\)/);
+    expect(rule(viewsCss, '.chip__cont--after')).toMatch(/right: 3px/);
     expect(rule(viewsCss, '.chip__cont--after')).not.toContain('scaleX(-1)');
     // 数值断言：图标中心 = 段中心（centeredBox 与 CSS 两者一致）
     const ends = segmentEnds({

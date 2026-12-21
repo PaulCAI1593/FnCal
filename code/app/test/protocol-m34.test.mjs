@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -67,7 +68,7 @@ async function startServer(port, extraEnv = {}) {
       ...process.env,
       CALDAV_PORT: String(port),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR, String(port)),
+      TRIM_PKGVAR: path.join(testTmp(VAR_DIR), String(port)),
       CALDAV_USER: 'admin',
       CALDAV_ADMIN_PASSWORD: 'M34-Pass-123',
       CALDAV_AUTH: 'on',
@@ -93,7 +94,7 @@ function vevent({ uid, start, end, summary = 'event', extra = [] }) {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
+  await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true });
   const BASE = await startServer(PORT);
   const cal = `m34-${Date.now().toString(36)}`;
   const dav = `/calendars/admin/${cal}/`;
@@ -251,7 +252,7 @@ async function main() {
   } finally {
     for (const child of children.splice(0)) child.kill();
     await new Promise((resolve) => setTimeout(resolve, 400));
-    await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true }).catch(() => {});
+    await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true }).catch(() => {});
   }
 
   const passed = results.length - failures;

@@ -68,6 +68,9 @@ function manualColorValue(ev) {
   return normalColorValue(ev.color);
 }
 
+// 1.0.19（A2 / R3）：本地账号参与人的状态词（与 store.js 的 guest.status 同一套）。
+const LOCAL_GUEST_STATUS = new Set(['needs-action', 'accepted', 'declined', 'tentative']);
+
 // RSVP participation status, app <-> RFC 5545 PARTSTAT.
 const PARTSTAT_OUT = {
   accepted: 'ACCEPTED',
@@ -252,6 +255,23 @@ function emitVevent(lines, ev, { uid, stamp, tzid, sequence, status, alarms, rec
     if (!g || !g.email) continue;
     lines.push(
       `ATTENDEE${cnParam(g.name)};PARTSTAT=${PARTSTAT_OUT[g.status] || 'NEEDS-ACTION'};RSVP=TRUE:mailto:${g.email}`,
+    );
+  }
+  // 1.0.19（A2 / R3）：本地账号发起人（uid / 名称）与无 email 的本地账号参与人。
+  // 服务端 `app/lib/ical.mjs` 写同名属性，读回见 blockToEvent。
+  if (ev.organizer && ev.organizer.uid) {
+    lines.push(`X-FNCAL-ORGANIZER-UID:${escapeText(ev.organizer.uid)}`);
+    if (ev.organizer.name) lines.push(`X-FNCAL-ORGANIZER-NAME:${escapeText(ev.organizer.name)}`);
+  }
+  for (const g of ev.guests || []) {
+    if (!g || g.email) continue;
+    const name = typeof g.name === 'string' ? g.name.trim() : '';
+    const uid = typeof g.uid === 'string' ? g.uid.trim() : '';
+    if (!uid && !name) continue;
+    const role = g.role === 'read' ? 'read' : 'write';
+    const status = LOCAL_GUEST_STATUS.has(g.status) ? g.status : 'needs-action';
+    lines.push(
+      `X-FNCAL-PARTICIPANT;UID=${quotedParam(uid)};ROLE=${role};STATUS=${status}:${escapeText(name)}`,
     );
   }
 
@@ -718,6 +738,27 @@ function blockToEvent(b) {
     }
     if (guests.length) ev.guests = guests;
   }
+  // 1.0.19（A2 / R3）：本地账号发起人与无 email 参与人读回。
+  const orgUid = valueOf(b, 'X-FNCAL-ORGANIZER-UID');
+  if (orgUid) {
+    const orgName = valueOf(b, 'X-FNCAL-ORGANIZER-NAME');
+    ev.organizer = { ...(ev.organizer || {}), uid: unescapeText(orgUid.trim()) };
+    if (!ev.organizer.name && orgName) ev.organizer.name = unescapeText(orgName.trim());
+  }
+  const localGuests = propsOf(b, 'X-FNCAL-PARTICIPANT')
+    .map((p) => {
+      const uid = (paramOf(p.params, 'UID') || '').trim();
+      const name = unescapeText(String(p.value || '').trim());
+      if (!uid && !name) return null;
+      const role = (paramOf(p.params, 'ROLE') || '').toLowerCase() === 'read' ? 'read' : 'write';
+      const rawStatus = (paramOf(p.params, 'STATUS') || '').toLowerCase();
+      const status = LOCAL_GUEST_STATUS.has(rawStatus) ? rawStatus : 'needs-action';
+      const guest = { email: '', name, status, role };
+      if (uid) guest.uid = uid;
+      return guest;
+    })
+    .filter(Boolean);
+  if (localGuests.length) ev.guests = [...(ev.guests || []), ...localGuests];
 
   const reminders = remindersFromAlarms(b.alarms);
   if (reminders.length) ev.reminders = reminders;
@@ -1176,6 +1217,12 @@ function cnParam(name) {
   const n =
     typeof name === 'string' ? name.replace(/["\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
   return n ? `;CN="${n}"` : '';
+}
+
+/** 1.0.19（A2 / R3）：`X-FNCAL-PARTICIPANT` 的参数值（引号包裹；去引号与控制字符）。 */
+function quotedParam(value) {
+  const s = typeof value === 'string' ? value.replace(/["\u0000-\u001f\u007f]/g, ' ').trim() : '';
+  return s ? `"${s}"` : '';
 }
 
 /**

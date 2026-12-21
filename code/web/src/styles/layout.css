@@ -488,6 +488,49 @@
   background: var(--text-on-accent);
 }
 
+/* 1.0.8（用户 2026-12-06）：共享日历在迷你月历里用**菱形**标记，与自有日历的圆点区分。
+   单日菱形与跨天菱形点线共用一份尺寸（lib/segment.js 的 MINI_LINE_DIAMOND，4px）。
+   判定来自 .is-shared-event / .mini__run--shared，两者都由 isSharedCalendar() 给出。 */
+.mini__cell.is-shared-event.has-events::after {
+  width: 4px;
+  height: 4px;
+  bottom: 2px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+/* 跨天点线：圆点换成同尺寸菱形。径向渐变画不出菱形，改用 SVG 菱形遮罩给 run 的
+   底色（--mini-line-color）开孔；遮罩周期与 background-size 同一个表达式，
+   所以点距与相位跟圆点版完全一致。xMinYMid = 菱形贴在每个周期的左缘（与圆心在
+   1.5px 的圆点同一口径），meet = 不被横向拉伸。 */
+.mini__run--shared {
+  height: 4px;
+  bottom: 2px;
+  background-image: none;
+  background-color: var(--mini-line-color, currentColor);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' preserveAspectRatio='xMinYMid meet'%3E%3Cpath d='M5 0 10 5 5 10 0 5Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' preserveAspectRatio='xMinYMid meet'%3E%3Cpath d='M5 0 10 5 5 10 0 5Z'/%3E%3C/svg%3E");
+  -webkit-mask-size: calc((100% - var(--mini-run-width, 4px)) / var(--mini-run-tiles, 1)) 100%;
+  mask-size: calc((100% - var(--mini-run-width, 4px)) / var(--mini-run-tiles, 1)) 100%;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-position: 0 0;
+  mask-position: 0 0;
+}
+/* 只有一天可见的共享片段：菱形单点，不套逐点遮罩（遮罩会按周期裁掉右半边）。 */
+.mini__run--shared.mini__run--dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+/* 选中日叠的白色点线同样走菱形，只换颜色。 */
+.mini__run--white.mini__run--shared {
+  background-color: var(--text-on-accent);
+  background-image: none;
+}
+
 /* Sidebar sections */
 .side-section__title {
   font-size: var(--fs-sm);
@@ -1167,6 +1210,11 @@
   border-radius: 50%;
   background: var(--text-3);
 }
+/* 1.0.8（用户 2026-12-06）：详情卡里共享日历的色点同样画菱形。 */
+.view__cal-dot--shared {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
 .view__cal-name {
   min-width: 0;
   overflow: hidden;
@@ -1248,6 +1296,130 @@
 }
 .guests:empty {
   display: none;
+}
+/* 2026-12-06（用户）：参与者是「胶囊 + 加号」，点加号出现一行输入，回车再加一个胶囊。
+   本地名字用灰胶囊，真实账号用主题色胶囊。
+   注意：`.guests` 本体是纵向 flex，这里必须显式改回横向，否则胶囊会被
+   align-items:center 摆成一行一个且居中（用户报的「没有左对齐」）。 */
+.guests__chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: 36px;
+}
+.guest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 100%;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  line-height: 1;
+}
+.guest-chip--user {
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--text-1);
+}
+.guest-chip--name {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.guest-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guest-chip__status {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.guest-chip__x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+/* 用户 2026-12-06（m01387）：账号胶囊尾部是三角菜单（转让发起人 / 权限设置 / 删除），
+   替换掉原来的 ✕；普通名字胶囊仍用 ✕。 */
+.guest-chip__menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.guest-chip__menu .icon {
+  width: 14px;
+  height: 14px;
+}
+/* 触屏上不要留下粘住的 hover 底色（与文件里其它 hover 规则同一口径）。 */
+@media (hover: hover) and (pointer: fine) {
+  .guest-chip__x:hover {
+    background: color-mix(in srgb, var(--text-1) 10%, transparent);
+    color: var(--text-1);
+  }
+  .guest-chip__menu:hover {
+    background: color-mix(in srgb, var(--text-1) 10%, transparent);
+    color: var(--text-1);
+  }
+}
+.guests__chip-input {
+  box-sizing: border-box;
+  /* 用户 2026-12-06（m01387）：输入行独占一行、左右与下方「地点 / 描述」输入框对齐；
+     高度交给 `.input`（38px），不再被压成 30px 比下面的框矮一截。 */
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  margin-top: 2px;
+}
+.guests__chip-input[hidden] {
+  display: none;
+}
+/* 「+」：点一次出现一行输入，回车把名字变成胶囊。 */
+.guests__add {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px dashed var(--border-strong, var(--border));
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.guests__add[hidden] {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .guests__add:hover {
+    border-color: color-mix(in srgb, var(--accent) 46%, transparent);
+    color: var(--accent);
+  }
 }
 .guests__row {
   display: flex;
@@ -3380,6 +3552,12 @@
 }
 .text-suggest[hidden] {
   display: none;
+}
+.text-suggest__empty {
+  padding: 8px var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
 }
 .text-suggest__option {
   display: block;

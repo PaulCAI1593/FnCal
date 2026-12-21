@@ -13,11 +13,9 @@ import path from 'node:path';
 
 import { createBackupService } from '../lib/backup-service.mjs';
 import { isBackupFileName, isSafetyBackupName } from '../lib/backup-archive.mjs';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-b12-pool-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-b12-pool');
 fs.rmSync(TMP, { recursive: true, force: true });
 const userDir = path.join(TMP, 'u1');
 const backups = path.join(userDir, 'backups');

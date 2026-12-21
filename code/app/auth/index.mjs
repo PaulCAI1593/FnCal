@@ -327,7 +327,7 @@ export function createAuthService({
     return sourceOf(req).ip || null;
   }
 
-  // 登录锁定：0.2.13 起用账号 + 来源 IP 双维度；security 缺席时退回旧限流器（测试用）。
+  // 登录锁定：1.0.21 起按「来源 IP + 账号」组合计数；security 缺席时退回旧限流器（测试用）。
   function lockoutCheck(username, ip) {
     if (security && security.lockout) return security.lockout.check({ username, ip });
     const key = rateLimitKey(username, ip);
@@ -338,7 +338,7 @@ export function createAuthService({
   function lockoutFail(username, ip) {
     if (security && security.lockout) {
       const outcome = security.lockout.recordFailure({ username, ip });
-      // recordFailure 返回 {accountLocked, ipLocked}；这里再查一次拿到中文剩余时间，
+      // recordFailure 对组合返回 {accountLocked, ipLocked, dimension}；这里再查一次拿到中文剩余时间，
       // 让「第 N 次失败正好触发锁定」的那一次就回 429（而不是下一次）。
       const post = security.lockout.check({ username, ip });
       return {

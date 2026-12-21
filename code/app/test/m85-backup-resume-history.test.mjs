@@ -17,11 +17,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0906-resume-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0906-resume');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -167,12 +165,18 @@ async function main() {
   eq('H1f 立刻再 tick 不再触发', 0, fired2.length);
   eq('H1g 历史仍 1 条', 1, (await service.settingsStore.readStatus(userId)).runs.length);
 
-  // nextRunAt = lastSuccessAt + 24h
+  // 1.0.21：按 0.9.6 计划钟点口径，nextRunAt = 上次成功之后的下一个 03:30，不再是固定 +24h。
   const lastSuccess = Date.parse(status.lastSuccessAt);
   const nextRun = Date.parse(status.nextRunAt);
-  eq('H1h nextRunAt = 上次成功 + 24h', 24 * 60 * 60 * 1000, nextRun - lastSuccess);
+  const nextClock = (() => {
+    const d = new Date(lastSuccess);
+    d.setHours(3, 30, 0, 0);
+    if (d.getTime() <= lastSuccess) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  })();
+  eq('H1h nextRunAt = 上次成功后的下一个 03:30', nextClock, nextRun);
   const view = await service.readStatus(userId);
-  eq('H1i status 视图 nextRunAt 按上次成功算', 24 * 60 * 60 * 1000, Date.parse(view.nextRunAt) - Date.parse(view.lastSuccessAt));
+  eq('H1i status 视图 nextRunAt 按上次成功后的钟点算', nextClock, Date.parse(view.nextRunAt));
 
   // ---- H2 并发不重叠 ----
   // 备份文件名精确到秒：先跨过一秒，避免同名覆盖让计数失真。

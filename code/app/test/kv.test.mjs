@@ -4,7 +4,7 @@
  *
  * Verifies the key-value facade surface the web client needs:
  *   CRUD + prefix list (`cal:evt:*` / `cal:task:*` / `cal:settings` / generic),
- *   If-Match conflict -> 412 {code:'conflict'} with a Chinese message,
+ *   If-Match conflict -> 409 {code:'conflict'} with a Chinese message,
  *   per-user isolation (A's keys are invisible in B's session),
  *   invalid values -> 400, CSRF enforcement, session requirement for writes.
  */
@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { hashPassword } from '../auth/accounts.mjs';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -93,7 +94,7 @@ async function kv(session, method, pathname, { body, csrf, ifMatch } = {}) {
 }
 
 async function main() {
-  const varPath = path.join(appRoot, '..', 'build-tmp', VAR_DIR);
+  const varPath = testTmp(VAR_DIR);
   await fs.rm(varPath, { recursive: true, force: true });
   await fs.mkdir(varPath, { recursive: true });
 
@@ -172,10 +173,10 @@ async function main() {
         body: { title: 'stale', start: 1, end: 2 },
         ifMatch: '"deadbeef"',
       });
-      record('PUT stale If-Match -> 412 {code:conflict} + 中文 message', '412 conflict',
+      record('PUT stale If-Match -> 409 {code:conflict} + 中文 message', '409 conflict',
         `${stale.status} ${stale.json?.code || ''} ${stale.json?.message ? 'message' : ''}`,
-        stale.status === 412 && stale.json?.code === 'conflict'
-          && /刷新/.test(stale.json?.message || ''));
+        stale.status === 409 && stale.json?.code === 'conflict'
+          && /重新载入/.test(stale.json?.message || ''));
       const fresh = await kv(alice, 'PUT', '/api/v1/kv/cal:evt:e1', {
         body: { title: 'Alice event v2', start: Date.UTC(2026, 10, 20, 9), end: Date.UTC(2026, 10, 20, 11) },
         ifMatch: `"${etag}"`,
@@ -262,4 +263,3 @@ main().catch((err) => {
   if (child) child.kill();
   process.exit(2);
 });
-

@@ -24,7 +24,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = Number(process.env.CALDAV_RECONCILE_PORT || 5295);
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR = path.join(appRoot, '..', 'build-tmp', '.var-reconcile-test');
+const VAR = testTmp('.var-reconcile-test');
 const USER = 'admin';
 const PASS = 'Reconcile-123';
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;
@@ -77,9 +77,10 @@ async function stopServer() {
 
 // 沙箱限制：Node 子进程不能用管道 stdio（EPERM），这里用文件描述符重定向收集输出。
 import { openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
+import { testTmp, testTmpFile } from './_tmp.mjs';
 
 function runMigrateCli() {
-  const logFile = path.join(appRoot, '..', 'build-tmp', 'migrate-cli-test.log');
+  const logFile = testTmpFile('migrate-cli-test.log');
   writeFileSync(logFile, '');
   const fd = openSync(logFile, 'w');
   let status = null;

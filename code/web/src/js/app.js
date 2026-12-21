@@ -42,6 +42,24 @@ import { bindCalendarFileDrop } from './file-drop.js';
 // 0.4.8（用户 2026-11-04 / 规范 M18 §1–§3）：唯一入口改为顶栏铃铛；红点与
 // `paintAiBadge()` 已删，铃铛只订阅状态源改类名与 aria-label。
 import { startAiBadge, stopAiBadge, onAiBadgeChange, getAiBadgeState } from './ai-badge.js';
+// 1.0.0 P1（日历共享）：共享邀请的状态源与共享弹窗。
+import {
+  startShareBadge,
+  stopShareBadge,
+  onShareBadgeChange,
+  getShareBadgeState,
+  refreshShareBadge,
+  acceptShareInvite,
+  rejectShareInvite,
+} from './share-badge.js';
+import { openShareDialog } from './share-dialog.js';
+import {
+  getShareCenterState,
+  onShareCenterChange,
+  refreshShareCenter,
+  renderShareCenter,
+  setShareCenterStore,
+} from './share-center.js';
 // 0.4.8（规范 M18 §3）：提案浮层与设置页共用同一份渲染（proposals-panel.js），
 // 免得两处各写一遍再漂移。
 // 0.6.13（首包拆分）：提案列表约 46 KB，只在铃铛第一次打开时 `import()`；
@@ -305,6 +323,7 @@ export function createApp(root, { store, user }) {
     calendarSettings: (cal) =>
       openCalendarSettings({
         calendar: cal,
+        listShares: (id) => store.listCalendarShares(id),
         onSave: (patch) =>
           Promise.resolve(store.updateCalendar(cal.id, patch)).then(
             () => toast(t('common.saved'), { variant: 'success' }),
@@ -312,8 +331,35 @@ export function createApp(root, { store, user }) {
           ),
         // 0.2.1（#12）：导出入口只在日历设置弹窗里。
         onExport: () => actions.exportCalendar(cal),
+        // 1.0.0 P1：日历设置里的「共享」按钮与行菜单共用同一个弹窗。
+        onShare: () => actions.calendarShare(cal),
       }),
-    // 0.2.1（#12）：行菜单只留「日历设置 / 共享（本版灰置）/ 更改颜色 / 只显示」；
+    // 1.0.0 P1：日历共享弹窗（发起人可邀请/改权限/移除；参与者只读）。
+    calendarShare: (cal) =>
+      openShareDialog({
+        calendar: cal,
+        store,
+        user,
+        onChanged: () => {
+          void refreshShareBadge();
+          Promise.resolve(store.refreshCalendars()).then(render, () => {});
+        },
+      }),
+    // 1.0.19 H6：成员主动退出共享日历（发起人菜单不显示）。
+    // 0.6.13 首包约束：app.js 不能静态 import proposals-panel.js 的确认框；
+    // 这里打开共享设置弹窗，由弹窗内的「退出共享」按钮带二次确认完成退出。
+    leaveSharedCalendar: (cal) => {
+      openShareDialog({
+        calendar: cal,
+        store,
+        user,
+        onChanged: () => {
+          void refreshShareBadge();
+          Promise.resolve(store.refreshCalendars()).then(render, () => {});
+        },
+      });
+    },
+    // 0.2.1（#12）：行菜单只留「日历设置 / 共享 / 更改颜色 / 只显示」；
     // 删除保留给非系统日历（0.2.0 真机已验证的删除+10 秒撤销，不能丢入口）。
     // 0.2.2（②）：「更改颜色」展开二级菜单 —— 9 色快捷切换（当前色带勾）+ 自定义颜色入口。
     // 0.2.8（用户）：侧栏自定义日历拖动排序 —— 只改 order 字段；默认两个日历固定在
@@ -370,7 +416,11 @@ export function createApp(root, { store, user }) {
         // （默认「我的日历」「我的任务」没有手柄、固定最前）。键盘 Alt+↑/↓ 仍保留
         // 作为无鼠标兜底，但它只是快捷键，不进菜单。
         '-',
-        { label: t('calendar.share'), action: null, disabled: true },
+        // 1.0.19 B5：共享日历成员不显示「共享」（成员由发起人管理），改为「退出共享」。
+        // 1.0.19 G14：共享日历的颜色与显示属本地偏好，只读成员也可改，不再按角色隐藏。
+        ...(cal.shared === true && cal.role !== 'owner'
+          ? [{ label: t('share.dialog.leave'), action: () => actions.leaveSharedCalendar(cal) }]
+          : [{ label: t('calendar.share'), action: () => actions.calendarShare(cal) }]),
         {
           label: t('calendar.changeColor'),
           submenu: [
@@ -385,9 +435,12 @@ export function createApp(root, { store, user }) {
           ],
         },
         { label: t('calendar.onlyThis'), action: () => actions.onlyThisCalendar(cal) },
-        ...(cal.protected
-          ? ['-', { label: t('settings.action.clear'), action: () => actions.clearCalendar(cal), danger: true }]
-          : ['-', { label: t('calendar.delete'), action: () => actions.deleteCalendar(cal), danger: true }]),
+        // 1.0.0 P1：共享日历（无论读写档）只有发起人能删/清空，参与者菜单不显示。
+        ...(cal.shared === true && cal.role !== 'owner'
+          ? []
+          : (cal.protected
+            ? ['-', { label: t('settings.action.clear'), action: () => actions.clearCalendar(cal), danger: true }]
+            : ['-', { label: t('calendar.delete'), action: () => actions.deleteCalendar(cal), danger: true }])),
       ]),
     changeCalendarColorPreset: (cal, colorKey) =>
       Promise.resolve(store.updateCalendar(cal.id, { color: colorKey })).then(
@@ -496,10 +549,16 @@ export function createApp(root, { store, user }) {
     // (previous) or +1 (next). shiftCursor re-renders; the in-flight drag reads
     // its geometry from the live DOM, so it continues against the fresh view.
     edgePage: (dir) => shiftCursor(dir),
-    eventContextMenu: (evt, ev) =>
-      openContextMenu(evt, [
-        { label: t('common.edit'), action: () => modal.openEdit(ev) },
-        { label: t('common.copy'), action: () => duplicateEvent(ev) },
+    eventContextMenu: (evt, ev) => {
+      // 1.0.19 B5：入口与服务端权限一致——共享日历成员不能删除共享日历里的日程，
+      // 读写成员可编辑，只读成员只能查看；复制/搬移归发起人。
+      const cal = typeof store.getCalendar === 'function' ? store.getCalendar(ev.calendarId) : null;
+      const sharedMember = Boolean(cal && cal.shared === true);
+      const calReadOnly = Boolean(sharedMember && cal.role === 'read');
+      return openContextMenu(evt, [
+        ...(sharedMember ? [{ label: t('common.viewDetails'), action: () => modal.openView(ev) }] : []),
+        ...(calReadOnly ? [] : [{ label: t('common.edit'), action: () => modal.openEdit(ev) }]),
+        ...(sharedMember ? [] : [{ label: t('common.copy'), action: () => duplicateEvent(ev) }]),
         // A plain event dimmed by an out-of-office block can be un-declined here.
         ...(ev.declined && !ev.seriesId
           ? [
@@ -512,9 +571,11 @@ export function createApp(root, { store, user }) {
               },
             ]
           : []),
-        '-',
-        { label: t('common.delete'), danger: true, action: () => deleteWithUndo(ev) },
-      ]),
+        ...(sharedMember
+          ? []
+          : ['-', { label: t('common.delete'), danger: true, action: () => deleteWithUndo(ev) }]),
+      ]);
+    },
     slotContextMenu: (evt, startMs, opts) =>
       openContextMenu(
         evt,
@@ -1471,9 +1532,36 @@ export function createApp(root, { store, user }) {
   const unsubscribeAiBadge = onAiBadgeChange((next) => {
     paintBell(next);
     // 0.4.10（用户）：AI 被关闭时不能留一个空面板在屏幕上——连焦点一起收回。
-    if (!next || next.enabled !== true) closeProposalsPanel();
+    // 1.0.0 P1：还有共享邀请时面板不关（邀请入口只在铃铛里）。
+    if ((!next || next.enabled !== true) && getShareBadgeState().count === 0
+      && getShareCenterState().incoming.length + getShareCenterState().unread === 0) closeProposalsPanel();
   });
   startAiBadge();
+  // 1.0.0 P1：共享邀请计数（60s 轮询 + 回前台补刷）；变化时重绘铃铛与面板。
+  const unsubscribeShareBadge = onShareBadgeChange(() => {
+    paintBell();
+    if (proposalsPopover) renderInviteSection(proposalsPopover.inviteHost);
+  });
+  startShareBadge(store);
+  // 1.0.19 阶段 4：交接入站/出站与通知（G7/G10/G11）；铃铛计数并入这两类。
+  setShareCenterStore(store);
+  function shareCenterPending() {
+    const center = getShareCenterState();
+    return center.incoming.length + center.unread;
+  }
+  const unsubscribeShareCenter = onShareCenterChange(() => {
+    paintBell();
+    if (proposalsPopover) {
+      renderShareCenter(proposalsPopover.shareCenterHost, {
+        onChanged: () => { paintBell(); },
+      });
+    }
+    if (getAiBadgeState() && getAiBadgeState().enabled !== true
+      && getShareBadgeState().count === 0 && shareCenterPending() === 0) {
+      closeProposalsPanel();
+    }
+  });
+  void refreshShareCenter();
 
   // 0.2.1（#15）/ 0.2.2（⑧）：侧栏滚动条隐藏 + 底部渐变遮罩（仅还有内容可滚时显示）。
   // 状态只在「真的不可再滚 / 不溢出」时移除，且布局未就绪（scrollHeight=0）时
@@ -2159,15 +2247,25 @@ export function createApp(root, { store, user }) {
    * 请求失败按关闭处理（`ai-badge.js` 的 EMPTY_STATE），铃铛因此隐藏。
    */
   function paintBell(current = getAiBadgeState()) {
-    const enabled = Boolean(current && current.enabled === true);
-    const filled = enabled && current.pending > 0;
-    const label = filled
-      ? t('toolbar.proposalsWithPending', { n: current.pending })
-      : t('toolbar.proposals');
+    const aiEnabled = Boolean(current && current.enabled === true);
+    const aiPending = aiEnabled && Number(current.pending) > 0 ? Math.floor(Number(current.pending)) : 0;
+    // 1.0.0 P1：铃铛同时承载共享邀请。AI 关闭但有待处理邀请时，铃铛仍要可见，
+    // 否则「有人共享给你」会没有入口。
+    const shareState = getShareBadgeState();
+    const shareCount = (shareState.count > 0 ? shareState.count : 0) + shareCenterPending();
+    const filled = aiPending > 0 || shareCount > 0;
+    let label = t('toolbar.proposals');
+    if (aiPending > 0 && shareCount > 0) {
+      label = t('share.bell.both', { a: aiPending, b: shareCount });
+    } else if (shareCount > 0) {
+      label = t('share.bell.count', { n: shareCount });
+    } else if (aiPending > 0) {
+      label = t('toolbar.proposalsWithPending', { n: aiPending });
+    }
     bells.forEach((btn) => {
       // `hidden` 由 `base.css` 的 `[hidden]{display:none !important}` 兜底；顶栏那只
       // 是绝对定位、底栏那只是 grid 子项，隐藏后都不占位。
-      btn.hidden = !enabled;
+      btn.hidden = !(aiEnabled || shareCount > 0);
       btn.classList.toggle('has-proposals', filled);
       btn.setAttribute('aria-label', label);
       btn.title = label;
@@ -2210,20 +2308,96 @@ export function createApp(root, { store, user }) {
       widths.map((width) => el('span', { class: 'security-skeleton__bar', style: { width } })));
   }
 
+  /**
+   * 1.0.0 P1：铃铛浮层顶部的「共享邀请」区块。只在有邀请时出现；
+   * 接受后 `share-badge` 会刷新计数并重绘本区块，侧栏由 render() 同步。
+   */
+  function renderInviteSection(host) {
+    if (!host) return;
+    const { invites } = getShareBadgeState();
+    host.replaceChildren();
+    host.hidden = !invites.length;
+    if (!invites.length) return;
+    host.append(el('h3', { class: 'share-invites__title', text: t('share.invites.title') }));
+    const list = el('div', { class: 'share-invites__list', role: 'list' });
+    for (const invite of invites) {
+      const acceptBtn = el('button', {
+        class: 'btn btn--primary share-invites__accept',
+        type: 'button',
+        text: t('share.invite.accept'),
+      });
+      const rejectBtn = el('button', {
+        class: 'btn btn--ghost share-invites__reject',
+        type: 'button',
+        text: t('share.invite.reject'),
+      });
+      acceptBtn.addEventListener('click', () => {
+        void handleShareInvite(invite, 'accept', [acceptBtn, rejectBtn]);
+      });
+      rejectBtn.addEventListener('click', () => {
+        void handleShareInvite(invite, 'reject', [acceptBtn, rejectBtn]);
+      });
+      list.append(el('div', { class: 'share-invites__row', role: 'listitem' }, [
+        el('div', { class: 'share-invites__text' }, [
+          el('span', {
+            class: 'share-invites__from',
+            text: t('share.invite.from', {
+              name: invite.fromName || invite.fromUserId || '',
+              calendar: invite.calendarName || invite.calendarId || '',
+            }),
+          }),
+          el('span', {
+            class: 'share-invites__role',
+            text: invite.role === 'write' ? t('share.role.write') : t('share.role.read'),
+          }),
+        ]),
+        el('div', { class: 'share-invites__actions' }, [acceptBtn, rejectBtn]),
+      ]));
+    }
+    host.append(list);
+  }
+
+  async function handleShareInvite(invite, action, buttons) {
+    buttons.forEach((btn) => { btn.disabled = true; });
+    // 1.0.21 B2：列表条目同时带 inviteId 与 id（同值），优先用 inviteId 与日历 pending 对齐。
+    const inviteId = invite.inviteId || invite.id;
+    try {
+      if (action === 'accept') {
+        await acceptShareInvite(inviteId);
+        toast(t('share.invites.accepted', { name: invite.calendarName || invite.fromName || '' }), { variant: 'success' });
+      } else {
+        await rejectShareInvite(inviteId);
+        toast(t('share.invites.rejected', { name: invite.calendarName || invite.fromName || '' }));
+      }
+      render();
+      if (proposalsPopover) renderInviteSection(proposalsPopover.inviteHost);
+    } catch (err) {
+      toast(friendlyError(err, t('share.invites.error')), { variant: 'danger' });
+    } finally {
+      buttons.forEach((btn) => { btn.disabled = false; });
+    }
+  }
+
   function openProposalsPanel(anchor = bellBtn) {
     if (proposalsPopover) closeProposalsPanel({ restoreFocus: false });
     proposalsAnchor = anchor;
+    // 1.0.0 P1：打开时补拉一次邀请，不必等下一次轮询。
+    void refreshShareBadge();
+    // 1.0.19 阶段 4：同时补拉交接请求与通知。
+    void refreshShareCenter();
     // 0.6.13：先挂浮层壳（尺寸与最终面板一致），列表模块异步载入。
     const bodyHost = el('div', { class: 'proposals-loading', 'aria-busy': 'true' }, [
       proposalsSkeleton(),
       el('p', { class: 'proposals-loading__text', text: t('common.loading') }),
     ]);
+    const inviteHost = el('div', { class: 'share-invites', hidden: true });
+    const shareCenterHost = el('div', { class: 'share-center', hidden: true });
     const box = el('div', {
       class: 'popover popover--proposals',
       role: 'dialog',
       'aria-label': t('toolbar.proposals'),
       tabindex: '-1',
-    }, [bodyHost]);
+    }, [inviteHost, shareCenterHost, bodyHost]);
     document.body.append(box);
     const rect = anchor.getBoundingClientRect();
     const width = Math.max(0, Math.min(400, window.innerWidth - 32));
@@ -2260,8 +2434,12 @@ export function createApp(root, { store, user }) {
     anchor.setAttribute('aria-expanded', 'true');
     let panel = null;
     let disposed = false;
+    renderShareCenter(shareCenterHost, { onChanged: () => { paintBell(); } });
+    void refreshShareCenter();
     proposalsPopover = {
       box,
+      inviteHost,
+      shareCenterHost,
       cleanup() {
         disposed = true;
         document.removeEventListener('pointerdown', onDocDown, true);
@@ -2289,6 +2467,8 @@ export function createApp(root, { store, user }) {
         el('p', { class: 'security-error', role: 'alert', text: t('proposals.loadFailed') }),
         el('div', { class: 'security-actions' }, [retry]),
       );
+      renderInviteSection(inviteHost);
+      renderShareCenter(shareCenterHost, { onChanged: () => { paintBell(); } });
       retry.focus();
     };
 
@@ -2298,6 +2478,9 @@ export function createApp(root, { store, user }) {
         panel = createProposalsPanel({ store });
         bodyHost.removeAttribute('aria-busy');
         bodyHost.replaceChildren(panel.node);
+        // 1.0.0 P1：邀请区块在提案列表之上；打开即按当前状态渲染。
+        renderInviteSection(inviteHost);
+        renderShareCenter(shareCenterHost, { onChanged: () => { paintBell(); } });
         // 底栏锚点的浮层按底边定位；内容高度变化后重新夹一次，避免顶出屏幕。
         if (bottomMode) {
           box.style.maxHeight = `${Math.max(120, rect.top - 24)}px`;
@@ -2479,6 +2662,73 @@ export function createApp(root, { store, user }) {
   };
   const unsubDragEnd = onDragEnd(flushPending);
   const unsubMenuClose = onContextMenuClose(flushPending);
+
+  // ---- 1.0.0 P1（必修 3）：回到前台重拉日历与共享状态 ----
+  // 手机切回应用、桌面切回窗口时，发起人可能刚改了我的权限或撤销了共享，服务端不会推送；
+  // 重拉一次日历元数据，让侧栏与视图跟上。15 秒内合并，失败静默（网络抖动不打断用户）。
+  const RETURN_REFRESH_GAP_MS = 15000;
+  let lastReturnRefreshAt = 0;
+  let returnRefresh = null;
+
+  const shareSnapshot = () => {
+    const map = new Map();
+    for (const cal of store.getCalendars()) {
+      map.set(cal.id, { shared: Boolean(cal.shared), role: cal.role || '' });
+    }
+    return map;
+  };
+  const shareStateChanged = (before) => {
+    const after = shareSnapshot();
+    if (before.size !== after.size) return true;
+    for (const [id, prev] of before) {
+      const next = after.get(id);
+      if (!next || next.shared !== prev.shared || next.role !== prev.role) return true;
+    }
+    return false;
+  };
+  /** 编辑窗口当前目标的日历 id；详情卡或没有打开窗口时返回空串。 */
+  const editorCalendarId = () => {
+    try {
+      if (!modal.isOpen()) return '';
+      const draft = modal.captureDraft();
+      return draft && draft.values ? String(draft.values.calendarId || '') : '';
+    } catch {
+      return '';
+    }
+  };
+  const refreshOnReturn = () => {
+    if (document.visibilityState === 'hidden') return;
+    if (returnRefresh) return;
+    const now = Date.now();
+    if (now - lastReturnRefreshAt < RETURN_REFRESH_GAP_MS) return;
+    lastReturnRefreshAt = now;
+    const before = shareSnapshot();
+    const run = typeof store.refreshCalendars === 'function'
+      ? store.refreshCalendars()
+      : store.loadCalendars();
+    returnRefresh = Promise.resolve(run)
+      .then(() => {
+        if (!shareStateChanged(before)) return;
+        // refreshCalendars 自己 emit，订阅者已经重渲染；这里只补「降权后关窗」。
+        const target = editorCalendarId();
+        if (target && typeof store.isCalendarWritable === 'function' && !store.isCalendarWritable(target)) {
+          modal.close();
+          toast(t('share.readOnlyToast'));
+        }
+      })
+      .catch(() => {
+        /* 失败静默：保留旧状态 */
+      })
+      .finally(() => {
+        returnRefresh = null;
+      });
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') refreshOnReturn();
+  };
+  const onWindowFocus = () => refreshOnReturn();
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('focus', onWindowFocus);
   // 0.5.16：键盘开合期间推迟的重建，在键盘收起（或输入框失焦）后补一次。
   // 用 requestAnimationFrame 落帧，让 layout.css 的 --app-h / --app-shift 先复位。
   const flushAfterKeyboard = () => {
@@ -2593,9 +2843,14 @@ export function createApp(root, { store, user }) {
       closeProposalsPanel({ restoreFocus: false });
       unsubscribeAiBadge();
       stopAiBadge();
+      unsubscribeShareBadge();
+      stopShareBadge();
+      unsubscribeShareCenter();
       unsub();
       unsubDragEnd();
       unsubMenuClose();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onWindowFocus);
       unsubKeyboard();
       document.removeEventListener('focusout', onFocusOutForRender, true);
       clearInterval(tick);

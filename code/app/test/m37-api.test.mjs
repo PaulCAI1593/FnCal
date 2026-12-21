@@ -7,7 +7,7 @@
  *   - GET  /api/v1/auth/session (cookie -> 200 {uid,role,csrf}; none -> 401)
  *   - GET  /api/v1/me
  *   - CSRF: cookie without X-CSRF-Token on a write -> 403; with token -> 2xx
- *   - stale If-Match -> 412 {code:'conflict'} + Chinese message
+ *   - stale If-Match -> 409 {code:'conflict'} + Chinese message
  *   - GET /不存在 -> SPA index.html
  *   - kv-rest.js contract: POST /api/v1/kv with a bare array (batch),
  *     GET /api/v1/kv/<key> -> `{value}` (single-key payload the adapter unwraps)
@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { eventsOf } from '../lib/ical.mjs';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -67,7 +68,7 @@ function cookiesOf(res) {
 }
 
 async function main() {
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_DIR), { recursive: true, force: true });
+  await fs.rm(testTmp(VAR_DIR), { recursive: true, force: true });
   await fs.rm(OUT_DIR, { recursive: true, force: true });
   await fs.mkdir(OUT_DIR, { recursive: true });
 
@@ -77,7 +78,7 @@ async function main() {
       ...process.env,
       CALDAV_PORT: String(PORT),
       CALDAV_HOST: '127.0.0.1',
-      TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', VAR_DIR),
+      TRIM_PKGVAR: testTmp(VAR_DIR),
       CALDAV_USER: ADMIN.username,
       CALDAV_ADMIN_PASSWORD: ADMIN.password,
       CALDAV_AUTH: 'on',
@@ -198,9 +199,9 @@ async function main() {
       body: JSON.stringify({ title: 'stale', start, end: start + 3600_000 }),
     });
     const staleBody = await stale.json().catch(() => ({}));
-    record('If-Match 过期 -> 412 {code:conflict} + 中文 message', '412 conflict + 中文',
+    record('If-Match 过期 -> 409 {code:conflict} + 中文 message', '409 conflict + 中文',
       `${stale.status} ${staleBody.code} ${staleBody.message || ''}`,
-      stale.status === 412 && staleBody.code === 'conflict'
+      stale.status === 409 && staleBody.code === 'conflict'
         && typeof staleBody.message === 'string' && /[\u4e00-\u9fa5]/.test(staleBody.message));
 
     /* ---------------- SPA fallback ------------------------------------ */

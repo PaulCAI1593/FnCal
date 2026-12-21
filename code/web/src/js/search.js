@@ -17,7 +17,7 @@ import { closeOnBackdrop } from './scrim.js';
 import { icon } from './icons.js';
 import { EVENT_COLORS, colorHex, colorFg, colorKeyOfHex, isValidColor } from './colors.js';
 // 0.7.0：标签筛选按记录解析出的标签（tagId 优先，其次 categories 名称）。
-import { DEFAULT_TAG_GROUP_ID, tagForRecord, tagDisplayName } from './store.js';
+import { DEFAULT_TAG_GROUP_ID, isSharedCalendar, tagForRecord, tagDisplayName } from './store.js';
 // 0.7.5（用户「下拉菜单的分组也可以折叠」）：与编辑器标签下拉共用折叠状态。
 import { expandAllGroups, isGroupCollapsed, toggleGroupCollapsed } from './tag-dropdown-collapse.js';
 // 0.7.22（m00…，用户「筛选面板里的标签下拉被裁剪」）：下拉改成浮层，避开
@@ -85,6 +85,29 @@ export function attachSearchClear(target, before) {
   return btn;
 }
 
+/** 1.0.22：搜索「来源」判定（与 1.0.19 规则表 §3 同口径）。
+ *  共享日历下的条目一律共享；个人日历条目只有带「其他本地账号参与人」
+ *  （有 uid、无邮箱、不是发起人、状态 pending/accepted）才算共享。 */
+export function isSharedSearchItem(item, calendar, selfUid = '') {
+  if (isSharedCalendar(calendar)) return true;
+  const guests = Array.isArray(item && item.guests) ? item.guests : [];
+  const organizerUid = item && item.organizer && typeof item.organizer.uid === 'string'
+    ? item.organizer.uid.trim()
+    : '';
+  const ownerUid = typeof calendar?.ownerId === 'string' ? calendar.ownerId.trim() : '';
+  const ownUid = (typeof selfUid === 'string' ? selfUid.trim() : '') || ownerUid;
+  return guests.some((guest) => {
+    if (!guest || typeof guest !== 'object') return false;
+    const uid = typeof guest.uid === 'string' ? guest.uid.trim() : '';
+    if (!uid) return false;
+    if (typeof guest.email === 'string' && guest.email.trim()) return false;
+    if (organizerUid && uid === organizerUid) return false;
+    if (ownUid && uid === ownUid) return false;
+    const status = guest.status || 'needs-action';
+    return status === 'needs-action' || status === 'accepted';
+  });
+}
+
 export function createSearch({ store, onPick, onDockedChange = null }) {
   let scrim = null;
   let input = null;
@@ -129,6 +152,8 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
       .map((cal) => cal.id);
     return {
       calendars: new Set(visible),
+      // 1.0.22：来源筛选（全部 / 个人 / 共享），单选，默认全部。
+      source: 'all',
       colors: null, // null = 全部颜色
       // 0.7.0（用户）：标签多选，多值取并集，与其它条件取交集；空集 = 全部。
       tags: new Set(),
@@ -142,6 +167,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
 
   function filtersActive() {
     if (!filters) return false;
+    if (filters.source && filters.source !== 'all') return true;
     const all = typeof store.getCalendars === 'function' ? store.getCalendars() : [];
     const visible = all.filter((cal) =>
       typeof store.isCalendarVisible === 'function' ? store.isCalendarVisible(cal.id) : cal.visible !== false,
@@ -187,6 +213,12 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
   function passesFilters(entry) {
     if (!filters) return true;
     const item = entry.event;
+    if (filters.source && filters.source !== 'all') {
+      const cal = typeof store.getCalendar === 'function' ? store.getCalendar(itemCalendar(item)) : null;
+      const shared = isSharedSearchItem(item, cal);
+      if (filters.source === 'shared' && !shared) return false;
+      if (filters.source === 'personal' && shared) return false;
+    }
     // 0.2.10（1-10）：任务不再有独立开关，只有「我的任务」日历被勾选才出现
     // （任务的 itemCalendar() 就是 tasks，走下面的日历多选判断）。
     if (filters.calendars.size && !filters.calendars.has(itemCalendar(item))) return false;
@@ -711,7 +743,11 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
               },
             },
           }, [
-            el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } }),
+            // 1.0.8（用户 2026-12-06 截图）：共享日历的筛选色点画菱形。
+            el('span', {
+              class: `cal-select__dot${isSharedCalendar(cal) ? ' cal-select__dot--shared' : ''}`,
+              style: { background: colorHex(cal.color) },
+            }),
             el('span', { text: cal.displayName }),
           ]);
           chip.dataset.calendarId = cal.id;
@@ -750,6 +786,34 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
               },
             },
           });
+        }),
+      ),
+    ]);
+
+    const sourceOptions = [
+      { value: 'all', key: 'search.filter.sourceAll' },
+      { value: 'personal', key: 'search.filter.sourcePersonal' },
+      { value: 'shared', key: 'search.filter.sourceShared' },
+    ];
+    const sourceRow = el('div', { class: 'search__filter-row', role: 'group', 'aria-label': t('search.filter.source') }, [
+      el('span', { class: 'search__filter-label', text: t('search.filter.source') }),
+      el('div', { class: 'search__filter-chips' },
+        sourceOptions.map((option) => {
+          const on = (filters.source || 'all') === option.value;
+          const chip = el('button', {
+            class: 'btn btn--ghost search__chip',
+            type: 'button',
+            'aria-pressed': String(on),
+            on: {
+              click: () => {
+                filters.source = option.value;
+                renderFilterPanel();
+                runQuery(input.value);
+              },
+            },
+          }, [el('span', { text: t(option.key) })]);
+          chip.dataset.source = option.value;
+          return chip;
         }),
       ),
     ]);
@@ -1156,6 +1220,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
 
     filterPanel.append(
       calRow,
+      sourceRow,
       buildTagFilterRow(),
       colorRow,
       dateRow,
@@ -1293,6 +1358,7 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
 
     // Tasks get the same ring-with-check marker the calendar chips use, so a
     // result reads as a task at a glance (and as done when it is).
+    // 1.0.8（用户 2026-12-06 截图）：共享日程的结果色点改成菱形。
     const marker = isTask
       ? el('span', {
           class: `search__check${ev.done ? ' is-checked' : ''}`,
@@ -1300,7 +1366,12 @@ export function createSearch({ store, onPick, onDockedChange = null }) {
           html: ev.done ? icon('check', { size: 'sm' }) : '',
           'aria-hidden': 'true',
         })
-      : el('span', { class: 'search__dot', style: { '--chip-color': colorHex(ev.color) } });
+      : el('span', {
+          class: `search__dot${
+            isSharedCalendar(store.getCalendar?.(ev.calendarId)) ? ' search__dot--shared' : ''
+          }`,
+          style: { '--chip-color': colorHex(ev.color) },
+        });
 
     const row = el(
       'div',

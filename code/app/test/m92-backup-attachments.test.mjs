@@ -16,12 +16,9 @@ import path from 'node:path';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0912-backup-attach-${process.pid}`);
-const parent = path.dirname(TMP);
-if (!/[\\/]code[\\/]build-tmp$/.test(parent)) {
-  throw new Error(`临时目录必须在 code/build-tmp 下：${TMP}`);
-}
+const TMP = testTmp('tmp-0912-backup-attach');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;

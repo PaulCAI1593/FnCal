@@ -32,12 +32,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0901-folder-bind-${process.pid}`);
-const NAS = path.join(process.cwd(), 'build-tmp', `tmp-0901-nas-root-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0901-folder-bind');
+const NAS = testTmp('tmp-0901-nas-root');
 for (const dir of [TMP, NAS]) fs.rmSync(dir, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 fs.mkdirSync(NAS, { recursive: true });
@@ -113,10 +111,11 @@ async function mintCredential(admin, body) {
 }
 
 function folderIcs({ uid, folder, series = false }) {
+  const day = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10).replace(/-/g, '');
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FnCal Test//EN',
     'BEGIN:VEVENT', `UID:${uid}`, 'SUMMARY:绑定 NAS 文件夹',
-    'DTSTART:20261125T010000Z', 'DTEND:20261125T020000Z',
+    `DTSTART:${day}T010000Z`, `DTEND:${day}T020000Z`,
     ...(series ? ['RRULE:FREQ=DAILY;COUNT=3'] : []),
     ...(folder ? [`X-FNCAL-FOLDER:${folder}`] : []),
     'END:VEVENT', 'END:VCALENDAR', '',
@@ -145,7 +144,6 @@ const PNG = Buffer.from(
 const TEXT = Buffer.from('quarter report 2026-Q4\n', 'utf8');
 const UID = 'd74-bound';
 const SERIES_UID = 'd74-series';
-const RID1 = Date.parse('2026-11-25T01:00:00Z');
 
 try {
   const admin = await login();

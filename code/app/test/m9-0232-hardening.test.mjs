@@ -27,9 +27,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0232-${process.pid}`);
+const TMP = testTmp('tmp-0232');
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
 process.env.CALDAV_USER = 'paulcai';

@@ -17,11 +17,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-b12-legacy-owner-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-b12-legacy-owner');
 fs.rmSync(TMP, { recursive: true, force: true });
 
 const NAS = path.join(TMP, 'nas');

@@ -18,8 +18,9 @@ import http from 'node:http';
 import { UNCAT_COLOR, UNGROUPED_COLOR, OTHER_COLOR, normalizeGroupOrder, buildAnnualCardLayout, layoutToSvg, GROUP_PALETTE, groupColorOf, accentInk, hourPeakLabel, hourCurveSegments, HOUR_CURVE_K, HOUR_HEADROOM, ringSectorPath, buildAnnualReviewData, emojiTitle, longestDurationTexts, heatCellFill, HEAT_EMPTY_COLOR, DEFAULT_ACCENT } from '../lib/annual-review.mjs';
 import * as annualLib from '../lib/annual-review.mjs';
 import { renderAnnualCardPng, getCanvas, ensureFonts, CARD_FONT_FAMILY } from '../lib/card-render.mjs';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-annual-${process.pid}`);
+const TMP = testTmp('tmp-annual');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;

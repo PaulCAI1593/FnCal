@@ -16,6 +16,7 @@ No arguments.
 - Only calendars at `read` or `write` appear. `hidden` calendars are absent entirely — no placeholder, no count.
 - `access` is `"read"` or `"write"`. Use it to decide whether a write tool call is even worth attempting.
 - `type` is `"calendar"` (events) or `"vtodo"` (tasks, 0.8.37). The task tools only write into a `vtodo` calendar.
+- `color` is always a hex value (`#RRGGBB` / `#RRGGBBAA`). Calendar color is stored as hex: the REST API accepts the 9 palette keys or hex and normalizes a key name to its hex value; `colors` filters use palette keys only.
 
 ## list_tags
 
@@ -84,9 +85,14 @@ Governed by `tagDeleteMode`. Deleting removes the tag from the registry **and cl
 | `to` | string | ISO 8601, exclusive; omitted = end of the window |
 | `calendar` | string | calendar id; omitted = all readable calendars |
 | `tags` | string or string[] | optional; a tag name or id; several values mean **union** (match any), combined with the other filters as AND |
+| `q` | string | optional; case-insensitive substring keyword, trimmed. Matches the event title, location and description; location/description take part only when the credential's field mask grants them. Empty = no keyword |
+| `noTag` | bool | optional; `true` = only events with no tag. Cannot be combined with `tags` |
+| `colors` | string or string[] | optional; palette keys `blue`, `indigo`, `violet`, `pink`, `red`, `orange`, `green`, `teal`, `graphite`; several values mean **union**. A manual color (`colorOverride`) wins; otherwise the event's own color and the calendar color both count |
+| `source` | string | optional (1.0.22); `personal` or `shared`; omitted or empty = all. Shared = a shared calendar (member or owner side), or a personal-calendar event with another local-account participant (has `uid`, not organizer/self, status `needs-action` or `accepted`; `declined`, external email, and `uid`-less names do not count). ANDed with other filters. Invalid value → JSON-RPC `-32602` (`data.field: "source"`) |
+| `limit` | integer | optional; 1–100, default 10. The result is cut to this many rows after ordering |
 
 ```json
-{ "from": "…", "to": "…",
+{ "from": "…", "to": "…", "total": 12, "truncated": true,
   "events": [ { "uid": "…", "calendarId": "…", "title": "…", "start": "…", "end": "…",
                 "allDay": false, "allDayDate": null, "allDayEndDate": null,
                 "status": "confirmed", "recurring": false, "busy": true,
@@ -102,6 +108,8 @@ Governed by `tagDeleteMode`. Deleting removes the tag from the registry **and cl
 - `location`, `description`, `attendees` appear **only** if the credential's field mask allows them. A missing key means "not granted".
 - A calendar id that is hidden or unknown → not-found (not an empty list).
 - `tag` is `null` when the event has none; it is not filtered by the field mask.
+- **Search and filters (1.0.18):** `list_events` mirrors the web search box. `q` is trimmed and case-insensitive; it matches title, location and description (location/description only when the mask grants them, so a keyword can never reveal a masked field). `tags` and `colors` are unions within one argument; `q`, `noTag`, `calendar`, `from`/`to` and `tags` are ANDed. `tags` with `noTag`, an unknown `colors` key, or `limit` outside 1–100 → JSON-RPC `-32602` (`invalid`).
+- **Top 10 by default:** the response carries `total` (all matching rows before the cut) and `truncated` (`total > events.length`). With `q`, rows are ordered like the web search: title prefix → title contains → other match; "now or future" (end > now) before past; future ascending by start, past descending. Without `q`, events are ordered by start ascending. Raise `limit` or narrow the range when `truncated` is true.
 - **Lunar repeats (0.8.40):** a lunar series (yearly / monthly) is returned **per occurrence** inside the range — one row per date, not just the master. Each row carries `recurring: true` and `recurrenceId` (a number: the millisecond start of that occurrence's rule slot, which stays the same even after a single occurrence is moved). `lunar` is that occurrence's own lunar date.
 - `lunar` (0.8.37) is the **instance's** lunar date, `{year, month, day, leap, text}`; `lunarRule` is the rule (`{rule, month, day, leap, interval, until}`) or `null`; `recurrence` is the Gregorian rule (`{freq, interval, byDay, monthlyMode, setPos, count, until}`) or `null`. None of the three is filtered by the field mask.
 
@@ -172,6 +180,7 @@ The reply has **two content parts**: one text summary, then the card image.
 | `uid` | string | optional, auto-generated; must equal the `UID:` inside `ics` if both are given |
 | `note` | string | short explanation shown to the human on the proposal |
 | `tag` | string | optional; tag name or id, must already exist; one tag per event |
+| `color` | string\|null | optional; manual color: 9 palette keys (`blue` `indigo` `violet` `pink` `red` `orange` `green` `teal` `graphite`) or `#RRGGBB` / `#RRGGBBAA`; `null` or `""` clears it; invalid → `-32602` (`data.field = "color"`) |
 | `recurrence` | object | optional (0.8.37); Gregorian rule — see below |
 | `lunar` | object | optional (0.8.37); lunar rule — see below; `null` clears it |
 
@@ -195,6 +204,7 @@ The reply has **two content parts**: one text summary, then the card image.
 | `title` `start` `end` `allDay` `location` `description` | | only the fields you pass change |
 | `ifMatch` | string | ETag you last saw; mismatch → conflict instead of overwriting |
 | `tag` | string | tag name or id; an empty string clears the tag; omitted leaves it unchanged |
+| `color` | string\|null | manual color: palette key or hex; `null` or `""` clears the manual color and returns to the calendar color; omitted leaves it unchanged |
 | `recurrence` | object | optional; Gregorian rule, replaces the current one |
 | `lunar` | object | optional; lunar rule, replaces the current one; `null` clears it |
 | `note` | string | proposal explanation |
@@ -239,10 +249,15 @@ Both are optional; they are mutually exclusive and neither may be combined with 
 | `from` / `to` | string | ISO 8601; filter by due date (intersected with the credential window) |
 | `calendar` | string | optional vtodo calendar id |
 | `tags` | string or string[] | union, same as `list_events` |
+| `q` | string | optional; case-insensitive substring over title and notes (notes only when the field mask grants it), same as `list_events` |
+| `noTag` | bool | optional; only tasks with no tag; cannot be combined with `tags` |
+| `colors` | string or string[] | optional; palette keys, union, same as `list_events` |
+| `source` | string | optional (1.0.22); `personal` or `shared`; same semantics as `list_events`. Tasks are classified by their calendar (shared calendars are event calendars only). Invalid value → JSON-RPC `-32602` (`data.field: "source"`) |
+| `limit` | integer | optional; 1–100, default 10 |
 | `done` | bool | optional; filter by completion |
 
 ```json
-{ "from": "…", "to": "…", "generatedAt": "…",
+{ "from": "…", "to": "…", "generatedAt": "…", "total": 8, "truncated": false,
   "tasks": [ { "uid": "…", "calendarId": "…", "title": "…", "due": "…", "allDay": false,
                "done": false, "status": "NEEDS-ACTION", "recurring": true,
                "lunar": { "year": 2026, "month": 10, "day": 1, "leap": false, "text": "十月初一" },
@@ -252,6 +267,8 @@ Both are optional; they are mutually exclusive and neither may be combined with 
 
 - A task with **no** due date is always returned, whatever `from`/`to` say.
 - `generatedAt` (0.8.37) stamps the rolling lunar window; do not cache the list for long when lunar rules are involved.
+- **Search, filters and the 10-row cut (1.0.18):** same semantics as `list_events`. `q` matches title and notes (notes only when the mask grants them); `tags` / `colors` are unions; `noTag` excludes tagged tasks; different arguments are ANDed. The result carries `total` and `truncated`, and returns at most `limit` rows (default 10, range 1–100).
+- With `q`, ordering matches the web search: title prefix → title contains → other match; "now or future" before past (a task's time is its due date); upcoming ascending, past descending. Without `q`, tasks stay ordered by due date ascending with no-due tasks last.
 
 ## get_task
 
@@ -277,12 +294,13 @@ Same not-found text for hidden/unknown/out-of-window — never infer which case 
 | `notes` | string | optional; hidden when the credential's field mask hides `description` |
 | `tag` / `uid` / `note` | string | as on `create_event` |
 | `recurrence` / `lunar` | object | optional; same rules as events |
+| `color` | string\|null | optional; manual color (palette key or hex) or `null` / `""` for none |
 
 Same result shape as `create_event` (`applied`, `etag`, `task`, or `applied:false` + `proposal`).
 
 ## update_task
 
-`uid` required; `title` / `due` / `allDay` / `notes` / `done` / `tag` / `recurrence` / `lunar` (`null` clears) / `ifMatch` optional. Only the fields you pass change.
+`uid` required; `title` / `due` / `allDay` / `notes` / `done` / `tag` / `recurrence` / `lunar` (`null` clears) / `color` (palette key, hex, or `null` / `""` clears the manual color) / `ifMatch` optional. Only the fields you pass change.
 
 ## complete_task
 
@@ -476,6 +494,26 @@ Every settlement on the FnCal approval page produces a hidden receipt retained f
 
 3. **`receipts` piggyback.** Any successful tool reply carries `receipts` when undelivered receipts exist, at most 20 per reply, fields `proposalId`, `action`, `ok`, `decidedAt`; they are marked delivered and the field is absent when there is nothing to deliver. Treat a receipt as a report of what already happened — never as a reason to re-approve or re-submit.
 
+## Subscription calendars (read-only)
+
+A **subscription calendar** is one the user added from an external ICS URL. It is read-only in all three surfaces — the FnCal app, CalDAV clients, and AI/MCP share the same rule.
+
+- The best access a credential can hold on a subscription calendar is `read`. An explicit `write` grant is **normalised to `read`**; a subscription calendar absent from the grant list defaults to `read` (a regular calendar absent from the list stays `hidden`); an explicit `hidden` is kept — the user's choice wins.
+- When the user creates a new subscription, every non-revoked credential of that user is automatically set to `read` for that calendar.
+- Read tools (`list_events`, `get_event`, `find_free_slots`, `list_tasks`, `get_task`) and `list_calendars` behave normally on subscription calendars.
+- Every write tool — `create_event`, `update_event`, `delete_event`, `create_task`, `update_task`, `complete_task`, `delete_task` — and every proposal mode aimed at a subscription calendar fails with the error code `calendar_read_only`（403）. Nothing is written and **no proposal is generated**; say the calendar is read-only, do not retry it and do not try to work around it.
+- There are **no** subscription-management tools. Creating a subscription, changing its URL or sync interval, syncing now, and deleting it are user actions in the FnCal app (REST: `POST /api/v1/calendars/test-subscription`, `POST /api/v1/calendars/<id>/sync`). Do not invent tool names for any of that.
+
+## Task merge (CalDAV clients only — MCP ignores it)
+
+The user can merge the task calendar into a single calendar for CalDAV clients. Entry: 设置 → CalDAV, above the「CalDAV 地址」field. Three controls: the switch, a task-calendar dropdown, and a merge-target dropdown; they save together with the page's「应用」button.
+
+- **On:** a CalDAV client sees **one** merged calendar that declares both `VEVENT` and `VTODO`. Writes are routed back to the real storages: client-written events land in the event calendar, tasks land in the task calendar; deletions are routed back by the object's origin calendar.
+- **Off:** only the mapping is cleared — no data is deleted.
+- Subscription calendars are unaffected by the merge (still read-only, still listed separately).
+- The app looks inconsistent on purpose: with the merge on, the task calendar still appears in the app's calendar list, the todo view and the sidebar; only the CalDAV permission column shows a greyed-out, non-selectable「已合并」with the note「已合并到『某某』，CalDAV 客户端只看到合并后的日历」.
+- **MCP does not sense the merge.** Every tool's calendar arguments keep using the real calendar ids. The merged calendar exists for CalDAV clients only — the app views and AI tools are unchanged, and the MCP tool surface does not change either.
+
 ## Error classes
 
 - Tool level (`isError: true`): not-found (hidden/absent), `read`-level write refusal, out-of-window write refusal, bad time range (`结束时间必须晚于开始时间。`), validation, conflict.
@@ -483,3 +521,30 @@ Every settlement on the FnCal approval page produces a hidden receipt retained f
 - HTTP level (outside JSON-RPC): `401` bad/revoked/missing token, `404` MCP disabled or HTTPS required (also `code: "session_not_found"` for a missing or expired `Mcp-Session-Id`), `429` rate limited (+`Retry-After`), `413` body over 256 KB, `405` for methods other than `POST` / `GET` / `DELETE`.
 - Proxy approval gate: `list_proposals` / `approve_proposal` / `reject_proposal` / `decide_proposals` answer `凭据未开启 AI 端代办批准，请到 FnCal 设置里打开，或在日历界面批准` (`isError`, code `agent_approval_disabled`) when the credential has the switch off. Even with the switch on, approval requires the FnCal popup click; without elicitation the tools answer `approval_requires_ui` and execute nothing.
 - JSON-RPC errors: `-32700` bad JSON, `-32600` malformed request, `-32601` unknown method, `-32602` invalid params — including **calling a write tool the credential does not have**, which is indistinguishable from a typo on purpose.
+
+## Pending list and share requests (1.0.19)
+
+### list_pending
+
+Read-only, no switch or approval needed. Returns `{ proposals, shareInvites, shareTransfers, counts }`. Only items visible to this credential are listed.
+
+- `proposals`: pending AI proposals when the credential has `agentApproval` on; each row carries the proposal fields plus `summary` (server-built confirm text) and `confirmRequired: true`. Empty when agent approval is off.
+- `shareInvites`: pending calendar share invitations addressed to this user — `{ id, inviteId, type: "invite", calendarId, calendarName, fromUserId, fromName, role, createdAt }`. `inviteId` equals `id` (1.0.21); send either as `id` to `handle_share_requests`. Items accepted or rejected already are excluded.
+- `shareTransfers`: pending share transfer requests addressed to this user — `{ id, type: "transfer", kind, calendarId, uid, fromUserId, createdAt }`.
+- Settle proposals with `approve_proposal` / `reject_proposal` / `decide_proposals`; settle invites and transfers with `handle_share_requests`.
+
+### handle_share_requests
+
+Args: `action` (`accept` | `reject`), `items`: 1–100 × `{ type: "invite" | "transfer", id }` (ids taken from `list_pending`). Duplicate ids are collapsed. Governed by switch A (`shareInviteMode`, default `proposal`).
+
+- **proposal mode:** nothing is executed; answers `approval_requires_ui` with `reason: "share_proposal"`, `total`, `approvalUrl`, `message`. Give the user the link; on the one-time page each item is shown with its calendar / inviter and 同意 / 拒绝 (batch for many). One click applies or drops it — no extra Confirm popup. Do not claim it was applied before the user clicks.
+- **direct mode:** applies immediately per item. Reply `{ mode: "direct", action, results: [{ id, type, ok, code?, message? }], ok, failed }`. The server writes an audit entry per item and the normal notifications (invite accepted / rejected, transfer accepted / rejected). Report each item's outcome; do not re-submit failed items without re-reading `list_pending`.
+- Errors per item carry a `code` (for example already handled, expired, or not addressed to this account); one failing item does not stop the others.
+
+### invite_calendar_share
+
+Args: `calendarId`, `toUserId`, `role` (`read` default | `write`). Governed by switch B (`shareInviteOutbound`, default off) — off answers `isError` with `share_outbound_disabled`. On: generates a one-time approval page (`approval_requires_ui`, `reason: "share_outbound"`, `approvalUrl`, message 「已生成一次性确认页…」). The invite only exists after the user clicks 同意执行 on the page; an audit entry records the proposal. Never reuse the link.
+
+### remove_calendar_member
+
+Args: `calendarId`, `uid`. Same switch B and one-time page as `invite_calendar_share`; the page wording is 从日历 … 移除成员 …. On approval the member loses access, is notified, and their local shared view preferences are cleared by the server.

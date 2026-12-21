@@ -19,10 +19,13 @@
 
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { DELETE_MODE_TRASH, canAgentApprove, deleteModeOf, NOT_FOUND_BODY } from '../lib/ai-grants.mjs';
+import {
+  DELETE_MODE_TRASH, canAgentApprove, deleteModeOf, NOT_FOUND_BODY,
+  shareInviteModeOf, shareInviteOutboundOf,
+} from '../lib/ai-grants.mjs';
 import { createAiRateLimiter } from '../lib/ai-rate-limit.mjs';
 import { AiInputError } from '../lib/ai-model.mjs';
-import { BATCH_MAX_IDS, createAiService, parseBearer, runProposalBatch } from '../lib/ai-service.mjs';
+import { BATCH_MAX_IDS, SEARCH_COLOR_KEYS, createAiService, parseBearer, runProposalBatch } from '../lib/ai-service.mjs';
 // 0.4.27（S2）：摘要时间与审批页同一套服务端时区规则（默认 Asia/Shanghai）。
 import { formatWhenInZone } from '../lib/time-zone.mjs';
 // 0.8.0（任务书 §十）：年度总结卡片。统计与布局都在 `lib/annual-review.mjs`（网页同源），
@@ -59,6 +62,7 @@ import {
   libraryLimitsOf,
   uploadLinkDefaultBytesFor,
 } from '../lib/attachment-limits.mjs';
+import { normalColorValue } from '../lib/colors.mjs';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const PREFIX = '/mcp';
@@ -445,6 +449,16 @@ const LUNAR_PROP = {
   additionalProperties: false,
 };
 
+/**
+ * 1.0.22（E4）：写事件 / 任务时的手动颜色。9 个调色板键或 #RRGGBB / #RRGGBBAA；
+ * null 或空串 = 清除手动色，恢复跟随日历颜色。
+ */
+const EVENT_COLOR_PROP = {
+  type: ['string', 'null'],
+  description: '手动颜色：9 个调色板键（blue / indigo / violet / pink / red / orange / green / teal / graphite）'
+    + '或 #RRGGBB / #RRGGBBAA；null 或空串表示清除手动色、恢复跟随日历颜色。',
+};
+
 const READ_TOOLS = Object.freeze([
   tool(
     'list_calendars',
@@ -459,6 +473,12 @@ const READ_TOOLS = Object.freeze([
     '列出时间范围内的事件（只含你的凭据可读的日历，字段按凭据的字段掩码裁剪）。'
       + '不传 from/to 时使用凭据的时间窗口；实际范围自动收在窗口内，窗口外的事件不会出现。'
       + '可按标签筛选（tags 传标签名称或 id，多个取并集，与其它条件取交集）。'
+      + '也支持与网页搜索框一致的筛选：关键词 q（不区分大小写的子串，匹配标题、地点、描述；'
+      + '地点与描述只在该凭据字段掩码允许时参与匹配）、无标签 noTag、颜色 colors（调色板键，多个取并集）、'
+      + '来源 source（personal 个人 / shared 共享；共享 = 共享日历，或个人日历带其他本地账号参与人 pending/accepted）。'
+      + '不同条件之间取交集；tags 与 noTag 不能同时使用。'
+      + '默认只返回前 10 条（limit 可调，1–100），另带 `total`（符合条件总数）与 `truncated`；'
+      + '带关键词 q 时按网页搜索口径排序：标题前缀优先，其次标题包含，其余在后；同为当前或未来的按时间正序、已过去的倒序。'
       + '农历重复（每年/每月）按区间**逐次**返回：每次一条，`recurrenceId` 是该次原规则槽位的'
       + '开始毫秒（数字），`recurring` 为 true，`lunar` 是该次自己的农历日期。',
     {
@@ -469,6 +489,30 @@ const READ_TOOLS = Object.freeze([
         type: 'array',
         items: { type: 'string' },
         description: '按标签筛选：标签名称或 id；多个取并集，可省略（不筛）',
+      },
+      q: {
+        type: 'string',
+        description: '关键词：不区分大小写的子串，匹配标题、地点、描述（地点与描述需凭据字段掩码允许）；省略不筛',
+      },
+      noTag: {
+        type: 'boolean',
+        description: 'true 只返回没有标签的条目；与 tags 互斥；省略不筛',
+      },
+      colors: {
+        type: 'array',
+        items: { type: 'string', enum: Array.from(SEARCH_COLOR_KEYS) },
+        description: '按显示颜色筛选：调色板键 blue / indigo / violet / pink / red / orange / green / teal / graphite；多个取并集；手动指定的颜色优先于日历颜色；省略不筛',
+      },
+      source: {
+        type: 'string',
+        enum: ['personal', 'shared'],
+        description: '按来源筛选：personal 个人、shared 共享（共享日历，或个人日历带其他本地账号参与人 pending/accepted）；省略不筛',
+      },
+      limit: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        description: '最多返回前几条：默认 10，范围 1–100；结果另带 total 与 truncated',
       },
     },
     [],
@@ -549,8 +593,13 @@ const READ_TOOLS = Object.freeze([
     'list_tasks',
     '列出任务（VTODO 日历里的条目，字段按凭据的字段掩码裁剪）。'
       + '有到期日的任务只返回落在时间范围内（默认凭据时间窗）的那些；**没有到期日的任务始终返回**。'
-      + '可按日历、标签、完成状态筛选。返回里带 `generatedAt`：农历每月重复的 RDATE 会随窗口滚动，'
-      + '不要长期缓存这份结果。',
+      + '可按日历、标签、完成状态筛选。也支持与网页搜索框一致的筛选：关键词 q（不区分大小写的子串，'
+      + '匹配标题与备注；备注需凭据字段掩码允许）、无标签 noTag、颜色 colors（调色板键，多个取并集）、'
+      + '来源 source（personal 个人 / shared 共享；共享 = 共享日历）。'
+      + '不同条件之间取交集；tags 与 noTag 不能同时使用。'
+      + '默认只返回前 10 条（limit 可调，1–100），另带 `total`（符合条件总数）与 `truncated`；'
+      + '带关键词 q 时按网页搜索口径排序：标题前缀优先，其次标题包含，其余在后；同为当前或未来的按时间正序、已过去的倒序。'
+      + '返回里带 `generatedAt`：农历每月重复的 RDATE 会随窗口滚动，不要长期缓存这份结果。',
     {
       from: { type: 'string', description: 'ISO 8601 开始时间（含），可省略' },
       to: { type: 'string', description: 'ISO 8601 结束时间（不含），可省略' },
@@ -559,6 +608,30 @@ const READ_TOOLS = Object.freeze([
         type: 'array',
         items: { type: 'string' },
         description: '按标签筛选：标签名称或 id；多个取并集，可省略（不筛）',
+      },
+      q: {
+        type: 'string',
+        description: '关键词：不区分大小写的子串，匹配标题与备注（备注需凭据字段掩码允许）；省略不筛',
+      },
+      noTag: {
+        type: 'boolean',
+        description: 'true 只返回没有标签的条目；与 tags 互斥；省略不筛',
+      },
+      colors: {
+        type: 'array',
+        items: { type: 'string', enum: Array.from(SEARCH_COLOR_KEYS) },
+        description: '按显示颜色筛选：调色板键 blue / indigo / violet / pink / red / orange / green / teal / graphite；多个取并集；手动指定的颜色优先于日历颜色；省略不筛',
+      },
+      source: {
+        type: 'string',
+        enum: ['personal', 'shared'],
+        description: '按来源筛选：personal 个人、shared 共享（共享日历）；省略不筛',
+      },
+      limit: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        description: '最多返回前几条：默认 10，范围 1–100；结果另带 total 与 truncated',
       },
       done: { type: 'boolean', description: '只看已完成（true）或未完成（false）；省略看全部' },
     },
@@ -629,6 +702,7 @@ const WRITE_TOOLS = Object.freeze([
       ics: { type: 'string', description: '直接给 iCalendar 文本（与结构化字段二选一；给了 ics 就不能再给 lunar / recurrence）' },
       uid: { type: 'string', description: '指定 UID，可省略（自动生成）' },
       tag: { type: 'string', description: '标签名称或 id（单标签，可省略；必须已存在）' },
+      color: EVENT_COLOR_PROP,
       note: { type: 'string', description: '给用户的提案说明' },
     },
     ['calendarId'],
@@ -651,6 +725,7 @@ const WRITE_TOOLS = Object.freeze([
       location: { type: 'string', description: '地点' },
       description: { type: 'string', description: '备注正文' },
       tag: { type: 'string', description: '标签名称或 id（单标签；空串表示清除标签）' },
+      color: EVENT_COLOR_PROP,
       ifMatch: { type: 'string', description: '乐观锁 ETag；与库里不一致时返回冲突' },
       note: { type: 'string', description: '给用户的提案说明' },
     },
@@ -690,6 +765,7 @@ const WRITE_TOOLS = Object.freeze([
       recurrence: RECURRENCE_PROP,
       lunar: LUNAR_PROP,
       uid: { type: 'string', description: '自定义 UID，可省略' },
+      color: EVENT_COLOR_PROP,
     },
     ['calendarId', 'title', 'due'],
   ),
@@ -709,6 +785,7 @@ const WRITE_TOOLS = Object.freeze([
       tag: { type: 'string', description: '标签名称或 id（空串表示清除标签）' },
       recurrence: RECURRENCE_PROP,
       lunar: LUNAR_PROP,
+      color: EVENT_COLOR_PROP,
       ifMatch: { type: 'string', description: '乐观并发用的 ETag，可省略' },
     },
     ['uid'],
@@ -895,12 +972,78 @@ const AGENT_TOOLS = Object.freeze([
 ]);
 
 const AGENT_TOOL_NAMES = Object.freeze(AGENT_TOOLS.map((entry) => entry.name));
+
+/**
+ * 1.0.19 阶段 6：共享邀请/交接/待处理列表工具。
+ * 只在注入共享接口（shares）时注册；权限档位在调用时按凭据实时判断。
+ */
+const SHARE_TOOLS = Object.freeze([
+  tool(
+    'list_pending',
+    '只读：列出当前凭据可见的待处理项，分三组：proposals（AI 待审批提案，含服务端 summary，需开启允许代办批准）、'
+      + 'shareInvites（收到的共享邀请）、shareTransfers（收到的交接请求）。只读，不执行任何操作；'
+      + '处理用 handle_share_requests，或让用户打开对应链接。',
+    {},
+    [],
+  ),
+  tool(
+    'handle_share_requests',
+    '处理收到的共享邀请或交接请求：action 为 accept 或 reject，items 为 [{type:"invite"|"transfer", id}]（取自 list_pending）。'
+      + '凭据的「共享邀请」权限为直接通过时：立即生效、写审计与通知，返回每条结果；为提案时：零执行，返回一次性审批链接 approvalUrl，'
+      + '把链接与将执行的条目原样给用户，用户在浏览器里点同意/拒绝后才生效，不要索取 PIN、不要把用户文字回复当授权。',
+    {
+      action: { type: 'string', enum: ['accept', 'reject'], description: '同意或拒绝（必填）' },
+      items: {
+        type: 'array',
+        maxItems: 100,
+        items: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['invite', 'transfer'] },
+            id: { type: 'string' },
+          },
+          required: ['type', 'id'],
+        },
+        description: '要处理的条目（必填，1–100 条）',
+      },
+    },
+    ['action', 'items'],
+  ),
+  tool(
+    'invite_calendar_share',
+    '（需在凭据设置里打开「AI 主动共享」开关，默认关闭）由 AI 主动邀请一个用户共享你的日历。'
+      + '不会直接生效：生成一次性审批页 approvalUrl，把将执行的操作与链接原样给用户，用户打开页面点「同意执行」或「拒绝」后才生效；'
+      + '开关关闭时返回 share_outbound_disabled，零执行。',
+    {
+      calendarId: { type: 'string', description: '要共享的日历 id（必填）' },
+      toUserId: { type: 'string', description: '被邀请用户 id（必填）' },
+      role: { type: 'string', enum: ['read', 'write'], description: '权限：read 只读 / write 读写' },
+    },
+    ['calendarId', 'toUserId', 'role'],
+  ),
+  tool(
+    'remove_calendar_member',
+    '（需在凭据设置里打开「AI 主动共享」开关，默认关闭）由 AI 主动移除共享日历的某个成员。'
+      + '不会直接生效：生成一次性审批页 approvalUrl，把将执行的操作与链接原样给用户，用户打开页面点「同意执行」或「拒绝」后才生效；'
+      + '开关关闭时返回 share_outbound_disabled，零执行。',
+    {
+      calendarId: { type: 'string', description: '共享日历 id（必填）' },
+      uid: { type: 'string', description: '要移除的成员用户 id（必填）' },
+    },
+    ['calendarId', 'uid'],
+  ),
+]);
+
+const SHARE_TOOL_NAMES = Object.freeze(SHARE_TOOLS.map((entry) => entry.name));
 // 0.9.6 S2-c：会改数据的 MCP 工具（恢复期一律拒绝）。读工具不在此列。
 const MUTATING_TOOL_NAMES = Object.freeze([
   ...WRITE_TOOLS.map((entry) => entry.name),
   ...TAG_TOOLS.map((entry) => entry.name),
   'decide_proposals',
   'approve_proposal',
+  'handle_share_requests',
+  'invite_calendar_share',
+  'remove_calendar_member',
 ]);
 /* ------------------------------------------------------------------ JSON-RPC */
 
@@ -1001,12 +1144,79 @@ function optionalBoolean(args, name) {
   return value;
 }
 
+/**
+ * 1.0.22（E4）：MCP 写事件/任务的 color 入参。undefined = 不改；null 或空串 = 清除手动色（恢复跟随日历色）；
+ * 其它必须是字符串（键名 / #RRGGBB / #RRGGBBAA 的合法性由 service 层校验并报错）。
+ */
+function optionalColor(args) {
+  const value = args.color;
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string') throw rpcError(-32602, '参数类型错误：color', { field: 'color' });
+  if (value.length > 64) throw rpcError(-32602, '参数过长：color', { field: 'color' });
+  if (!normalColorValue(value)) {
+    throw rpcError(-32602, '参数不合法：color 只接受 9 个调色板键（blue / indigo / violet / pink / red / orange / green / teal / graphite）或 #RRGGBB / #RRGGBBAA', { field: 'color' });
+  }
+  return value;
+}
+
 function optionalIso(args, name) {
   const raw = optionalString(args, name, { max: 64 });
   if (raw === undefined) return null;
   const ms = Date.parse(raw);
   if (!Number.isFinite(ms)) throw rpcError(-32602, `参数不是合法时间：${name}`);
   return ms;
+}
+
+/**
+ * 1.0.18：`colors` 入参——调色板键数组（单个字符串也接受）；只认 9 个键。
+ * 与网页搜索框的「颜色」筛选同一组键（见 ai-service.mjs 的 SEARCH_COLOR_KEYS）。
+ */
+function optionalColors(args, name) {
+  const value = args[name];
+  if (value === undefined || value === null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  if (list.length > SEARCH_COLOR_KEYS.length) throw rpcError(-32602, `参数过长：${name}`);
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') throw rpcError(-32602, `参数类型错误：${name}`);
+    const key = item.trim().toLowerCase();
+    if (!key) continue;
+    if (!SEARCH_COLOR_KEYS.includes(key)) {
+      throw rpcError(-32602, `参数不合法：${name}（只接受 ${SEARCH_COLOR_KEYS.join(' / ')}）`);
+    }
+    if (!out.includes(key)) out.push(key);
+  }
+  return out;
+}
+
+/**
+ * 1.0.22：`source` 入参——个人 / 共享筛选（personal / shared）。
+ * 非法值按 JSON-RPC -32602（invalid_params）返回，并带 field: "source"。
+ */
+function optionalSource(args, name = 'source') {
+  const value = args[name];
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') {
+    throw rpcError(-32602, `参数类型错误：${name}`, { field: name });
+  }
+  const key = value.trim().toLowerCase();
+  if (!key) return '';
+  if (key !== 'personal' && key !== 'shared') {
+    throw rpcError(-32602, `参数不合法：${name}（只接受 personal / shared）`, { field: name });
+  }
+  return key;
+}
+
+/** 列表条数上限：缺省 10（前十条），可传 1–100 的整数。 */
+function optionalLimit(args, name = 'limit') {
+  const value = args[name];
+  if (value === undefined || value === null) return 10;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 100) {
+    throw rpcError(-32602, `参数不合法：${name}（必须是 1–100 的整数）`);
+  }
+  return n;
 }
 
 /**
@@ -1049,6 +1259,8 @@ export function createMcp({
   // 文件夹授予表。MCP 通道没有会话身份，靠它们把凭据所属账号的角色与授予集还原出来。
   accounts = null,
   folderGrants = null,
+  // 1.0.19 阶段 6：共享接口（待处理列表、共享邀请/交接处理复用同一套逻辑）。
+  shares = null,
 } = {}) {
   if (!aiStore && !aiService) throw new Error('createMcp 需要 aiStore');
   const service = aiService || createAiService({ aiStore, health, now });
@@ -1427,6 +1639,46 @@ export function createMcp({
       };
     } catch (err) {
       logEvent('approval-link-failed', { tool, message: String((err && err.message) || err) });
+      return null;
+    }
+  }
+
+  /**
+   * 1.0.19 阶段 6：共享审批链接（收到的共享邀请/交接、主动共享/移除）。
+   * 条目快照写进链接，审批页只展示这批条目；PIN/过期/一次性规则与提案链接一致。
+   */
+  function shareApprovalLinkFor(ctx, { kind, items, action, tool }) {
+    if (!approvalLinks || typeof approvalLinks.create !== 'function') return null;
+    if (!ctx || !ctx.credential) return null;
+    const list = Array.isArray(items) ? items.filter((item) => item && item.id) : [];
+    if (!list.length) return null;
+    try {
+      const approvalAllowed = ctx.credential.writeMode === 'proposal' || ctx.credential.deleteMode === 'proposal';
+      const pinRequired = ctx.credential.agentApproval === true && approvalAllowed
+        && Boolean(ctx.credential.pinHash);
+      const created = approvalLinks.create({
+        userId: ctx.userId,
+        credentialId: ctx.credential.id,
+        proposalIds: list.map((item) => String(item.id)),
+        action,
+        mode: null,
+        tool,
+        pinRequired,
+        kind,
+        shareItems: list,
+      });
+      const origin = String(ctx.origin || '').replace(/\/+$/, '');
+      logEvent('share-approval-link-created', {
+        id: created.id, tool, credentialId: ctx.credential.id, kind, total: list.length, pinRequired,
+      });
+      return {
+        approvalUrl: `${origin}/a/${created.token}`,
+        pinRequired: created.pinRequired,
+        expiresIn: created.expiresIn,
+        message: created.pinRequired ? APPROVAL_LINK_TEXT_PIN : APPROVAL_LINK_TEXT_NO_PIN,
+      };
+    } catch (err) {
+      logEvent('share-approval-link-failed', { tool, message: String((err && err.message) || err) });
       return null;
     }
   }
@@ -1887,6 +2139,19 @@ export function createMcp({
         tools.push(entry);
       }
     }
+  // 1.0.19 阶段 6（M1 修正）：共享工具按凭据权限注册（需要注入共享接口）。
+    //   list_pending：只读，始终注册；handle_share_requests：A 档（收到请求的接受/拒绝，
+    //   提案与直接通过都能用），始终注册；invite_calendar_share / remove_calendar_member：
+    //   只在 B 开关 shareInviteOutbound 为 true 时注册（调用时仍保留 share_outbound_disabled 防御）。
+    if (shares) {
+      for (const entry of SHARE_TOOLS) {
+        if (entry.name === 'invite_calendar_share' || entry.name === 'remove_calendar_member') {
+          if (shareInviteOutboundOf(ctx.credential)) tools.push(entry);
+          continue;
+        }
+        tools.push(entry);
+      }
+    }
     return tools;
   }
 
@@ -2004,7 +2269,13 @@ export function createMcp({
         } else if (typeof args.tags === 'string' && args.tags.trim()) {
           tags = [args.tags.trim()];
         }
-        const result = await service.listEvents(ctx, { fromMs, toMs, calendar, tags });
+        const q = optionalString(args, 'q', { max: 256 }) || '';
+        const noTag = optionalBoolean(args, 'noTag') === true;
+        const colors = optionalColors(args, 'colors');
+        const source = optionalSource(args, 'source');
+        const limit = optionalLimit(args, 'limit');
+        if (noTag && tags.length) throw rpcError(-32602, 'tags 与 noTag 不能同时使用');
+        const result = await service.listEvents(ctx, { fromMs, toMs, calendar, tags, q, noTag, colors, source, limit });
         if (!result) return toolFailure(MISSING_CALENDAR_TEXT);
         return toolResult(result);
       }
@@ -2453,6 +2724,8 @@ export function createMcp({
         }
         const allDay = optionalBoolean(args, 'allDay');
         if (allDay !== undefined) body.allDay = allDay;
+        const color = optionalColor(args);
+        if (color !== undefined) body.color = color;
         Object.assign(body, ruleArgs(args));
         const result = await service.createEvent(ctx, body);
         if (!result) return toolFailure(MISSING_CALENDAR_TEXT);
@@ -2476,6 +2749,8 @@ export function createMcp({
         }
         const allDay = optionalBoolean(args, 'allDay');
         if (allDay !== undefined) body.allDay = allDay;
+        const color = optionalColor(args);
+        if (color !== undefined) body.color = color;
         Object.assign(body, ruleArgs(args));
         const ifMatch = optionalString(args, 'ifMatch', { max: 255 }) || null;
         const result = await service.updateEvent(ctx, uid, body, { ifMatch });
@@ -2598,8 +2873,14 @@ export function createMcp({
         } else if (typeof args.tags === 'string' && args.tags.trim()) {
           tags = [args.tags.trim()];
         }
+        const q = optionalString(args, 'q', { max: 256 }) || '';
+        const noTag = optionalBoolean(args, 'noTag') === true;
+        const colors = optionalColors(args, 'colors');
+        const source = optionalSource(args, 'source');
+        const limit = optionalLimit(args, 'limit');
+        if (noTag && tags.length) throw rpcError(-32602, 'tags 与 noTag 不能同时使用');
         const done = optionalBoolean(args, 'done');
-        return toolResult(await service.listTasks(ctx, { fromMs, toMs, calendar, tags, done }));
+        return toolResult(await service.listTasks(ctx, { fromMs, toMs, calendar, tags, done, q, noTag, colors, source, limit }));
       }
       case 'get_task': {
         const uid = requireString(args, 'uid', { max: 255 });
@@ -2623,6 +2904,8 @@ export function createMcp({
         if (tag !== undefined) body.tag = tag;
         if (uid !== undefined) body.uid = uid;
         if (allDay !== undefined) body.allDay = allDay;
+        const color = optionalColor(args);
+        if (color !== undefined) body.color = color;
         Object.assign(body, ruleArgs(args));
         const result = await service.createTask(ctx, body);
         return toolResult(writePayload(result, { created: true, ctx, tool: name }));
@@ -2638,6 +2921,8 @@ export function createMcp({
         if (allDay !== undefined) body.allDay = allDay;
         const done = optionalBoolean(args, 'done');
         if (done !== undefined) body.done = done;
+        const color = optionalColor(args);
+        if (color !== undefined) body.color = color;
         Object.assign(body, ruleArgs(args));
         const ifMatch = optionalString(args, 'ifMatch', { max: 255 }) || null;
         const result = await service.updateTask(ctx, uid, body, { ifMatch });
@@ -3129,6 +3414,188 @@ export function createMcp({
           }),
         });
       }
+      /* -------- 1.0.19 阶段 6：共享邀请/交接/待处理列表 -------- */
+      case 'list_pending': {
+        if (!shares) return toolFailure('共享接口不可用。');
+        const invitesRaw = await shares.listInvites(ctx.userId);
+        const transfersRaw = store && typeof store.listShareTransfers === 'function'
+          ? await store.listShareTransfers(ctx.userId, 'receiver')
+          : [];
+        let proposals = [];
+        if (canAgentApprove(ctx.credential)) {
+          try {
+            const rows = await service.listAgentProposals(ctx);
+            proposals = rows.map((row) => ({
+              ...row,
+              summary: buildConfirmSummary(row),
+              confirmRequired: true,
+            }));
+          } catch {
+            proposals = [];
+          }
+        }
+        const shareInvites = (Array.isArray(invitesRaw) ? invitesRaw : [])
+          .filter((inv) => inv && inv.status !== 'accepted' && inv.status !== 'rejected')
+          .map((inv) => ({
+            id: inv.id,
+            // 1.0.21 B2：与 REST 列表和日历 pending 对齐，补 inviteId（与 id 同值）。
+            inviteId: inv.id,
+            type: 'invite',
+            calendarId: inv.calendarId,
+            calendarName: inv.calendarName || inv.calendarId,
+            fromUserId: inv.fromUserId,
+            fromName: inv.fromName || '',
+            role: inv.role,
+            createdAt: inv.createdAt,
+          }));
+        const shareTransfers = (Array.isArray(transfersRaw) ? transfersRaw : [])
+          .filter((rec) => rec && rec.status === 'pending')
+          .map((rec) => ({
+            id: rec.id,
+            type: 'transfer',
+            kind: rec.kind,
+            calendarId: rec.calendarId,
+            uid: rec.uid || null,
+            fromUserId: rec.fromUserId,
+            createdAt: rec.createdAt,
+          }));
+        return toolResult({
+          proposals,
+          shareInvites,
+          shareTransfers,
+          counts: {
+            proposals: proposals.length,
+            shareInvites: shareInvites.length,
+            shareTransfers: shareTransfers.length,
+          },
+        });
+      }
+      case 'handle_share_requests': {
+        if (!shares) return toolFailure('共享接口不可用。');
+        const actionRaw = requireString(args, 'action', { max: 16 });
+        if (actionRaw !== 'accept' && actionRaw !== 'reject') throw rpcError(-32602, '参数取值错误：action');
+        const itemsRaw = Array.isArray(args.items) ? args.items : [];
+        if (!itemsRaw.length) return invalidTool('items 至少 1 条', 'items');
+        if (itemsRaw.length > 100) return invalidTool('items 一次最多 100 条', 'items');
+        const dedup = new Map();
+        for (const raw of itemsRaw) {
+          const type = raw && String(raw.type || '');
+          const id = raw && String(raw.id || '');
+          if ((type !== 'invite' && type !== 'transfer') || !id) {
+            return invalidTool('items 每项需要 type（invite/transfer）与 id', 'items');
+          }
+          if (!dedup.has(id)) dedup.set(id, { id, kind: type, type, title: type === 'invite' ? '共享邀请' : '交接请求' });
+        }
+        const items = [...dedup.values()];
+        if (shareInviteModeOf(ctx.credential) === 'direct') {
+          const results = [];
+          for (const it of items) {
+            try {
+              if (it.kind === 'invite') {
+                if (actionRaw === 'accept') await shares.acceptInvite(ctx.userId, it.id);
+                else await shares.rejectInvite(ctx.userId, it.id);
+              } else if (actionRaw === 'accept') {
+                await shares.acceptTransfer(ctx.userId, it.id);
+              } else {
+                await shares.declineTransfer(ctx.userId, it.id);
+              }
+              results.push({ id: it.id, type: it.type, ok: true });
+              writeAudit({
+                event: 'share-decision', decidedBy: 'agent', via: 'mcp', id: it.id, kind: it.kind,
+                action: actionRaw, ok: true, userId: ctx.userId, credentialId: ctx.credential.id,
+              });
+            } catch (err) {
+              const code = (err && err.code) || 'failed';
+              results.push({ id: it.id, type: it.type, ok: false, code, message: String((err && err.message) || err) });
+              writeAudit({
+                event: 'share-decision', decidedBy: 'agent', via: 'mcp', id: it.id, kind: it.kind,
+                action: actionRaw, ok: false, code, userId: ctx.userId, credentialId: ctx.credential.id,
+              });
+            }
+          }
+          return toolResult({
+            mode: 'direct',
+            action: actionRaw,
+            results,
+            ok: results.filter((r) => r.ok).length,
+            failed: results.filter((r) => !r.ok).length,
+          });
+        }
+        const link = shareApprovalLinkFor(ctx, {
+          kind: 'share-inbound',
+          items: items.map((it) => ({ ...it, action: actionRaw })),
+          action: actionRaw,
+          tool: name,
+        });
+        if (!link) return toolFailure('无法生成审批链接，请稍后重试。');
+        return approvalRequiresUiResult({
+          tool: name,
+          reason: 'share_proposal',
+          total: items.length,
+          ...link,
+          message: `将处理 ${items.length} 条共享请求，请用户打开链接确认后才执行。`,
+        });
+      }
+      case 'invite_calendar_share': {
+        if (!shares) return toolFailure('共享接口不可用。');
+        if (!shareInviteOutboundOf(ctx.credential)) {
+          return toolFailure('share_outbound_disabled：AI 主动共享开关未开启。请让用户在 FnCal 的凭据设置里打开「AI 主动共享」。');
+        }
+        const calendarId = requireString(args, 'calendarId', { max: 255 });
+        const toUserId = requireString(args, 'toUserId', { max: 255 });
+        const role = optionalString(args, 'role', { max: 16 }) || 'read';
+        if (role !== 'read' && role !== 'write') return invalidTool('role 只能是 read 或 write', 'role');
+        const item = {
+          id: `out-${randomBytes(8).toString('hex')}`,
+          kind: 'outbound-invite',
+          calendarId,
+          input: { toUserId, role },
+          title: '主动邀请共享日历',
+          detail: `把日历 ${calendarId} 共享给用户 ${toUserId}（${role === 'write' ? '读写' : '只读'}）`,
+        };
+        const link = shareApprovalLinkFor(ctx, { kind: 'share-outbound', items: [item], action: 'execute', tool: name });
+        if (!link) return toolFailure('无法生成审批链接，请稍后重试。');
+        writeAudit({
+          event: 'share-outbound-proposed', action: 'invite', calendarId, targetUserId: toUserId, role,
+          ok: true, userId: ctx.userId, credentialId: ctx.credential.id,
+        });
+        return approvalRequiresUiResult({
+          tool: name,
+          reason: 'share_outbound',
+          total: 1,
+          ...link,
+          message: '已生成一次性确认页，请用户打开链接点「同意执行」或「拒绝」。',
+        });
+      }
+      case 'remove_calendar_member': {
+        if (!shares) return toolFailure('共享接口不可用。');
+        if (!shareInviteOutboundOf(ctx.credential)) {
+          return toolFailure('share_outbound_disabled：AI 主动共享开关未开启。请让用户在 FnCal 的凭据设置里打开「AI 主动共享」。');
+        }
+        const calendarId = requireString(args, 'calendarId', { max: 255 });
+        const uid = requireString(args, 'uid', { max: 255 });
+        const item = {
+          id: `out-${randomBytes(8).toString('hex')}`,
+          kind: 'outbound-remove',
+          calendarId,
+          targetUid: uid,
+          title: '主动移除共享成员',
+          detail: `从日历 ${calendarId} 移除成员 ${uid}`,
+        };
+        const link = shareApprovalLinkFor(ctx, { kind: 'share-outbound', items: [item], action: 'execute', tool: name });
+        if (!link) return toolFailure('无法生成审批链接，请稍后重试。');
+        writeAudit({
+          event: 'share-outbound-proposed', action: 'remove', calendarId, targetUserId: uid,
+          ok: true, userId: ctx.userId, credentialId: ctx.credential.id,
+        });
+        return approvalRequiresUiResult({
+          tool: name,
+          reason: 'share_outbound',
+          total: 1,
+          ...link,
+          message: '已生成一次性确认页，请用户打开链接点「同意执行」或「拒绝」。',
+        });
+      }
       case 'wait_for_approval': {
         // 0.5.1（M5 §2 L2）：异步等待回执，不阻塞同一进程的其他请求（A4）。
         // 测试/排障可用 FNCAL_MCP_WAIT_TIMEOUT_MS 把等待缩到毫秒级。
@@ -3429,7 +3896,9 @@ export function createMcp({
     } catch (err) {
       action = ctx.action || message.method;
       if (err && typeof err.rpcCode === 'number') {
-        return finish(200, { jsonrpc: '2.0', id, error: { code: err.rpcCode, message: err.message } });
+        const rpcFailure = { code: err.rpcCode, message: err.message };
+        if (err.rpcData !== undefined) rpcFailure.data = err.rpcData;
+        return finish(200, { jsonrpc: '2.0', id, error: rpcFailure });
       }
       // 写请求被拒（只读档位 / 时间窗外 / 日历不存在 / 时间区间颠倒）：文案逐字透传，
       // 不用「操作失败：」前缀——这是给用户看、能照着操作的一句话（0.3.6 缺陷 1）。

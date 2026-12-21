@@ -12,8 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { buildAnnualCardLayout } from '../lib/annual-review.mjs';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-annual-year-${process.pid}`);
+const TMP = testTmp('tmp-annual-year');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;

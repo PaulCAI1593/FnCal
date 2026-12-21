@@ -17,8 +17,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0213-http-${process.pid}`);
+const TMP = testTmp('tmp-0213-http');
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
 process.env.CALDAV_ADMIN_PASSWORD = 'admin-pass-123';

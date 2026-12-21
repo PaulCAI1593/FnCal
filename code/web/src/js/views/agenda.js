@@ -6,7 +6,7 @@ import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { colorHex, colorFg } from '../colors.js';
 // 0.7.0（用户）：日程列表行标题前显示标签「emoji 名称」。
-import { tagForRecord } from '../store.js';
+import { tagForRecord, isSharedCalendar } from '../store.js';
 import { splitTagTitle } from '../tag-display.js';
 import { emptyBlock, emptyButton, hiddenBuckets, hiddenTitle } from './empty-state.js';
 import { t } from '../../i18n/index.js';
@@ -677,7 +677,7 @@ function buildRow(event, dayStart, ctx) {
   const location = String(event.location || '').trim();
 
   const row = el('div', {
-    class: `agenda__event${event.ooo ? ' is-ooo' : ''}${event.declined ? ' is-declined' : ''}`,
+    class: `agenda__event${event.ooo ? ' is-ooo' : ''}${event.declined ? ' is-declined' : ''}${isSharedCalendar(ctx.store?.getCalendar?.(event.calendarId)) ? ' agenda__event--shared' : ''}`,
     tabindex: '0',
     role: 'button',
     dataset: { focusKey: `ev:${event.id}` },

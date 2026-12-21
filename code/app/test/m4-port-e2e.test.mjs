@@ -20,6 +20,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { VERSION } from '../server.mjs';
 import { fileURLToPath } from 'node:url';
+import { testTmp, testTmpFile } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
@@ -63,7 +64,7 @@ function spawnServer({ port, varDir, logFile = null }) {
     ...process.env,
     CALDAV_PORT: String(port),
     CALDAV_HOST: '127.0.0.1',
-    TRIM_PKGVAR: path.join(appRoot, '..', 'build-tmp', varDir),
+    TRIM_PKGVAR: testTmp(varDir),
     CALDAV_USER: 'caldav',
     CALDAV_ADMIN_PASSWORD: 'caldav',
     CALDAV_AUTH: 'on',
@@ -108,7 +109,7 @@ async function main() {
 
   // 干净的 var 目录
   for (const dir of [VAR_A, VAR_B]) {
-    await fs.rm(path.join(appRoot, '..', 'build-tmp', dir), { recursive: true, force: true });
+    await fs.rm(testTmp(dir), { recursive: true, force: true });
   }
 
   /* ---------------- 1. 自定义端口实例 ---------------- */
@@ -151,7 +152,7 @@ async function main() {
     blocker.listen(CONFLICT_PORT, '127.0.0.1', resolve);
   });
 
-  const logFile = path.join(appRoot, '..', 'build-tmp', 'm4-port-conflict.log');
+  const logFile = testTmpFile('m4-port-conflict.log');
   await fs.mkdir(path.dirname(logFile), { recursive: true });
   await fs.writeFile(logFile, '', 'utf8');
   childB = spawnServer({ port: CONFLICT_PORT, varDir: VAR_B, logFile });
@@ -188,8 +189,8 @@ main().catch(async (err) => {
   await stopChild(childB);
   await stopChild(childA);
   if (blocker) await new Promise((resolve) => blocker.close(resolve));
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_A), { recursive: true, force: true }).catch(() => {});
-  await fs.rm(path.join(appRoot, '..', 'build-tmp', VAR_B), { recursive: true, force: true }).catch(() => {});
+  await fs.rm(testTmp(VAR_A), { recursive: true, force: true }).catch(() => {});
+  await fs.rm(testTmp(VAR_B), { recursive: true, force: true }).catch(() => {});
   console.log('SUMMARY: pass=0 fail=1');
   process.exit(2);
 });

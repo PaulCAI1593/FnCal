@@ -17,11 +17,9 @@
  */
 
 import path from 'node:path';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-m90-tags-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-m90-tags');
 
 const { createTagStore, migrateTagState, DEFAULT_GROUP_ID } = await import('../lib/tags.mjs');
 

@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-if (!/code[\\/]build-tmp$/.test(path.join(ROOT, 'build-tmp'))) {
+if (!fs.existsSync(path.join(ROOT, 'app', 'server.mjs'))) {
   throw new Error(`必须在 code 目录运行，实际 cwd=${ROOT}`);
 }
 

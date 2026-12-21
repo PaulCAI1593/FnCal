@@ -103,7 +103,7 @@ function readJsonBody(req) {
   });
 }
 
-export function createApiHandler({ version, auth, kv, admin, data, calendars, attachments = null, instance = null, backup = null, uploadLinks = null, folders = null, tags = null, annual = null, ai = null, aiRest = null, widgetRest = null, restoreLock = null, health = null, reconcileStatus = null, reconcileDiagnostics = null, reconcileFixDavAccess = null, audit = null, securityApi = null, httpsStatus = null }) {
+export function createApiHandler({ version, auth, kv, admin, data, calendars, shares = null, attachments = null, instance = null, backup = null, uploadLinks = null, folders = null, tags = null, annual = null, ai = null, aiRest = null, widgetRest = null, restoreLock = null, health = null, reconcileStatus = null, reconcileDiagnostics = null, reconcileFixDavAccess = null, audit = null, securityApi = null, httpsStatus = null }) {
   async function handleAuth(req, res, pathnameIn) {
     const remoteAddress = (req.socket && req.socket.remoteAddress) || null;
     // M2 §6.2 paths are `/api/v1/auth/*`; the M3.2 implementation used
@@ -464,6 +464,13 @@ export function createApiHandler({ version, auth, kv, admin, data, calendars, at
     const identityRead = pathname === '/api/v1/me' || pathname === '/api/me';
     const gated = pathname.startsWith('/api/v1/kv')
       || pathname.startsWith('/api/v1/calendars')
+      || pathname.startsWith('/api/v1/shares')
+      || pathname === '/api/v1/share-transfers'
+      || pathname.startsWith('/api/v1/share-transfers/')
+      || pathname === '/api/v1/notifications'
+      || pathname.startsWith('/api/v1/notifications/')
+      || pathname.startsWith('/api/v1/shared-events/')
+      || pathname === '/api/v1/users'
       || pathname.startsWith('/api/v1/attachments')
       || pathname.startsWith('/api/v1/tags')
       || pathname.startsWith('/api/v1/tag-groups')
@@ -590,6 +597,26 @@ export function createApiHandler({ version, auth, kv, admin, data, calendars, at
     }
     if (pathname === '/api/v1/kv' || pathname.startsWith('/api/v1/kv/')) {
       return handleKv(req, res, url);
+    }
+    // 1.0.0 P1：日历共享（用户列表 / 邀请 / 权限），必须在日历路由之前分流，
+    // 否则 `/calendars/<id>/shares` 会被 `:calendarId` 当成日历自身的子路径。
+    if (shares && (
+      pathname === '/api/v1/users'
+      || pathname === '/api/v1/shares'
+      || pathname.startsWith('/api/v1/shares/')
+      || pathname === '/api/v1/share-transfers'
+      || pathname.startsWith('/api/v1/share-transfers/')
+      || pathname === '/api/v1/notifications'
+      || pathname.startsWith('/api/v1/notifications/')
+      || pathname.startsWith('/api/v1/shared-events/')
+      || /^\/api\/v1\/calendars\/[^/]+\/shares(\/|$)/.test(pathname)
+      || /^\/api\/v1\/calendars\/[^/]+\/share-transfer\/?$/.test(pathname)
+      || /^\/api\/v1\/calendars\/[^/]+\/events\/[^/]+\/share-transfer\/?$/.test(pathname)
+    )) {
+      if (pathname === '/api/v1/users' && req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed' });
+      }
+      return handleShares(req, res, url);
     }
     if (pathname === '/api/v1/calendars' || pathname.startsWith('/api/v1/calendars/')
 ) {
@@ -786,6 +813,37 @@ export function createApiHandler({ version, auth, kv, admin, data, calendars, at
       return sendJson(res, 403, { ok: false, code: 'csrf', message: 'CSRF 校验失败，请刷新后重试' });
     }
     return tags.handle(req, res, url);
+  }
+
+  /** 1.0.0 P1：日历共享。会话读、会话 + CSRF 写（与日历 REST 同一口径）。 */
+  async function handleShares(req, res, url) {
+    if (!shares) return sendJson(res, 501, { ok: false, code: 'not_implemented' });
+    const identity = await auth.authenticate(req);
+    if (!identity.ok || !identity.account) {
+      return sendJson(res, 401, { ok: false, code: 'unauthorized', message: '请先登录' });
+    }
+    const isWrite = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    if (isWrite && identity.via !== 'session') {
+      return sendJson(res, 401, { ok: false, code: 'session_required', message: '写操作需要登录会话' });
+    }
+    const context = currentContext();
+    if (context) {
+      context.userId = identity.account.id;
+      context.username = identity.account.username;
+      context.displayName = identity.account.displayName || identity.account.username;
+    }
+    const csrfOk = identity.via === 'session' ? auth.validateCsrf(req, identity.account) : false;
+    if (isWrite && !csrfOk) {
+      return sendJson(res, 403, { ok: false, code: 'csrf', message: 'CSRF 校验失败，请刷新后重试' });
+    }
+    // 1.0.0 P1 审查 H1：shares.handle 内部已兜底并记 shares_handler_failed；
+    // 这里再拦一次，保证任何漏网异常也回 500 JSON 而不是让连接悬空。
+    try {
+      return await shares.handle(req, res, url, { authenticated: true, csrfOk });
+    } catch (err) {
+      if (res.headersSent || res.writableEnded) return undefined;
+      return sendJson(res, 500, { ok: false, code: 'internal_error', message: '服务器内部错误' });
+    }
   }
 
   /** Calendar collection REST (0.2.0): session for reads, session+CSRF for writes. */

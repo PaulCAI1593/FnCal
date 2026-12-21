@@ -153,7 +153,13 @@ export function createOfflineKv(remoteKv) {
   const delegated = {};
   // 0.8.51：`syncCalendar` / `testSubscription` 也走白名单。0.8.49 漏了这两项，
   // 真实应用里 store.syncCalendar 为 undefined → 「e.syncCalendar is not a function」。
-  for (const name of ['listCalendars', 'createCalendar', 'updateCalendar', 'deleteCalendar', 'clearCalendar', 'restoreCalendar', 'serverInfo', 'syncCalendar', 'testSubscription']) {
+  // 1.0.0 P1：共享接口同样只在线透传（离线时抛错，调用方按「共享需要联网」提示）。
+  const shareMethods = [
+    'listUsers', 'listShareInvites', 'acceptShareInvite', 'rejectShareInvite',
+    'listCalendarShares', 'addCalendarShare', 'updateCalendarShare', 'removeCalendarShare',
+    'revokeShareInvite',
+  ];
+  for (const name of ['listCalendars', 'createCalendar', 'updateCalendar', 'deleteCalendar', 'clearCalendar', 'restoreCalendar', 'serverInfo', 'syncCalendar', 'testSubscription', ...shareMethods]) {
     if (typeof remoteKv[name] === 'function') delegated[name] = (...args) => remoteKv[name](...args);
   }
 

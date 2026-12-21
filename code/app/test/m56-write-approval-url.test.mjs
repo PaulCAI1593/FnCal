@@ -12,16 +12,14 @@
  *        默认 Asia/Shanghai 显示 12:00–12:30；CALDAV_TIME_ZONE=UTC 时显示 04:00–04:30；
  *        全天显示「全天」。审批页 HTML 输出不变（m54 另有逐字断言）。
  *
- * 环境：从 code 目录运行；TMP 落在 code/build-tmp 下，结束删除。
+ * 环境：从 code 目录运行；TMP 落在系统临时目录下（统一入口 _tmp.mjs），结束删除。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0427-write-link-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0427-write-link');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;

@@ -22,11 +22,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0243-ai-mcp-${process.pid}`);
-if (!/code[\\/]build-tmp$/.test(path.dirname(TMP))) {
-  throw new Error(`临时目录必须在 code/build-tmp 下，实际=${TMP}｜请从 code 目录运行本测试`);
-}
+const TMP = testTmp('tmp-0243-ai-mcp');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 process.env.TRIM_PKGVAR = TMP;
@@ -171,6 +169,11 @@ async function mintCredential(admin, body) {
 const READ_TOOL_NAMES = ['list_calendars', 'list_events', 'get_event', 'find_free_slots', 'list_tags', 'generate_annual_review', 'list_tasks', 'get_task', 'list_attachments', 'get_attachment', 'create_attachment_upload_link'];
 const WRITE_TOOL_NAMES = ['create_event', 'update_event', 'delete_event', 'create_task', 'update_task', 'complete_task', 'delete_task'];
 const TAG_TOOL_NAMES = ['create_tag', 'update_tag', 'delete_tag'];
+  // 1.0.19 阶段 6（M1 修正）：共享工具按凭据权限注册。
+// list_pending（只读）与 handle_share_requests（A 档：处理收到的共享邀请/交接请求）随共享接口注册；
+// invite_calendar_share / remove_calendar_member 只在 B 开关 shareInviteOutbound 打开时注册。
+const SHARE_IN_TOOL_NAMES = ['list_pending', 'handle_share_requests'];
+const SHARE_OUT_TOOL_NAMES = ['invite_calendar_share', 'remove_calendar_member'];
 
 try {
   /* ------------------------------------------------------------ 准备数据 */
@@ -266,9 +269,12 @@ try {
   eq('只读凭据 tools/list → 200', 200, listRead.status);
   const readNames = listRead.body.result.tools.map((tool) => tool.name).sort();
   // 0.8.37 起：8 个读工具；0.9.1 起加 3 个附件工具（2 读 + 1 签发），共 11 个 + 3 个标签工具。
-  eq('只读凭据 11 个读工具（含附件 3 个） + 3 个标签工具', [...READ_TOOL_NAMES, ...TAG_TOOL_NAMES].sort().join(','), readNames.join(','));
+  // 1.0.19 起：只读凭据另有 list_pending 与 handle_share_requests（B 两工具不注册）。
+  eq('只读凭据 11 个读工具（含附件 3 个）+ 3 个标签工具 + 2 个共享只读/处理工具', [...READ_TOOL_NAMES, ...TAG_TOOL_NAMES, ...SHARE_IN_TOOL_NAMES].sort().join(','), readNames.join(','));
   ok('只读凭据没有 create_event', !readNames.includes('create_event'));
   ok('只读凭据没有 delete_event', !readNames.includes('delete_event'));
+  ok('只读凭据（B 关）没有 invite_calendar_share', !readNames.includes('invite_calendar_share'));
+  ok('只读凭据（B 关）没有 remove_calendar_member', !readNames.includes('remove_calendar_member'));
   ok('每个工具都有 inputSchema', listRead.body.result.tools.every((tool) => tool.inputSchema && tool.inputSchema.type === 'object'));
   const deleteTool = listRead.body.result.tools.find((tool) => tool.name === 'delete_event');
   ok('只读凭据看不到 delete_event 定义', !deleteTool);
@@ -277,11 +283,20 @@ try {
   const tokenWrite = writer.token;
   const listWrite = await mcp(rpc('t-2', 'tools/list', {}), { token: tokenWrite });
   const writeNames = listWrite.body.result.tools.map((tool) => tool.name).sort();
-  // 0.9.1 起：11 个读工具（含 3 个附件工具） + 7 个写工具 + 3 个标签工具。
-  eq('可写凭据 11+7+3 个工具', [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, ...TAG_TOOL_NAMES].sort().join(','), writeNames.join(','));
+  // 0.9.1 起：11 个读工具（含 3 个附件工具） + 7 个写工具 + 3 个标签工具；1.0.19 起另有 2 个共享工具。
+  eq('可写凭据（B 关）11+7+3+2 个工具', [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, ...TAG_TOOL_NAMES, ...SHARE_IN_TOOL_NAMES].sort().join(','), writeNames.join(','));
+  ok('可写凭据（B 关）没有 invite_calendar_share', !writeNames.includes('invite_calendar_share'));
+  ok('可写凭据（B 关）没有 remove_calendar_member', !writeNames.includes('remove_calendar_member'));
   const deleteDef = listWrite.body.result.tools.find((tool) => tool.name === 'delete_event');
   // 0.4.13 起删除有双模式：提案模式只出提案，回收站模式立即删除并进回收站。
   ok('delete_event 的 description 讲明双模式', deleteDef.description.includes('提案模式') && deleteDef.description.includes('回收站模式'));
+
+  // 1.0.19（M1）：B 开关 shareInviteOutbound 打开时才注册 invite_calendar_share / remove_calendar_member。
+  const outbound = await mintCredential(admin, { label: 'MCP 主动共享', grants: { default: 'write' }, writeMode: 'direct', shareInviteOutbound: true });
+  const listOutbound = await mcp(rpc('t-2b', 'tools/list', {}), { token: outbound.token });
+  const outboundNames = listOutbound.body.result.tools.map((tool) => tool.name).sort();
+  eq('可写凭据（B 开）11+7+3+2+2 个工具', [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, ...TAG_TOOL_NAMES, ...SHARE_IN_TOOL_NAMES, ...SHARE_OUT_TOOL_NAMES].sort().join(','), outboundNames.join(','));
+  ok('B 开凭据包含 invite_calendar_share 与 remove_calendar_member', outboundNames.includes('invite_calendar_share') && outboundNames.includes('remove_calendar_member'));
 
   const nobody = await mintCredential(admin, { label: 'MCP 全不可见', grants: {} });
   const listNobodyCal = await callTool(nobody.token, 'list_calendars');

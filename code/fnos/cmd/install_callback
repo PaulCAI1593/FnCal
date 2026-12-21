@@ -18,6 +18,8 @@ SECRET_FILE="${VAR_DIR}/secret.key"
 ADMIN_PWD_INIT="${VAR_DIR}/admin-password.init"
 RUN_USER="${TRIM_USERNAME:-${TRIM_RUN_USERNAME:-}}"
 RUN_GROUP="${TRIM_GROUPNAME:-${TRIM_RUN_GROUPNAME:-${RUN_USER}}}"
+# 1.0.10：本脚本要能调用同目录的 main（停掉残留实例、改端口前先停服务）。
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 
 log_info() {
   if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -68,6 +70,14 @@ gen_secret() {
 # 端口占用探测（bash /dev/tcp；失败当作「未占用」，不阻断安装）
 port_in_use() {
   ( exec 3<>"/dev/tcp/127.0.0.1/${1}" ) 2>/dev/null
+}
+
+# 1.0.10：停掉本应用自己的残留实例（重装/覆盖安装时旧服务可能还在跑）。
+# main stop 会按「自家进程」标记回收，不依赖 pid 文件是否还在。
+stop_own_service() {
+  [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/main" ] || return 0
+  bash "${SCRIPT_DIR}/main" stop >/dev/null 2>&1 || true
+  return 0
 }
 
 [ -n "$VAR_DIR" ] || fail "缺少 TRIM_PKGVAR 环境变量。"
@@ -157,12 +167,91 @@ if port_in_use "$HTTPS_PORT"; then
 fi
 log_info "HTTPS 端口：${HTTPS_PORT}（仅开启 HTTPS 后监听）。"
 
-# 安装阶段端口被占用只警告：真正的启动检查在 cmd/main，报中文指引。
+# 1.0.10：安装阶段就拦端口占用。先停掉本应用的残留实例（重装时旧服务可能还没退），
+# 仍被别的程序占用才中止安装——旧版只警告，用户装完才发现服务起不来。
 if port_in_use "$PORT"; then
-  log_info "警告：端口 ${PORT} 当前已被占用；安装继续。若安装后服务无法启动，请先停掉占用它的应用/进程。"
+  log_info "端口 ${PORT} 当前被占用：先尝试停止本应用的残留实例……"
+  stop_own_service
+  WAIT_SEC=0
+  while port_in_use "$PORT" && [ "$WAIT_SEC" -lt 10 ]; do
+    sleep 1
+    WAIT_SEC=$((WAIT_SEC + 1))
+  done
+  if port_in_use "$PORT"; then
+    fail "端口 ${PORT} 已被其他程序占用（已尝试停止本应用的残留实例，仍未释放）。请返回上一步换一个 1024–65535 的空闲端口再安装，否则装好后服务无法启动；如不确定谁占用，可先停用占用它的应用。"
+  fi
+  log_info "端口 ${PORT} 已释放（本应用残留实例已停止）。"
 fi
 
-# 3) var/config.json：只在不存在时创建，保留升级/重装前的用户配置
+# 1.0.10：读现有配置里的端口（重装/覆盖安装时用于与向导值比较）。
+# 没有 node 时用 sed 兜底；读不到就当未知，不做任何改写。
+CUR_PORT=""
+CUR_HTTPS_PORT=""
+if [ -f "$CONFIG_FILE" ]; then
+  if command -v node >/dev/null 2>&1; then
+    CUR_PORT="$(node -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(c.port??""))}catch(e){}' "$CONFIG_FILE" 2>/dev/null || true)"
+    CUR_HTTPS_PORT="$(node -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(c.httpsPort??""))}catch(e){}' "$CONFIG_FILE" 2>/dev/null || true)"
+  fi
+  [ -n "$CUR_PORT" ] || CUR_PORT="$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CONFIG_FILE" | head -n 1)"
+  [ -n "$CUR_HTTPS_PORT" ] || CUR_HTTPS_PORT="$(sed -n 's/.*"httpsPort"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CONFIG_FILE" | head -n 1)"
+fi
+
+# 1.0.10：改配置里的端口（先备份，改完校验 JSON，失败还原）。
+update_config_port() {
+  local key="$1" value="$2" current="$3" bak="${CONFIG_FILE}.bak.$$" tmp="${CONFIG_FILE}.tmp.$$"
+  cp -p "$CONFIG_FILE" "$bak" 2>/dev/null || fail "备份 ${CONFIG_FILE} 失败，已中止（现有配置未改动）。"
+  sed -E 's/"'"${key}"'"[[:space:]]*:[[:space:]]*[0-9]+/"'"${key}"'": '"${value}"'/' "$CONFIG_FILE" >"$tmp" \
+    || { rm -f "$tmp"; fail "写入 ${CONFIG_FILE} 失败（备份在 ${bak}，现有配置未改动）。"; }
+  chmod 640 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$CONFIG_FILE" || { rm -f "$tmp"; fail "替换 ${CONFIG_FILE} 失败（备份在 ${bak}）。"; }
+  if command -v node >/dev/null 2>&1; then
+    node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$CONFIG_FILE" >/dev/null 2>&1 || {
+      cp -p "$bak" "$CONFIG_FILE" 2>/dev/null || true
+      fail "更新后的 config.json 不是合法 JSON，已还原备份 ${bak}。"
+    }
+  fi
+  log_info "已把 ${key} 从 ${current} 改为 ${value}（备份：${bak}）。"
+}
+
+# 1.0.10：把桌面入口的端口固定成实际解析出的端口。
+# 背景：向导端口可以留空（用默认 5280），此时 fnOS 会把 ${wizard_port} 展开成空串，
+# 桌面卡片端口为空就打不开；这里安装完成后回写入口文件，保证「卡片端口 == 服务端口」。
+sync_entry_port() {
+  local entry="" candidate="" tmp="" bak="" cur=""
+  if [ -n "${TRIM_APPDEST:-}" ]; then
+    for candidate in "${TRIM_APPDEST}/ui/config" "${TRIM_APPDEST}/../ui/config"; do
+      if [ -f "$candidate" ]; then entry="$candidate"; break; fi
+    done
+  fi
+  if [ -z "$entry" ]; then
+    log_info "提示：未找到桌面入口文件（TRIM_APPDEST=${TRIM_APPDEST:-<未设置>}），跳过端口回写。"
+    return 0
+  fi
+  cur="$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*"\{0,1\}\([0-9A-Za-z_$\{\}]*\)"\{0,1\}.*/\1/p' "$entry" | head -n 1)"
+  if [ "$cur" = "$PORT" ]; then
+    log_info "桌面入口端口已是 ${PORT}（${entry}），无需回写。"
+    return 0
+  fi
+  tmp="${entry}.tmp.$$"
+  bak="${entry}.bak.$$"
+  cp -p "$entry" "$bak" 2>/dev/null || true
+  sed -E 's/"port"[[:space:]]*:[[:space:]]*("[^"]*"|[0-9]+)/"port": "'"${PORT}"'"/' "$entry" >"$tmp" 2>/dev/null \
+    || { rm -f "$tmp"; log_info "警告：回写桌面入口端口失败（${entry}），卡片可能仍为空端口。"; return 0; }
+  if command -v node >/dev/null 2>&1; then
+    node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$tmp" >/dev/null 2>&1 \
+      || { rm -f "$tmp"; log_info "警告：回写后的桌面入口不是合法 JSON，已跳过（原文件未改）。"; return 0; }
+  fi
+  if mv "$tmp" "$entry" 2>/dev/null; then
+    chmod 644 "$entry" 2>/dev/null || true
+    log_info "已把桌面入口端口固定为 ${PORT}（${entry}；备份 ${bak}）。"
+  else
+    rm -f "$tmp"
+    log_info "警告：替换桌面入口失败（${entry}），卡片可能仍为空端口。"
+  fi
+}
+
+# 3) var/config.json：只在不存在时创建；已存在时保留业务数据，
+#    但端口必须跟随本次安装向导（桌面卡片就是按向导端口生成的）。
 if [ ! -f "$CONFIG_FILE" ]; then
   TMP_CONFIG="${CONFIG_FILE}.tmp.$$"
   cat >"$TMP_CONFIG" <<EOF
@@ -185,8 +274,25 @@ EOF
   fi
   log_info "已写入运行配置：${CONFIG_FILE}（HTTP 端口 ${PORT}，HTTPS 端口 ${HTTPS_PORT}，日志级别 ${LOG_LEVEL}，管理员 ${ADMIN_USER}）。"
 else
-  log_info "已存在运行配置，保留不覆盖：${CONFIG_FILE}。"
+  log_info "已存在运行配置，保留业务数据：${CONFIG_FILE}。"
+  # 1.0.10：重装时让端口跟随安装向导。桌面卡片在安装时按 wizard_port 生成，
+  # 旧版这里一律「保留不覆盖」，于是按提示重装换端口完全无效（卡片新端口、服务旧端口）。
+  if [ -n "$CUR_PORT" ] && [ "$CUR_PORT" != "$PORT" ]; then
+    log_info "注意：本次安装向导端口 ${PORT} 与现有配置 ${CUR_PORT} 不一致。桌面卡片按向导端口生成，因此把服务端口改为 ${PORT}；已配置的 CalDAV 客户端需改用新端口。如需保留 ${CUR_PORT}，请保留数据重装并在向导里填 ${CUR_PORT}。"
+    stop_own_service
+    update_config_port port "$PORT" "$CUR_PORT"
+  elif [ -n "$CUR_PORT" ]; then
+    log_info "服务端口未变化（${PORT}）。"
+  else
+    log_info "提示：现有 config.json 未读到 port 字段，保持原样；如卡片与服务端口不一致，请在应用设置里重新保存端口。"
+  fi
+  if [ -n "${wizard_https_port:-}" ] && [ -n "$CUR_HTTPS_PORT" ] && [ "$CUR_HTTPS_PORT" != "$HTTPS_PORT" ]; then
+    update_config_port httpsPort "$HTTPS_PORT" "$CUR_HTTPS_PORT"
+  fi
 fi
+
+# 3.5) 桌面入口端口与最终端口一致（覆盖「向导端口留空 → 模板展开为空」的情况）
+sync_entry_port
 
 # 4) 初始管理员密码（0.1.6）：
 #    - 安装向导填写的密码（wizard_admin_password / _confirm）优先级最高；

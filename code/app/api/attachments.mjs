@@ -65,6 +65,7 @@ import {
   userQuotaWarnMessage,
 } from '../lib/attachment-limits.mjs';
 import { ATTACHMENT_MESSAGES, decideAttachment, sessionCredential } from '../lib/attachment-policy.mjs';
+import { ROLE, calendarRole } from '../lib/share-policy.mjs';
 
 const ATTACHMENTS_PREFIX = '/api/v1/calendars/';
 const FILE_PREFIX = '/api/v1/attachments/';
@@ -641,6 +642,17 @@ export function createAttachmentsApi({
     const target = await resolveEvent(route.calendarId, parsed.base);
     if (!target) return fail(res, 404, 'event_not_found', MESSAGES.event_not_found);
 
+    // 2026-12-06（用户）：共享日历的附件只能查看 —— 读写档也不允许新增/删除，
+    // 下载 GET 照旧。归属按 ownerId 判，不看 role 的写权限。
+    if (req.method !== 'GET') {
+      const access = typeof store.resolveCalendarAccess === 'function'
+        ? await store.resolveCalendarAccess(route.calendarId, userId).catch(() => null)
+        : null;
+      if (access && calendarRole(userId, access) !== ROLE.OWNER) {
+        return fail(res, 403, 'attachment_shared_view_only', '共享日历的附件只能查看，不能新增或删除');
+      }
+    }
+
     let key = '';
     if (isTodoObject(target.content)) {
       // 任务：一次任务只有一个 UID；重复任务完成时推进到期日，附件留在同一 uid 下。
@@ -910,6 +922,17 @@ export function createAttachmentsApi({
     }
     const target = await resolveEvent(route.calendarId, parsed.base);
     if (!target) return fail(res, 404, 'event_not_found', MESSAGES.event_not_found);
+
+    // 2026-12-06（用户）：共享日历的附件只能查看 —— 读写档也不允许新增/删除，
+    // 下载 GET 照旧。归属按 ownerId 判，不看 role 的写权限。
+    if (req.method !== 'GET') {
+      const access = typeof store.resolveCalendarAccess === 'function'
+        ? await store.resolveCalendarAccess(route.calendarId, userId).catch(() => null)
+        : null;
+      if (access && calendarRole(userId, access) !== ROLE.OWNER) {
+        return fail(res, 403, 'attachment_shared_view_only', '共享日历的附件只能查看，不能新增或删除');
+      }
+    }
 
     let key = '';
     if (isTodoObject(target.content)) {

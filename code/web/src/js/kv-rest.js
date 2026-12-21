@@ -22,9 +22,12 @@
  * 是否一致」记进 `localStorage['cal:lastSaveDiag']`。0.4.8 起界面不再显示这份记录（用户要求去掉设置页底部那行小字），只在排障时从 localStorage 读
  * 诊断本身失败绝不影响保存结果。
  */
-import { apiRequest } from './api-client.js';
+import { apiRequest, ConflictError } from './api-client.js';
 
 const KV_PATH = '/api/v1/kv';
+
+/** 1.0.19 G6：REST KV 版本冲突（409 conflict）的用户可见提示；服务端同文案。 */
+const KV_CONFLICT_MESSAGE = '内容已被更新，请重新载入后保存';
 
 function kvUrl(key) {
   return `${KV_PATH}/${encodeURIComponent(key)}`;
@@ -39,11 +42,51 @@ function prefixOf(pattern) {
 function normalizeItem(item) {
   if (!item || typeof item !== 'object') return null;
   if (typeof item.key !== 'string') return null;
-  return { key: item.key, value: item.value };
+  const out = { key: item.key, value: item.value };
+  // 1.0.19 G6：服务端列表逐项带 etag（旧服务端没有该字段，保持原样不加字段）。
+  if (typeof item.etag === 'string' && item.etag) out.etag = item.etag;
+  return out;
 }
 
 function isMissingEndpoint(err) {
   return err && (err.status === 404 || err.status === 405 || err.status === 501);
+}
+
+/* ---- 1.0.19 G6：保存带版本校验（If-Match / 409 conflict → ConflictError） ---- */
+
+/** api-client 在 `withMeta:true` 时返回的带响应头结果（普通 payload 不算）。 */
+function isMetaResult(result) {
+  return Boolean(result && typeof result === 'object' && result.__apiMeta === true);
+}
+
+/** ETag 规范化：去空白；空串表示「未知」。 */
+function cleanEtag(etag) {
+  return typeof etag === 'string' ? etag.trim() : '';
+}
+
+/** HTTP ETag 头（If-Match）必须是带引号的实体标签；`W/` 前缀与已有引号保留。 */
+function quoteEtag(etag) {
+  const raw = cleanEtag(etag);
+  if (!raw) return '';
+  if (/^W\//i.test(raw) || /^".*"$/.test(raw)) return raw;
+  return `"${raw}"`;
+}
+
+/**
+ * 1.0.19 G6：409 `code:'conflict'` 统一成 ConflictError；已是 ConflictError 或
+ * 其它错误原样返回。ConflictError 带 `status:409`、`conflict:true` 与服务端当前
+ * 版本 etag，调用方（store.js 的 asConflictError）据此走冲突出口。
+ */
+function toConflictError(err) {
+  if (!err) return err;
+  if (err.conflict === true) return err;
+  if (err.status === 409 && err.code === 'conflict') {
+    return new ConflictError(err.message || KV_CONFLICT_MESSAGE, {
+      status: 409,
+      etag: err.currentEtag || err.etag || '',
+    });
+  }
+  return err;
 }
 
 /* ---- 0.4.6 KV 写诊断（localStorage 为唯一载体；禁用/配额满时静默跳过） ---- */
@@ -231,6 +274,39 @@ export function clearKvDiag() {
  *   `request` 可注入（测试用），默认走 api-client 的同源实现。
  */
 export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) {
+  // 1.0.19 G6：每个键最近一次从服务端看到的版本（ETag）。
+  // 来源：list 的逐项 etag、单键 GET 的 ETag 响应头、写成功响应里的 etag。
+  // 保存时用已知 etag 发 If-Match；不知道版本的新键不发（新建不做版本校验）。
+  const etags = new Map();
+
+  function rememberEtag(key, etag) {
+    const raw = cleanEtag(etag);
+    if (raw) etags.set(key, raw);
+    else etags.delete(key);
+  }
+
+  function ifMatchHeaders(known) {
+    const tag = quoteEtag(known);
+    return tag ? { headers: { 'If-Match': tag } } : {};
+  }
+
+  function rememberFromWrite(key, payload) {
+    rememberEtag(key, payload && typeof payload === 'object' && typeof payload.etag === 'string' ? payload.etag : '');
+  }
+
+  /** 批量 POST 响应 `{items:[{key, etag}]}` 里按 key 更新；缺 etag 的键忘掉旧版本。 */
+  function rememberBatch(items, payload) {
+    const entries = payload && Array.isArray(payload.items) ? payload.items : [];
+    const byKey = new Map();
+    for (const entry of entries) {
+      if (entry && typeof entry.key === 'string') byKey.set(entry.key, entry);
+    }
+    for (const item of items) {
+      const entry = byKey.get(item.key);
+      rememberEtag(item.key, entry && typeof entry.etag === 'string' ? entry.etag : '');
+    }
+  }
+
   async function list(pattern, withValues = true) {
     const prefix = prefixOf(pattern);
     const params = new URLSearchParams();
@@ -241,12 +317,23 @@ export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) 
     const query = params.toString();
     const payload = await request(`${endpoint}${query ? `?${query}` : ''}`, { method: 'GET' });
     const items = Array.isArray(payload) ? payload : (payload && payload.items) || [];
-    return items.map(normalizeItem).filter(Boolean);
+    const out = [];
+    for (const raw of items) {
+      const item = normalizeItem(raw);
+      if (!item) continue;
+      if (item.etag) rememberEtag(item.key, item.etag);
+      out.push(item);
+    }
+    return out;
   }
 
   async function get(key) {
     try {
-      const payload = await request(kvUrl(key), { method: 'GET' });
+      // withMeta 只为本模块取响应头 ETag；注入的 request 不认识该选项也不受影响。
+      const result = await request(kvUrl(key), { method: 'GET', withMeta: true });
+      const meta = isMetaResult(result) ? result : null;
+      const payload = meta ? meta.payload : result;
+      if (meta && meta.etag) rememberEtag(key, meta.etag);
       // 契约是「值本身」；后端若包一层 {value} 也接受。
       if (
         payload &&
@@ -259,7 +346,10 @@ export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) 
       }
       return payload;
     } catch (err) {
-      if (err && err.status === 404) return null;
+      if (err && err.status === 404) {
+        etags.delete(key);
+        return null;
+      }
       throw err;
     }
   }
@@ -269,31 +359,46 @@ export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) 
     if (Array.isArray(key)) {
       const items = key
         .filter((item) => item && typeof item.key === 'string')
-        .map((item) => ({ key: item.key, value: item.value }));
+        .map((item) => {
+          const known = etags.get(item.key);
+          return known ? { key: item.key, value: item.value, ifMatch: known } : { key: item.key, value: item.value };
+        });
       if (!items.length) return true;
       const keys = items.map((item) => item.key);
       try {
-        await request(endpoint, { method: 'POST', body: items });
+        const payload = await request(endpoint, { method: 'POST', body: items });
+        rememberBatch(items, payload);
         recordKvWrite({ method: 'POST', path: endpoint, status: 200, keys });
         return true;
       } catch (err) {
         recordKvWrite({ method: 'POST', path: endpoint, status: err && err.status, error: errorKind(err), fallback: true, keys });
-        if (!isMissingEndpoint(err)) throw err;
+        if (!isMissingEndpoint(err)) throw toConflictError(err);
         // 后端暂无批量端点：逐条写。任一失败即整体失败，与批量端点语义一致。
         for (const item of items) {
           try {
-            await request(kvUrl(item.key), { method: 'PUT', body: item.value });
+            const payload = await request(kvUrl(item.key), {
+              method: 'PUT',
+              body: item.value,
+              ...(item.ifMatch ? ifMatchHeaders(item.ifMatch) : {}),
+            });
+            rememberFromWrite(item.key, payload);
             recordKvWrite({ method: 'PUT', path: kvUrl(item.key), status: 200, keys: [item.key] });
           } catch (putErr) {
             recordKvWrite({ method: 'PUT', path: kvUrl(item.key), status: putErr && putErr.status, error: errorKind(putErr), keys: [item.key] });
-            throw putErr;
+            throw toConflictError(putErr);
           }
         }
         return true;
       }
     }
+    const known = etags.get(key);
     try {
-      await request(kvUrl(key), { method: 'PUT', body: value });
+      const payload = await request(kvUrl(key), {
+        method: 'PUT',
+        body: value,
+        ...(known ? ifMatchHeaders(known) : {}),
+      });
+      rememberFromWrite(key, payload);
       recordKvWrite({ method: 'PUT', path: kvUrl(key), status: 200, keys: [key] });
       return true;
     } catch (err) {
@@ -304,12 +409,20 @@ export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) 
       // writeOne / normalizeSettings），仍失败则抛出，由调用方提示重试。
       const fallback = isMissingEndpoint(err);
       recordKvWrite({ method: 'PUT', path: kvUrl(key), status: err && err.status, error: errorKind(err), fallback, keys: [key] });
-      if (!fallback) throw err;
+      if (!fallback) throw toConflictError(err);
       try {
-        await request(endpoint, { method: 'POST', body: [{ key, value }] });
+        const payload = await request(endpoint, {
+          method: 'POST',
+          body: [{ key, value, ...(known ? { ifMatch: known } : {}) }],
+        });
+        const entry =
+          payload && Array.isArray(payload.items)
+            ? payload.items.find((it) => it && it.key === key)
+            : payload;
+        rememberFromWrite(key, entry);
       } catch (postErr) {
         recordKvWrite({ method: 'POST', path: endpoint, status: postErr && postErr.status, error: errorKind(postErr), keys: [key] });
-        throw postErr;
+        throw toConflictError(postErr);
       }
       recordKvWrite({ method: 'POST', path: endpoint, status: 200, keys: [key] });
       return true;
@@ -318,12 +431,17 @@ export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) 
 
   async function del(key) {
     try {
-      await request(kvUrl(key), { method: 'DELETE' });
+      const known = etags.get(key);
+      await request(kvUrl(key), { method: 'DELETE', ...(known ? ifMatchHeaders(known) : {}) });
+      etags.delete(key);
       return true;
     } catch (err) {
       // 删除不存在的键视为成功（store.js 的删除是幂等语义）。
-      if (err && err.status === 404) return true;
-      throw err;
+      if (err && err.status === 404) {
+        etags.delete(key);
+        return true;
+      }
+      throw toConflictError(err);
     }
   }
 
@@ -376,7 +494,137 @@ export function createRestKv({ request = apiRequest, endpoint = KV_PATH } = {}) 
     return request(`${CALENDARS_PATH}/test-subscription`, { method: 'POST', body: { url } });
   }
 
-  return { list, get, set, del, listCalendars, createCalendar, updateCalendar, deleteCalendar, clearCalendar, restoreCalendar, syncCalendar, serverInfo, testSubscription };
+  /* ---- 1.0.0 P1：日历共享（用户 / 邀请 / 成员） ---- */
+
+  const SHARES_PATH = '/api/v1/shares';
+
+  /** 可共享的用户列表（后端只回 id + displayName，不含角色与密码）。 */
+  async function listUsers() {
+    const payload = await request('/api/v1/users', { method: 'GET' });
+    return (payload && payload.users) || [];
+  }
+
+  /** 我收到的共享邀请：`{invites:[{id, inviteId, calendarId, calendarName, fromName, role, createdAt}], count}`（1.0.21 起 inviteId 与 id 同值）。 */
+  async function listShareInvites() {
+    const payload = await request(`${SHARES_PATH}/invites`, { method: 'GET' });
+    return {
+      invites: (payload && payload.invites) || [],
+      count: Number(payload && payload.count) || 0,
+    };
+  }
+
+  async function acceptShareInvite(inviteId) {
+    return request(`${SHARES_PATH}/invites/${encodeURIComponent(inviteId)}/accept`, { method: 'POST' });
+  }
+
+  async function rejectShareInvite(inviteId) {
+    return request(`${SHARES_PATH}/invites/${encodeURIComponent(inviteId)}/reject`, { method: 'POST' });
+  }
+
+  /** 某个日历的成员与待接受邀请（仅发起人可读）：
+   *  `{ shares:[{uid, role, displayName}], pending:[{inviteId, toUserId, displayName, role, createdAt}] }`。 */
+  async function listCalendarShares(calendarId) {
+    const payload = await request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/shares`, { method: 'GET' });
+    return {
+      shares: (payload && payload.shares) || [],
+      pending: (payload && payload.pending) || [],
+    };
+  }
+
+  /** 发起人撤销尚未被接受的邀请（删邀请文件）。 */
+  async function revokeShareInvite(inviteId) {
+    return request(`${SHARES_PATH}/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' });
+  }
+
+  /** 邀请一位用户：`role` = 'read' | 'write'。 */
+  async function addCalendarShare(calendarId, { toUserId, role }) {
+    return request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/shares`, {
+      method: 'POST',
+      body: { toUserId, role },
+    });
+  }
+
+  async function updateCalendarShare(calendarId, uid, role) {
+    return request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(uid)}`, {
+      method: 'PATCH',
+      body: { role },
+    });
+  }
+
+  async function removeCalendarShare(calendarId, uid) {
+    return request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(uid)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /* ---- 1.0.19：主动退出 / 交接请求 / 通知（最小通知存储） ---- */
+
+  /** 成员主动退出共享日历（H6）。 */
+  async function leaveCalendarShare(calendarId, uid) {
+    return request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(uid)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /** 发起人发起整本共享日历交接（G7）。 */
+  async function createCalendarShareTransfer(calendarId, toUid) {
+    return request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/share-transfer`, {
+      method: 'POST',
+      body: { toUid },
+    });
+  }
+
+  /** 发起人发起共享日程（单条）交接（G7）。 */
+  async function createEventShareTransfer(calendarId, uid, toUid) {
+    return request(`${CALENDARS_PATH}/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(uid)}/share-transfer`, {
+      method: 'POST',
+      body: { toUid },
+    });
+  }
+
+  /** 交接请求列表：role='receiver' 收到的，role='sender' 我发出的。 */
+  async function listShareTransfers(role = 'receiver') {
+    const payload = await request(`/api/v1/share-transfers?role=${encodeURIComponent(role)}`, { method: 'GET' });
+    return {
+      role: (payload && payload.role) || role,
+      transfers: (payload && Array.isArray(payload.transfers)) ? payload.transfers : [],
+      count: Number(payload && payload.count) || 0,
+    };
+  }
+
+  async function acceptShareTransfer(id) {
+    return request(`/api/v1/share-transfers/${encodeURIComponent(id)}/accept`, { method: 'POST' });
+  }
+
+  async function declineShareTransfer(id) {
+    return request(`/api/v1/share-transfers/${encodeURIComponent(id)}/decline`, { method: 'POST' });
+  }
+
+  /** 发起人撤回自己发出的待处理交接请求。 */
+  async function withdrawShareTransfer(id) {
+    return request(`/api/v1/share-transfers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  /** 通知列表（G10/G11 最小通知存储）：`{notifications, count, unread}`。 */
+  async function listNotifications() {
+    const payload = await request('/api/v1/notifications', { method: 'GET' });
+    return {
+      notifications: (payload && Array.isArray(payload.notifications)) ? payload.notifications : [],
+      count: Number(payload && payload.count) || 0,
+      unread: Number(payload && payload.unread) || 0,
+    };
+  }
+
+  /** 标记通知已读：ids 为 null 时全部已读。 */
+  async function readNotifications(ids = null) {
+    const body = Array.isArray(ids) && ids.length ? { ids } : { all: true };
+    return request('/api/v1/notifications/read', { method: 'POST', body });
+  }
+
+  return { list, get, set, del, listCalendars, createCalendar, updateCalendar, deleteCalendar, clearCalendar, restoreCalendar, syncCalendar, serverInfo, testSubscription,
+    listUsers, listShareInvites, acceptShareInvite, rejectShareInvite, listCalendarShares, addCalendarShare, updateCalendarShare, removeCalendarShare,
+    revokeShareInvite, leaveCalendarShare, createCalendarShareTransfer, createEventShareTransfer, listShareTransfers,
+    acceptShareTransfer, declineShareTransfer, withdrawShareTransfer, listNotifications, readNotifications };
 }
 
 export { KV_PATH, prefixOf };

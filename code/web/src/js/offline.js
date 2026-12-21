@@ -84,6 +84,21 @@ const DATA_MUTATORS = new Set([
   // 0.7.2：数据体检的修复会写事件/任务，和 saveEvent 同口径拦下；
   // 检查本身（checkCalendarIntegrity）是只读，不在此列。
   'repairCalendarIntegrity',
+  // 1.0.0 P1 日历共享：邀请的接受/拒绝与成员增删改都写服务端，离线态一律拦。
+  'acceptShareInvite',
+  'rejectShareInvite',
+  'addCalendarShare',
+  'updateCalendarShare',
+  'removeCalendarShare',
+  'revokeShareInvite',
+  // 1.0.19 阶段 4：退出共享、交接确认流与通知已读都写服务端，离线态一律拦。
+  'leaveCalendarShare',
+  'createCalendarShareTransfer',
+  'createEventShareTransfer',
+  'acceptShareTransfer',
+  'declineShareTransfer',
+  'withdrawShareTransfer',
+  'readNotifications',
 ]);
 
 // Module-level so the editor opener (modal.js) can consult it

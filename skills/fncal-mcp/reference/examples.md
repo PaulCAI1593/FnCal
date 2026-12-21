@@ -125,3 +125,48 @@ tools/call approve_proposal { "id": "…" }
 - 勾完成用 `complete_task`：到期日推进到下一个农历初一并保持未完成；`completed: true` 表示 `count` / `until` 已经用尽、这一条真的完成了。不要自己算下一期再 `update_task`。
 - 想清掉农历规则：`update_event` / `update_task` 传 `"lunar": null`。
 - 老事件要在原有 `ics` 上加规则是拿不到的：`ics` 与 `lunar` 一起给会返回 `lunar_conflicts_ics`，一个字节都不写。先读出来，再用结构化字段重建。
+
+## 11 搜索与筛选：与网页搜索框同一口径（1.0.18）
+
+用户：「这周有哪些带『评审』的、蓝色或绿色的事件？」
+
+```
+{"name":"list_events","arguments":{
+  "from":"2026-12-14","to":"2026-12-21","q":"评审",
+  "colors":["blue","green"],"limit":20}}
+```
+
+- `q` 去掉首尾空格后做不区分大小写的子串匹配：事件查标题、地点、描述，任务查标题、备注。地点与描述（任务备注）只有在凭据字段掩码允许时才参与匹配——掩码没给的字段既不会返回，也不能靠关键词反推出来。空串等于不搜。
+- `colors` 用调色板键（`blue`、`indigo`、`violet`、`pink`、`red`、`orange`、`green`、`teal`、`graphite`），同组多个值取并集。判定同网页：条目手动改过颜色（`colorOverride`）时只按手动颜色算；否则条目自身颜色与所在日历的颜色都算。
+- 返回值带 `total`（符合全部条件的总数）与 `truncated`；默认只给前 10 条，`limit` 可调到 100。`truncated: true` 时回话要说「符合条件共 N 条，这里是前 M 条」，并建议缩小时间范围或调大 `limit`。
+- 传了 `q` 时排序同网页：标题前缀匹配优先，其次标题包含，再其余；「今天或以后」排在「已过去」前（未来按时间正序、过去按倒序）。不传 `q` 时保持时间正序。
+- 组合规则：不同参数之间是 AND；`tags`、`colors` 各自内部多个值是 OR。`noTag: true` 与 `tags` 不能同时给。
+- 找这周没有分类的事件：`{"name":"list_events","arguments":{"from":"2026-12-14","to":"2026-12-21","noTag":true}}`。
+- 任务同样支持：`{"name":"list_tasks","arguments":{"q":"报销","colors":["orange"],"limit":20}}`；没有到期日的任务照常返回。
+
+## 12 来源筛选：个人 / 共享（1.0.22）
+
+用户：「这周有哪些共享日程？」
+
+```
+{"name":"list_events","arguments":{
+  "from":"2026-12-21","to":"2026-12-28","source":"shared","limit":20}}
+```
+
+- `source` 取 `personal` 或 `shared`；省略或空串等于全部。非法值返回 JSON-RPC `-32602`（`data.field: "source"`）。
+- 共享 = 共享日历下的条目（成员侧或发起人侧），或个人日历里带其他本地账号参与人（有 `uid`、不是发起人或自己、状态为待确认或已接受）。`declined`、外部邮箱、无 `uid` 的灰名不算共享。共享日历下的条目一律算共享。
+- 任务同样支持 `source`，按所在日历判定：共享日历只存在于事件日历，个人任务通常出现在 `source:"personal"`。
+- 与 `q`、`tags`、`noTag`、`colors`、`calendar`、`from`/`to`、`limit` 取交集（AND）。
+- 只看个人日程：`{"name":"list_events","arguments":{"from":"2026-12-21","to":"2026-12-28","source":"personal"}}`。
+
+## 13 写事件 / 任务的手动颜色（1.0.22）
+
+用户：「把明天的评审会标成红色。」
+
+```
+{"name":"update_event","arguments":{"uid":"review-001","color":"red"}}
+```
+
+- `color` 接受 9 个调色板键（`blue`、`indigo`、`violet`、`pink`、`red`、`orange`、`green`、`teal`、`graphite`）或 `#RRGGBB` / `#RRGGBBAA`，`create_event` / `update_event` / `create_task` / `update_task` 都支持。
+- `color: null` 或空串清除手动颜色，恢复跟随所在日历颜色；非法值返回 JSON-RPC `-32602`（`data.field: "color"`）。
+- `colors` 筛选仍只收 9 个调色板键；日历颜色以 hex 落盘（REST API 传键名时会归一化为对应 hex）。

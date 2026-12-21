@@ -6,7 +6,7 @@
 
 ![FnCal 主界面：年视图、左侧日历列表与顶部工具栏](docs/screenshots/main.webp)
 
-当前版本：**0.9.38**
+当前版本：**1.0.23**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/PaulCAI1593/FnCal)](https://github.com/PaulCAI1593/FnCal/releases)
@@ -14,7 +14,7 @@
 
 **项目页面**：<https://paulcai1593.github.io/FnCal/>
 
-**下载**：网页安装包与安卓 APK 在 GitHub 发布页 <https://github.com/PaulCAI1593/FnCal/releases>。AI 技能包单独发版，见 [技能包发布页](https://github.com/PaulCAI1593/FnCal/releases/tag/mcp-skill-v0.9.29)。
+**下载**：网页安装包与安卓 APK 在 GitHub 发布页 <https://github.com/PaulCAI1593/FnCal/releases>。AI 技能包单独发版，见 [技能包发布页](https://github.com/PaulCAI1593/FnCal/releases/tag/mcp-skill-v1.0.22)。
 
 *国内访问慢时可用 [Gitee 镜像](https://gitee.com/Paul1593/FnCal/releases)，内容与 GitHub 相同。*
 
@@ -99,7 +99,7 @@ AI 客户端也能要一张：说「给我 2026 年度总结」或「只要工�
 - 中国法定节日与二十四节气可开关：同一天只显示一个，节日优先，不标调休、不联网，节气按北京时间离线推算。
 - 重复与提醒：支持 RRULE 重复、全天事件与多时区；提醒可设默认值与全天默认值。
 - 导入导出：`.ics` 可导入为新日历或并入现有日历，也可按日历导出，保留时区、重复规则与提醒。
-- 搜索可按关键词与时间范围筛选；重复事件可选「整个系列」或「此事件及以后」。
+- 搜索可按关键词、时间范围与「来源」（全部 / 个人 / 共享）筛选；MCP 另有 `q`、`colors`、`noTag` 参数；重复事件可选「整个系列」或「此事件及以后」。
 - 设置项：时区、每周开始日、是否显示周数、事件默认提醒与默认全天提醒、公共假日与节气开关、主题色。
 - 头像菜单里有「检查更新」：先查 Gitee 镜像，再查 GitHub；发现新版本可直达下载。
 - 多端一致：网页、安卓外壳、标准 CalDAV 客户端读写同一批数据。
@@ -108,11 +108,23 @@ AI 客户端也能要一张：说「给我 2026 年度总结」或「只要工�
 
 ---
 
+## 共享与协作
+
+- **共享日历**：可把日历共享给同一台设备上的其他本地账号，权限分「读写 / 只读」两档。对方在铃铛里接受或拒绝邀请，也可以主动退出；邀请与移除成员由发起人管理。
+- **成员能做什么**：读写成员可编辑已有日程，不能新建或删除；只读成员只能查看。日历属性、成员与共享设置由发起人管理；显示与颜色是各用户自己的本地视图偏好。
+- **共享日程**：共享日历可以整本交接发起人，共享日程可交接发起人；共享日历下的单条日程不单独交接。交接需对方同意，生效后原发起人降为读写成员。
+- **退回个人日历**：成员全部离开、只剩发起人时，该共享日历退回个人日历分组。
+- **订阅日历不可共享**；任务不单独共享。
+- **AI 也能处理共享**：AI 可查看待处理的共享邀请与交接请求并处理（默认提案）；主动邀请或移除成员需要打开「主动共享」开关，并走一次性审批。
+- **一眼认出共享**：共享标记用菱形色点，自己的日历用圆点；共享日历与共享日程带浅色斜线纹理。
+
+---
+
 ## 安装
 
 **系统要求**：飞牛OS（fnOS）≥ 1.2.0401，x86 / arm，依赖 `nodejs_v22`。
 
-1. 下载 `FnCal-0.9.38.fpk`：<https://github.com/PaulCAI1593/FnCal/releases>（国内慢可用 [Gitee 镜像](https://gitee.com/Paul1593/FnCal/releases)）；
+1. 下载 `FnCal-1.0.23.fpk`：<https://github.com/PaulCAI1593/FnCal/releases>（国内慢可用 [Gitee 镜像](https://gitee.com/Paul1593/FnCal/releases)）；
 2. 先核对哈希（见下），再在 fnOS 应用中心安装；
 3. 安装向导里填一个未被占用的空闲端口（建议 1024 以上，避开系统保留端口；不要填 5232，那是 Radicale 的默认端口），并设定管理员用户名与密码；
 4. 装完后点桌面图标，会在浏览器新标签打开 `http://<NAS-IP>:<端口>/`，用刚设的账号登录。
@@ -120,33 +132,33 @@ AI 客户端也能要一张：说「给我 2026 年度总结」或「只要工�
 **核对哈希**
 
 ```bash
-sha256sum FnCal-0.9.38.fpk
-# Windows: Get-FileHash .\FnCal-0.9.38.fpk -Algorithm SHA256
+sha256sum FnCal-1.0.23.fpk
+# Windows: Get-FileHash .\FnCal-1.0.23.fpk -Algorithm SHA256
 ```
 
-期望值也写在 `SHA256SUMS.txt` 里（176 B，两行：本版安装包与 AI 技能包）。
+期望值也写在发布页附带的 `SHA256SUMS.txt` 里（176 B，两行：本版安装包与 AI 技能包）。
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-# Windows: 逐行比对，或 Get-FileHash .\FnCal-0.9.38.fpk -Algorithm SHA256
+# Windows: 逐行比对，或 Get-FileHash .\FnCal-1.0.23.fpk -Algorithm SHA256
 ```
 
-0.9.38 安装包（22,288,733 B）：
+1.0.23 安装包（22,536,679 B）：
 
 ```
-9FCE44A96958A025D9E1200292EE0C544EDD38B2A559AD9C9972D3C11B57DAFD
+EECF1704FCBFFF64A81783746A6F4099244DD8592FAE6D4E3AD101A74B559451
 ```
 
-AI 技能包（40,203 B）：
+AI 技能包（48,107 B）：
 
 ```
-D4190389D7688792A1A09799B932554ED9F30A95783B24F56C6DB4C680E561E8
+CEDD2E653FEDD1DBC074387499C6EB74DEF4E09AAA4CC12CF4EA9B472AE092BC
 ```
 
 **升级**
 
 - **0.8.0 及以后的版本**：在应用中心覆盖安装即可，数据保留。
-- **早于 0.8.0 的版本不能直接覆盖升级**：0.8.0 起应用账号体系有变更。做法是先在应用中心**卸载，卸载时选「保留资料」**，再重新安装 0.9.38，安装向导里**填入与原来完全相同的管理员账号、密码与端口**，数据与设置都会接着用，等于无损更新。卸载时若没有选「保留资料」，数据目录会被一起删掉。
+- **早于 0.8.0 的版本不能直接覆盖升级**：0.8.0 起应用账号体系有变更。做法是先在应用中心**卸载，卸载时选「保留资料」**，再重新安装 1.0.23，安装向导里**填入与原来完全相同的管理员账号、密码与端口**，数据与设置都会接着用，等于无损更新。卸载时若没有选「保留资料」，数据目录会被一起删掉。
 
 账号数据里若已存在 TOTP 种子，升级后会自动转成密文（AES-256-GCM）。
 
@@ -196,9 +208,9 @@ D4190389D7688792A1A09799B932554ED9F30A95783B24F56C6DB4C680E561E8
 | 连接地址 | `http(s)://<你的地址>/mcp`（直连用 http，套 HTTPS 反代用 https；地址在 AI 页的「服务」块里，可复制） |
 | 认证 | `Authorization: Bearer fncal_ai_…` |
 | 协议 | MCP Streamable HTTP。普通请求回 JSON；需要弹窗确认时走 SSE 下行流，`initialize` 后返回 `Mcp-Session-Id`（会话 30 分钟过期、上限 500）。不带会话头的客户端照常可用；批准时返回审批链接（`approval_requires_ui` + `approvalUrl`，10 分钟、每条一次） |
-| 工具 | 读：`list_calendars` / `list_events` / `get_event` / `find_free_slots`；写：`create_event` / `update_event` / `delete_event`（**只读凭据连写工具都看不到**）；标签：`create_tag` / `update_tag` / `delete_tag`（受「新建与编辑」「删除」两组控制）；提案：`list_proposals` / `decide_proposals` / `approve_proposal` / `reject_proposal`（后四个只在凭据开启「对话内代办批准」后可用） |
+| 工具 | 读：`list_calendars` / `list_events` / `get_event` / `find_free_slots` / `list_pending`；写：`create_event` / `update_event` / `delete_event`（**只读凭据连写工具都看不到**）；搜索：`list_events` 与 `list_tasks` 支持 `q`、`colors`、`noTag`、`source`（全部 / 个人 / 共享）；标签：`create_tag` / `update_tag` / `delete_tag`（受「新建与编辑」「删除」两组控制）；提案：`list_proposals` / `decide_proposals` / `approve_proposal` / `reject_proposal`（后四个只在凭据开启「对话内代办批准」后可用）；共享：`handle_share_requests`（处理收到的共享邀请与交接，提案或直接），`invite_calendar_share` / `remove_calendar_member`（打开「主动共享」后经一次性审批页执行） |
 
-附一份 **MCP 技能包**，独立发版，当前 0.9.29：`FnCal-MCP-Skill-0.9.29.zip`（40,203 B / `D4190389D7688792A1A09799B932554ED9F30A95783B24F56C6DB4C680E561E8`），从 [技能包 Release](https://github.com/PaulCAI1593/FnCal/releases/tag/mcp-skill-v0.9.29) 下载，交给 AI 客户端当使用说明。技能包与 FnCal 分开升级：源文件在仓库 `skills/fncal-mcp/`，你说「升级技能包」时 AI 会从 Gitee 镜像与 GitHub 两个地址依次拉最新版并比对版本号，拉不到就用本地版本、不阻塞对话。细节与排错见技能包里的 `reference/setup.md`。
+附一份 **MCP 技能包**，独立发版，当前 1.0.22：`FnCal-MCP-Skill-1.0.22.zip`（48,107 B / `CEDD2E653FEDD1DBC074387499C6EB74DEF4E09AAA4CC12CF4EA9B472AE092BC`），从 [技能包 Release](https://github.com/PaulCAI1593/FnCal/releases/tag/mcp-skill-v1.0.22) 下载，交给 AI 客户端当使用说明。技能包与 FnCal 分开升级：源文件在仓库 `skills/fncal-mcp/`，你说「升级技能包」时 AI 会从 Gitee 镜像与 GitHub 两个地址依次拉最新版并比对版本号，拉不到就用本地版本、不阻塞对话。细节与排错见技能包里的 `reference/setup.md`。
 
 ---
 
@@ -263,13 +275,22 @@ D4190389D7688792A1A09799B932554ED9F30A95783B24F56C6DB4C680E561E8
 docker compose up -d --build      # 然后在 http://<NAS-IP>:5581/ 登录
 ```
 
+也可以直接拉取 GitHub Actions 构建推送的预构建镜像（支持 linux/amd64 与 linux/arm64）：
+
+```bash
+docker pull ghcr.io/paulcai1593/fncal:1.0.23
+docker compose -f docker-compose.ghcr.yml pull && docker compose -f docker-compose.ghcr.yml up -d
+```
+
+镜像地址为 `ghcr.io/paulcai1593/fncal:1.0.23`（另有 `latest` 标签）。完整说明见 [`DOCKER.md`](./DOCKER.md)。
+
 数据放在 `/data` 卷（`accounts.json`、`secret.key`、`calendars/`、`logs/`）。首启可用 `CALDAV_ADMIN_PASSWORD` 直接设定管理员密码；留空则生成随机密码并写入容器内 `/data/admin-initial-password.txt`（0600，首次登录后请立即修改）。容器以 root 进入，入口脚本按 `PUID`/`PGID` 修正 `/data` 属主后降权运行。HTTPS 端口默认 `5243`。
 
 ---
 
 ## 版本记录
 
-每个版本的改动见 [`CHANGELOG.md`](./CHANGELOG.md)。0.6.x 主要变化：设置页签收拢与诊断包迁移、登录设备与接入管理、权限独立提示、桌面卡片接口与安卓桌面卡片、卡片多行排版、二十四节气、手机日号行与跨天条几何修正、节日与节气在月视图、周 / 四日 / 日与日程列表的配色与图标统一、迷你月历精简、日程视图日期列不折行。0.7.x 加入标签系统（分组、拖动排序、按标签筛选、导出写进 `CATEGORIES`），并连续修正月格与周视图排版：名称按本格实际宽度显示、单日全天补 emoji、折叠按每格实测高度、跨天定时事件裁进当天时间轴。0.8.x 加入年度总结卡片（含 MCP 出图、按年份与日历限定）、月视图「还有 N 个」弹层与触屏手势、手机日程视图竖排时间列，并让安卓桌面卡片扩到九款；0.8.34 修复筛选面板点标签会把搜索条收起的问题，并把设置保存的 CSRF 校验放宽到「请求头或 cookie 任一对得上即通过」（内网直连也能保存）。0.8.35–0.8.41 加入农历开关与农历重复（每年 / 每月）、待办重复、MCP 农历与待办工具，并让详情卡、搜索结果、服务端时间范围查询与空闲查询都按农历逐次展开。0.8.42–0.8.53 把全站下拉菜单改成顶层浮层（贴框 4px、空间不足上翻、限高内部滚动），加入在线 ICS 订阅（只能新建日历，只读）与任务合并同步，CalDAV 权限表新增「类型」彩色胶囊，修掉「e.syncCalendar is not a function」与「改了订阅地址仍同步老地址」，导出弹窗的日期框换成自绘弹层，界面错误文案统一为中文。0.8.54–0.9.34 清掉源码注释里的内部协作称呼、给 docker 发布补 release 触发并把 arm64 构建单独拆出（超时 120 分钟、不阻塞发版）、窄屏把「编辑 / 清空 / 导出」三个按钮统一为同高 44px。0.5.x 是手机端形态与 AI 审批链路的成型阶段。
+每个版本的改动见 [`CHANGELOG.md`](./CHANGELOG.md)。0.6.x 主要变化：设置页签收拢与诊断包迁移、登录设备与接入管理、权限独立提示、桌面卡片接口与安卓桌面卡片、卡片多行排版、二十四节气、手机日号行与跨天条几何修正、节日与节气在月视图、周 / 四日 / 日与日程列表的配色与图标统一、迷你月历精简、日程视图日期列不折行。0.7.x 加入标签系统（分组、拖动排序、按标签筛选、导出写进 `CATEGORIES`），并连续修正月格与周视图排版：名称按本格实际宽度显示、单日全天补 emoji、折叠按每格实测高度、跨天定时事件裁进当天时间轴。0.8.x 加入年度总结卡片（含 MCP 出图、按年份与日历限定）、月视图「还有 N 个」弹层与触屏手势、手机日程视图竖排时间列，并让安卓桌面卡片扩到九款；0.8.34 修复筛选面板点标签会把搜索条收起的问题，并把设置保存的 CSRF 校验放宽到「请求头或 cookie 任一对得上即通过」（内网直连也能保存）。0.8.35–0.8.41 加入农历开关与农历重复（每年 / 每月）、待办重复、MCP 农历与待办工具，并让详情卡、搜索结果、服务端时间范围查询与空闲查询都按农历逐次展开。0.8.42–0.8.53 把全站下拉菜单改成顶层浮层（贴框 4px、空间不足上翻、限高内部滚动），加入在线 ICS 订阅（只能新建日历，只读）与任务合并同步，CalDAV 权限表新增「类型」彩色胶囊，修掉「e.syncCalendar is not a function」与「改了订阅地址仍同步老地址」，导出弹窗的日期框换成自绘弹层，界面错误文案统一为中文。0.8.54–0.9.34 清掉源码注释里的内部协作称呼、给 docker 发布补 release 触发并把 arm64 构建单独拆出（超时 120 分钟、不阻塞发版）、窄屏把「编辑 / 清空 / 导出」三个按钮统一为同高 44px。0.9.35–0.9.37 是未发布测试版，内容并入 0.9.38；0.9.38 修复事件与任务的手工颜色刷新后丢失，并把导出日期框改为自绘、默认日历下拉与 CalDAV 表格显示日历色点；0.9.39 改用开发者证书签名出包，功能与 0.9.38 相同。1.0.0 起支持把日历共享给同设备上的其他本地账号（读写 / 只读两档，对方在铃铛里接受或拒绝）；1.0.1–1.0.9 给共享日历与共享日程加上菱形色点、浅色斜线纹理、参与者胶囊与年度总结图例菱形；1.0.10 安装向导端口可留空，重装跟随向导端口；1.0.11–1.0.15 参与者输入支持按 `@` 列出本机账号，权限档称谓统一为「读写 / 只读」，共享入口与纹理修正；1.0.16 修复农历重复只生效一次，并加入循环任务完成后的历史记录；1.0.18 为 MCP 的 `list_events`、`list_tasks` 增加 `q`、`colors`、`noTag` 搜索与筛选；1.0.19 统一共享权限与交接最终规则：读写成员可编辑已有日程、不能新建或删除，成员可主动退出，交接需对方同意、生效后原发起人降为读写成员，共享日历只剩发起人时退回个人日历分组，AI 可查看并处理待处理的共享邀请与交接、在「主动共享」开关下经一次性审批页邀请或移除成员；1.0.21 共享弹窗「交接给」改为候选点选并限定只认候选成员；1.0.22 网页搜索新增「来源」（全部 / 个人 / 共享），MCP 的 `list_events`、`list_tasks` 增加 `source` 参数，REST 与 MCP 的颜色同时接受调色板键与十六进制色值；1.0.23 共享弹窗的「选择用户」「交接给」改为全站一致的自定义下拉，共享弹窗、铃铛共享中心与日历设置「已共享给」重新排版对齐。0.5.x 是手机端形态与 AI 审批链路的成型阶段。
 
 ---
 

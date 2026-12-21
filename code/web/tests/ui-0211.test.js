@@ -185,12 +185,15 @@ describe('C2 延续箭头只在本行末 / 下一行首，且水平居中', () =
     // D10：13×13 图标、描边 2.6、不透明度 .92（比 0.2.11 的 10px/.75 更大更粗）
     expect(cont).toContain('width: 13px');
     expect(cont).toContain('opacity: 0.92');
-    expect(cont).toContain('top: 50%');
+    // 1.0.8（用户 2026-12-06）：垂直居中改走「贴满段高 + flex」，不再用 top:50%。
+    expect(cont).toContain('top: 0');
+    expect(cont).toContain('bottom: 0');
+    expect(cont).toContain('align-items: center');
     // D8：垂直居中；水平不是「居中」而是贴各自那一端。
     // 0.2.18（C4）：方向改由 JS 发的 chevron 图标决定，CSS 不再 scaleX(-1)。
-    expect(rule(viewsCss, '.chip__cont--before')).toMatch(/left: 3px[\s\S]*translateY\(-50%\)/);
+    expect(rule(viewsCss, '.chip__cont--before')).toMatch(/left: 3px/);
     expect(rule(viewsCss, '.chip__cont--before')).not.toContain('scaleX(-1)');
-    expect(rule(viewsCss, '.chip__cont--after')).toMatch(/right: 3px[\s\S]*translateY\(-50%\)/);
+    expect(rule(viewsCss, '.chip__cont--after')).toMatch(/right: 3px/);
     expect(rule(viewsCss, '.chip__cont--after')).not.toContain('scaleX(-1)');
     expect(viewsCss).toMatch(/\.chip__cont svg path,\s*\n\.chip__cont svg polyline \{[^}]*stroke-width: 2\.6/);
     // 月视图 8/22（行末）有箭头的实现路径：segmentEnds 参与判定

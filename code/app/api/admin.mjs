@@ -215,6 +215,28 @@ export function createAdminApi({ accounts, store, auth, audit, logger = null }) 
           return json(res, 400, { ok: false, code: 'last_admin', message: REASONS.last_admin });
         }
       }
+      // 1.0.19 G11：有主持共享对象时不许直接删账号，须先逐个交接或删除；
+      // 管理员带 ?force=1 时级联删除其主持的共享对象（成员/参与人随 deleteUser 清理）。
+      const force = ['1', 'true', 'yes'].includes(String(url.searchParams.get('force') || '').toLowerCase());
+      let shared = { calendars: [], events: [], count: 0 };
+      try {
+        shared = await store.ownedSharedObjects(target.id);
+      } catch (err) {
+        if (logger) logger.event('account-share-scan-failed', {
+          actor: actor.username, username: target.username, error: err && err.message ? err.message : String(err),
+        });
+      }
+      if (shared.count > 0 && !force) {
+        return json(res, 409, {
+          ok: false,
+          code: 'has_shared_objects',
+          message: '该账号名下还有共享对象，请先逐个交接或删除后再删除账号',
+          shared: {
+            calendarIds: shared.calendars.map((item) => item.id),
+            eventIds: shared.events.map((item) => `${item.calendarId}/${item.uid}`),
+          },
+        });
+      }
       try {
         await store.deleteUser(target.id);
       } catch (err) {
@@ -228,8 +250,17 @@ export function createAdminApi({ accounts, store, auth, audit, logger = null }) 
         return json(res, 404, { ok: false, code: 'not_found', message: REASONS.not_found });
       }
       audit.accountDeleted({ actor: actor.username, username: target.username, id: target.id, remoteAddress });
-      if (logger) logger.event('account-deleted-admin', { actor: actor.username, username: target.username });
-      return json(res, 200, { ok: true, deleted: target.username });
+      if (logger) logger.event('account-deleted-admin', {
+        actor: actor.username, username: target.username, forced: shared.count > 0,
+        sharedCalendars: shared.calendars.length, sharedEvents: shared.events.length,
+      });
+      return json(res, 200, {
+        ok: true, deleted: target.username, forced: shared.count > 0,
+        shared: {
+          calendarIds: shared.calendars.map((item) => item.id),
+          eventIds: shared.events.map((item) => `${item.calendarId}/${item.uid}`),
+        },
+      });
     }
 
     return json(res, 404, { ok: false, code: 'not_found', message: '接口不存在' });

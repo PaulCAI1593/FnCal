@@ -129,7 +129,8 @@ function slotsUpTo(master, upToMs) {
     leap: master.lunarLeap === true,
     now: genMs,
     interval: Math.max(1, Math.round(Number(master.lunarInterval) || 1)),
-    until: Number.isFinite(master.lunarUntil) ? Number(master.lunarUntil) : null,
+    // 1.0.16：旧数据里存过 lunarUntil:0（表示不结束），不能当上界。
+    until: Number.isFinite(master.lunarUntil) && Number(master.lunarUntil) > 0 ? Number(master.lunarUntil) : null,
   };
   let result;
   if (monthly) {

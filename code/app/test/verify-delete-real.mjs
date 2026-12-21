@@ -7,12 +7,13 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testTmp } from './_tmp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = 5398;
 const BASE = `http://127.0.0.1:${PORT}`;
-const VAR = path.join(appRoot, '..', 'build-tmp', '.var-delete-0203');
+const VAR = testTmp('.var-delete-0203');
 const USER = 'caldav';
 const PASS = 'Delete-0203-Pass';
 const BASIC = `Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`;

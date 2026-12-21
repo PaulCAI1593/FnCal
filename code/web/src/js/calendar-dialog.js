@@ -9,11 +9,11 @@ import { icon } from './icons.js';
 import { mountDialog } from './recurrence-dialog.js';
 import { openTextNameDialog } from './category-dialog.js';
 import { EVENT_COLORS, colorHex, customColorSwatch } from './colors.js';
-import { t } from '../i18n/index.js';
-import { enhanceSelect } from './select-listbox.js';
+import { t } from '../i18n/index.js';import { enhanceSelect } from './select-listbox.js';
 import { toast } from './toast.js';
 import { friendlyError } from './error-text.js';
-
+// 1.0.8（用户 2026-12-06）：共享日历的色点画菱形，这里与侧栏用同一判定。
+import { isSharedCalendar } from './store.js';
 const NAME_MAX = 50;
 const DESC_MAX = 200;
 
@@ -79,8 +79,65 @@ function subscriptionStatusText(cal) {
   return t('calendar.subscription.at', { time: when });
 }
 
-export function openCalendarSettings({ calendar, onSave, onExport, onSaveUrl, onSync, onSyncCalendar }) {
+/**
+ * 1.0.0 P1（用户 2026-12-06）：发起人侧在日历设置里显示「已共享给」名单。
+ *
+ * 先按 `calendar.shares` 的 uid 渲染，再异步换成显示名与待接受人数；
+ * 取不到就保留 uid，这只读信息块不阻塞弹窗。
+ */
+function sharedMembersBlock(calendar, listShares) {
+  const nameNodes = new Map();
+  const list = el('div', { class: 'cal-share-info__group' });
+  for (const share of calendar.shares) {
+    const name = el('span', { class: 'cal-share-info__value', text: share.uid });
+    nameNodes.set(share.uid, name);
+    list.append(
+      el('div', { class: 'cal-share-info__row cal-share-info__row--member' }, [
+        name,
+        el('span', {
+          class: 'cal-share-info__role',
+          text: share.role === 'write' ? t('share.role.write') : t('share.role.read'),
+        }),
+      ]),
+    );
+  }
+  const block = el('div', { class: 'cal-share-info' }, [
+    el('div', { class: 'cal-share-info__row cal-share-info__row--head' }, [
+      el('span', { class: 'cal-share-info__label', text: t('share.info.members') }),
+    ]),
+    list,
+  ]);
+  void (async () => {
+    try {
+      if (typeof listShares !== 'function') return;
+      const data = await listShares(calendar.id);
+      const named = Array.isArray(data && data.shares) ? data.shares : [];
+      for (const item of named) {
+        const node = nameNodes.get(item.uid);
+        if (node && item.displayName) node.textContent = item.displayName;
+      }
+      const pending = Array.isArray(data && data.pending) ? data.pending.length : 0;
+      if (pending > 0) {
+        block.append(
+          el('div', { class: 'cal-share-info__row cal-share-info__row--pending' }, [
+            el('span', { class: 'cal-share-info__label', text: t('share.info.pending') }),
+            el('span', { class: 'cal-share-info__value', text: String(pending) }),
+          ]),
+        );
+      }
+    } catch {
+      // 只读展示：取不到名字就保留 uid，不打断设置弹窗。
+    }
+  })();
+  return block;
+}
+
+export function openCalendarSettings({ calendar, onSave, onExport, onShare, onSaveUrl, onSync, onSyncCalendar, listShares }) {
   const isSystemTask = calendar.type === 'vtodo' || calendar.id === 'tasks';
+  // 1.0.0 P1：只读共享日历的设置在本地只读展示（保存会被后端 403，入口先关掉）。
+  const sharedReadOnly = calendar.shared === true && calendar.role === 'read';
+  // 1.0.19 G14：共享日历成员（含读写档）只能改本地颜色/显示；名称与描述由发起人管理。
+  const sharedMember = calendar.shared === true && calendar.role !== 'owner';
   // 0.2.4（真机 P0-6）：只有系统「任务」日历锁名称；其它 VTODO 日历不在此列。
   const nameLocked = calendar.id === 'tasks' || (calendar.protected === true && calendar.type === 'vtodo');
   const nameInput = el('input', {
@@ -91,7 +148,7 @@ export function openCalendarSettings({ calendar, onSave, onExport, onSaveUrl, on
     'aria-label': t('calendar.name'),
     autocomplete: 'off',
     // 0.2.4（真机 P0-6）：「任务」是系统日历，名称不可改（普通日历照常可改名）。
-    disabled: nameLocked,
+    disabled: nameLocked || sharedReadOnly || sharedMember,
   });
   nameInput.spellcheck = false;
   const descInput = el('textarea', {
@@ -101,6 +158,7 @@ export function openCalendarSettings({ calendar, onSave, onExport, onSaveUrl, on
     'aria-label': t('calendar.description'),
   });
   descInput.value = calendar.description || '';
+  if (sharedReadOnly || sharedMember) descInput.disabled = true;
   // 描述字数计数（右下角 {n}/200，12px --text-3）。
   const descCount = el('span', {
     class: 'cal-count',
@@ -390,6 +448,54 @@ export function openCalendarSettings({ calendar, onSave, onExport, onSaveUrl, on
         descCount,
       ]),
       subscriptionBlock,
+      // 1.0.0 P1（W20，用户改口径）：发起人与我的权限从侧栏移到日历设置，只读展示。
+      calendar.shared === true
+        ? el('div', { class: 'cal-share-info' }, [
+          el('div', { class: 'cal-share-info__row' }, [
+            el('span', { class: 'cal-share-info__label', text: t('share.info.owner') }),
+            el('span', {
+              class: 'cal-share-info__value',
+              text: calendar.sharedBy || t('share.info.ownerUnknown'),
+            }),
+          ]),
+          el('div', { class: 'cal-share-info__row' }, [
+            el('span', { class: 'cal-share-info__label', text: t('share.info.role') }),
+            el('span', {
+              class: 'cal-share-info__value',
+              text: calendar.role === 'write' ? t('share.role.write') : t('share.role.read'),
+            }),
+          ]),
+        ])
+        : null,
+      // 1.0.0 P1（用户 2026-12-06）：发起人侧也显示共享内容——已共享给谁、什么权限。
+      !calendar.shared && Array.isArray(calendar.shares) && calendar.shares.length
+        ? sharedMembersBlock(calendar, listShares)
+        : null,
+      // 1.0.0 P1：共享入口。发起人点按钮开共享弹窗；参与者只看到说明，没有管理入口。
+      calendar.shared === true && calendar.role !== 'owner'
+        ? el('p', { class: 'cal-hint cal-hint--shared', text: t('share.dialog.participantHint') })
+        : null,
+      // 1.0.0 P1 审查 M6：共享日历（含读写档）也不显示「共享」按钮——
+      // 成员由发起人管理，参与者在弹窗里只看到信息区与说明。
+      onShare && !sharedReadOnly && !locked && calendar.shared !== true
+        ? el('button', {
+          class: 'btn cal-share',
+          type: 'button',
+          text: t('calendar.share'),
+          on: {
+            click: () => {
+              close();
+              onShare();
+            },
+          },
+        })
+        : null,
+      sharedReadOnly
+        ? el('p', { class: 'cal-hint cal-hint--shared', text: t('share.readOnlyToast') })
+        : null,
+      sharedMember && !sharedReadOnly
+        ? el('p', { class: 'cal-hint cal-hint--shared cal-hint--local', text: t('share.dialog.localHint') })
+        : null,
       // 0.2.1（#12）：导出入口从行菜单移到日历设置弹窗，替换原来的
       // 「只显示此日历」按钮（只显示保留在行菜单）。
       onExport && !locked
@@ -409,12 +515,16 @@ export function openCalendarSettings({ calendar, onSave, onExport, onSaveUrl, on
     el('div', { class: 'modal__foot' }, [
       el('div', { class: 'spacer' }),
       el('button', { class: 'btn', type: 'button', text: t('common.cancel'), on: { click: () => close() } }),
-      el('button', { class: 'btn btn--primary', type: 'submit', text: t('common.save') }),
+      // 1.0.0 P1：只读共享日历不给「保存」——后端会 403，界面先关掉入口。
+      sharedReadOnly
+        ? null
+        : el('button', { class: 'btn btn--primary', type: 'submit', text: t('common.save') }),
     ]),
   ]);
 
   dialog.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (sharedReadOnly) return;
     const name = nameInput.value.trim().slice(0, NAME_MAX).trim();
     // 0.2.8（用户）：「任务」名称锁定，但**描述与颜色仍可改**——保存时只提交
     // description/color，不提交 displayName（后端也会拒绝改 tasks 名称）。
@@ -426,6 +536,12 @@ export function openCalendarSettings({ calendar, onSave, onExport, onSaveUrl, on
       color: colorKey,
       description: descInput.value.trim().slice(0, DESC_MAX),
     };
+    // 1.0.19 G14：共享成员保存时只提交本地颜色，名称/描述不发给服务端。
+    if (sharedMember) {
+      close();
+      onSave({ color: colorKey });
+      return;
+    }
     if (!nameLocked) patch.displayName = name;
     if (isSubscription) {
       const interval = Number(intervalSelect ? intervalSelect.value : calendar.syncIntervalMin);
@@ -593,7 +709,10 @@ export function openCalendarPicker({ calendars, title, onPick }) {
         type: 'button',
         on: { click: () => { close(); onPick(cal); } },
       }, [
-        el('span', { class: 'cal-select__dot', style: { background: colorHex(cal.color) } }),
+        el('span', {
+          class: `cal-select__dot${isSharedCalendar(cal) ? ' cal-select__dot--shared' : ''}`,
+          style: { background: colorHex(cal.color) },
+        }),
         el('span', { class: 'cal-picker__name', text: cal.displayName }),
       ]),
     );

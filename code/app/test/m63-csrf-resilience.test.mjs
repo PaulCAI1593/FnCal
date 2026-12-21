@@ -20,8 +20,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { testTmp } from './_tmp.mjs';
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-csrf-${process.pid}`);
+const TMP = testTmp('tmp-csrf');
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 const LOG_FILE = path.join(TMP, 'logs', 'app.log');

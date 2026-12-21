@@ -563,12 +563,14 @@ describe('0.2.19 D5 搜索面板与输入框最大宽度 400px', () => {
 
 /* ------------------------------------------------------------------ D6 */
 
-describe('0.2.19 D6 日历菜单共享文案（0.4.4 改「共享（后续支持）」）', () => {
-  it('文案为「共享（后续支持）」，不再出现版本号标签', () => {
-    expect(t('calendar.share')).toBe('共享（后续支持）');
+describe('0.2.19 D6 日历菜单共享文案（1.0.0 P1 起共享已可用，去掉「后续支持」）', () => {
+  it('文案为「共享」，不再出现版本号标签或「后续支持」', () => {
+    // 1.0.0 P1（W16）：共享入口已实现，文案从「共享（后续支持）」改为「共享」。
+    expect(t('calendar.share')).toBe('共享');
     expect(t('calendar.share')).not.toContain('0.2.1');
     expect(t('calendar.share')).not.toContain('0.3.0');
-    expect(READ('src/i18n/zh-CN.js')).toContain("'calendar.share': '共享（后续支持）'");
+    expect(t('calendar.share')).not.toContain('后续支持');
+    expect(READ('src/i18n/zh-CN.js')).toContain("'calendar.share': '共享'");
   });
 });
 

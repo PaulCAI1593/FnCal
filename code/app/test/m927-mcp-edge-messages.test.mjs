@@ -177,7 +177,7 @@ ok('R27-7 技能 frontmatter 版本与最低 FnCal 版本同步', () => {
   const min = /^fncalMinVersion:\s*(\S+)$/m.exec(skill);
   assert(version && min, 'SKILL.md 缺 version 或 fncalMinVersion');
   assert(version[1] === min[1], `version=${version[1]} 与 fncalMinVersion=${min[1]} 不一致`);
-  assert(version[1] === '0.9.29', `技能版本应为 0.9.29，实际 ${version[1]}`);
+  assert(version[1] === '1.0.22', `技能版本应为 1.0.22，实际 ${version[1]}`);
 });
 
 console.log(`\nSUMMARY: pass=${checks - failed} fail=${failed} codes=${uniqueCodes.length + DECISION_CODES.length}`);

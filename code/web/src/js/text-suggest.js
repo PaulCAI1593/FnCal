@@ -36,7 +36,7 @@ export function stripLeadingEmoji(text) {
  * @param {(value: string) => void} [opts.onPick]  after a suggestion lands
  * @returns {{element: HTMLElement, close: () => void, isOpen: () => boolean}}
  */
-export function createTextSuggest({ input, container, source, max = 8, onPick = null }) {
+export function createTextSuggest({ input, container, source, max = 8, onPick = null, emptyText = '' }) {
   container.classList.add('has-suggest');
   const menuId = `text-suggest-${++seq}`;
   const menu = el('div', {
@@ -127,12 +127,29 @@ export function createTextSuggest({ input, container, source, max = 8, onPick = 
     options = list.map((item, i) => ({ node: menu.children[i], value: item.text }));
   }
 
+  /** 没有任何候选时的说明行（用户 m01915：打了 @ 要能看到框，不是静默不动）。
+   *  不可点、不参与键盘选择；有任何候选时不会出现。 */
+  function showEmpty() {
+    menu.replaceChildren(el('div', { class: 'text-suggest__empty', text: emptyText }));
+    options = [];
+    active = -1;
+    menu.hidden = false;
+    open = true;
+    input.setAttribute('aria-expanded', 'true');
+    input.removeAttribute('aria-activedescendant');
+    document.addEventListener('pointerdown', onOutside, true);
+  }
+
   function show() {
     if (suppress) return;
     const q = input.value.trim();
     if (!q) return close();
     const list = matches(q);
-    if (!list.length) return close();
+    if (!list.length) {
+      if (emptyText) showEmpty();
+      else close();
+      return;
+    }
     build(list);
     menu.hidden = false;
     open = true;
@@ -187,9 +204,14 @@ export function createTextSuggest({ input, container, source, max = 8, onPick = 
       setActive(e.key === 'Home' ? 0 : options.length - 1);
     } else if (e.key === 'Enter') {
       // 候选展开时 Enter 只填入，不提交表单（0.7.7 派单）。
-      e.preventDefault();
-      e.stopPropagation();
-      if (active >= 0) pick(options[active].value);
+      // 只有说明行（没有可选项）时不拦截，让输入框自己的 Enter 生效。
+      if (active >= 0 && options[active]) {
+        e.preventDefault();
+        e.stopPropagation();
+        pick(options[active].value);
+      } else {
+        close();
+      }
     } else if (e.key === 'Tab') {
       close();
     }

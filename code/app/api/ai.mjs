@@ -181,6 +181,7 @@ export function createAiApi({ aiStore, auth, logger = null, audit = null, trash 
         ok: false,
         code: 'invalid',
         field: err.field || null,
+        ...(err.fields ? { fields: err.fields } : {}),
         message: err.message || '参数不合法',
       });
     }

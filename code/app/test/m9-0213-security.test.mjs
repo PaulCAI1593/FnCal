@@ -43,6 +43,7 @@ import { createAccountStore } from '../auth/accounts.mjs';
 import { createSecurityService } from '../security/service.mjs';
 import { hashPassword } from '../auth/accounts.mjs';
 import { totpAt } from '../security/totp.mjs';
+import { testTmp } from './_tmp.mjs';
 
 const results = [];
 let failures = 0;
@@ -54,7 +55,7 @@ function record(name, expected, actual, pass, detail = '') {
 }
 const eq = (name, expected, actual, detail = '') => record(name, expected, actual, expected === actual, detail);
 
-const TMP = path.join(process.cwd(), 'build-tmp', `tmp-0213-security-${process.pid}`);
+const TMP = testTmp('tmp-0213-security');
 fs.mkdirSync(TMP, { recursive: true });
 const fileOf = (name) => path.join(TMP, name);
 const silentLogger = { info() {}, warn() {}, error() {}, log() {} };
@@ -165,22 +166,49 @@ eq('4 次失败尚未锁定', false, lock.check({ username: 'alice', ip: '192.0.
 lock.recordFailure({ username: 'alice', ip: '192.0.2.1', now: baseNow });
 const lockedAccount = lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow });
 eq('第 5 次失败后锁定', true, lockedAccount.locked);
-eq('锁定维度为账号', 'account', lockedAccount.dimension);
+eq('锁定维度为 IP+账号组合', 'account+ip', lockedAccount.dimension);
 eq('剩余锁定秒数为正', true, lockedAccount.retryAfterSeconds > 0 && lockedAccount.retryAfterSeconds <= 900);
-eq('锁定后换 IP 仍按账号锁', true, lock.check({ username: 'alice', ip: '192.0.2.2', now: baseNow }).locked);
+eq('同一账号换 IP 不连坐', false, lock.check({ username: 'alice', ip: '192.0.2.2', now: baseNow }).locked);
+eq('同一 IP 换账号不连坐', false, lock.check({ username: 'bob', ip: '192.0.2.1', now: baseNow }).locked);
 eq('锁定 15 分钟后自动解锁', false, lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow + 15 * 60 * 1000 + 1000 }).locked);
-lock.recordSuccess({ username: 'alice', ip: '192.0.2.1' });
-eq('成功登录清空账号计数', false, lock.check({ username: 'alice', ip: '192.0.2.1', now: baseNow }).locked);
+eq('recordFailure 返回组合锁定与维度', 'account+ip', lock.recordFailure({ username: 'bob', ip: '192.0.2.9', now: baseNow }).dimension);
 
-// IP 维度：同一 IP 用不同用户名连续失败。
+// 组合独立计数：同一 IP 用不同用户名连续失败，不锁定任何组合。
 const ipLock = createLockout({ maxFailures: 5, lockMinutes: 15 });
 for (let i = 0; i < 5; i += 1) ipLock.recordFailure({ username: `user${i}`, ip: '198.51.100.9', now: baseNow });
-const ipVerdict = ipLock.check({ username: 'someone', ip: '198.51.100.9', now: baseNow });
-eq('同一 IP 多账号失败 → IP 维度锁定', 'ip', ipVerdict.dimension);
-eq('IP 锁定后其他 IP 不受影响', false, ipLock.check({ username: 'someone', ip: '198.51.100.8', now: baseNow }).locked);
-ipLock.unlock({ ip: '198.51.100.9' });
-eq('手动解锁 IP 后放行', false, ipLock.check({ username: 'someone', ip: '198.51.100.9', now: baseNow }).locked);
-eq('snapshot 含锁定账号/地址结构', true, Array.isArray(ipLock.snapshot(baseNow).accounts) && Array.isArray(ipLock.snapshot(baseNow).addresses));
+eq('同一 IP 多账号各 1 次失败 → 不锁定他人', false, ipLock.check({ username: 'someone', ip: '198.51.100.9', now: baseNow }).locked);
+for (let i = 0; i < 4; i += 1) ipLock.recordFailure({ username: 'target', ip: '198.51.100.9', now: baseNow });
+eq('同一 IP+账号累计 4 次尚未锁定', false, ipLock.check({ username: 'target', ip: '198.51.100.9', now: baseNow }).locked);
+ipLock.recordFailure({ username: 'target', ip: '198.51.100.9', now: baseNow });
+eq('同一 IP+账号累计 5 次才锁定', true, ipLock.check({ username: 'target', ip: '198.51.100.9', now: baseNow }).locked);
+ipLock.unlock({ username: 'target', ip: '198.51.100.9' });
+eq('按 IP+账号解锁后放行', false, ipLock.check({ username: 'target', ip: '198.51.100.9', now: baseNow }).locked);
+
+// 登录成功只清该组合。
+const successLock = createLockout({ maxFailures: 5, lockMinutes: 15 });
+for (let i = 0; i < 4; i += 1) successLock.recordFailure({ username: 'carol', ip: '203.0.113.1', now: baseNow });
+successLock.recordSuccess({ username: 'carol', ip: '203.0.113.1', now: baseNow });
+for (let i = 0; i < 4; i += 1) successLock.recordFailure({ username: 'carol', ip: '203.0.113.1', now: baseNow });
+eq('成功登录清空组合计数（重新累计 4 次未锁）', false, successLock.check({ username: 'carol', ip: '203.0.113.1', now: baseNow }).locked);
+
+// 管理员只给 username 或只给 ip 时清对应全部组合。
+const adminLock = createLockout({ maxFailures: 3, lockMinutes: 15 });
+for (const ip of ['203.0.113.2', '203.0.113.3']) {
+  for (let i = 0; i < 3; i += 1) adminLock.recordFailure({ username: 'dave', ip, now: baseNow });
+}
+for (let i = 0; i < 3; i += 1) adminLock.recordFailure({ username: 'erin', ip: '203.0.113.2', now: baseNow });
+adminLock.unlock({ username: 'dave' });
+eq('只给 username 解锁：该账号各 IP 组合均放行', true, !adminLock.check({ username: 'dave', ip: '203.0.113.2', now: baseNow }).locked && !adminLock.check({ username: 'dave', ip: '203.0.113.3', now: baseNow }).locked);
+eq('只给 username 解锁不影响其他账号', true, adminLock.check({ username: 'erin', ip: '203.0.113.2', now: baseNow }).locked);
+adminLock.unlock({ ip: '203.0.113.2' });
+eq('只给 ip 解锁：该 IP 下组合均放行', false, adminLock.check({ username: 'erin', ip: '203.0.113.2', now: baseNow }).locked);
+const adminSnap = adminLock.snapshot(baseNow);
+eq('snapshot 含组合与兼容账号/地址结构', true, Array.isArray(adminSnap.combos) && Array.isArray(adminSnap.accounts) && Array.isArray(adminSnap.addresses));
+eq('snapshot 组合条目含 username/ip', true, (() => {
+  for (let i = 0; i < 3; i += 1) adminLock.recordFailure({ username: 'frank', ip: '203.0.113.9', now: baseNow });
+  const row = adminLock.snapshot(baseNow).combos.find((item) => item.username === 'frank');
+  return Boolean(row && row.ip === '203.0.113.9' && row.failures === 3);
+})());
 
 // ---------------------------------------------------------------- D. 证书
 const selfSigned = generateSelfSignedCertificate({ hostNames: defaultHostNames(['192.0.2.5']), days: 825 });

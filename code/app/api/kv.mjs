@@ -27,7 +27,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { eventFromIcs, eventToIcs, taskFromIcs, taskToIcs } from '../lib/ical.mjs';
+import { eventFromIcs, eventToIcs, rruleText, taskFromIcs, taskToIcs } from '../lib/ical.mjs';
 import { applyTagToSummary, categoryTagName, firstGrapheme, tagCategoryLabel } from '../lib/tags.mjs';
 import { normalizeSettings } from '../lib/settings.mjs';
 import { folderRootsOf, isAuthorisedFolder, normalizeRoots, resolveInsideRoots, resolveRoot } from '../lib/folders.mjs';
@@ -36,6 +36,10 @@ import { rootsForRequest } from '../lib/folder-grants.mjs';
 import { clearMergeRoutes, validateTasksMerge } from '../lib/merge-sync.mjs';
 import { currentContext } from '../lib/request-context.mjs';
 import { sendJsonEtag } from '../lib/etag.mjs';
+// 1.0.19（H2）：共享权限统一判定；本文件不再各自写角色规则。
+import {
+  ROLE, ACTION, calendarRole, decideCalendar, decideEvent, decideMove,
+} from '../lib/share-policy.mjs';
 
 const DEFAULT_CALENDAR = 'default';
 const TASKS_CALENDAR = 'tasks';
@@ -114,13 +118,21 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
 
   /** Calendar type check: 'evt' keys live in vevent calendars, 'task' in vtodo ones. */
   async function checkTarget(calendarId, kind) {
-    if (!(await store.calendarExists(calendarId))) {
+    // 1.0.0 P1：共享日历（read/write）也在这里可见；没有权限才回「不存在」。
+    const access = typeof store.resolveCalendarAccess === 'function'
+      ? await store.resolveCalendarAccess(calendarId)
+      : ((await store.calendarExists(calendarId)) ? { ownerId: currentContext()?.userId || '', role: 'owner' } : null);
+    if (!access) {
       return { ok: false, status: 400, code: 'calendar_not_found', message: '日历不存在' };
     }
     const meta = await store.readCalendarMeta(calendarId);
     // 0.8.46：订阅日历只读（源在远端，本地改动会被下次同步覆盖）。
     if (meta && (meta.readOnly === true || meta.subscriptionUrl)) {
       return { ok: false, status: 403, code: 'calendar_read_only', message: '订阅日历只读，请在订阅源修改' };
+    }
+    // 1.0.0 P1：共享只读档不能写对象。
+    if (calendarRole(currentContext()?.userId || '', access) === ROLE.READ) {
+      return { ok: false, status: 403, code: 'calendar_read_only', message: '共享日历为只读，请向发起人申请编辑权限' };
     }
     const want = kind === 'task' ? 'vtodo' : 'vevent';
     if (typeOfMeta(meta) !== want) {
@@ -132,6 +144,48 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       };
     }
     return { ok: true, meta };
+  }
+
+  function legacyValue(parsed, calendarId) {
+    if (!parsed || typeof parsed !== 'object') return parsed;
+    return { ...parsed, calendarId };
+  }
+
+  /**
+   * 1.0.19（H2 / G4 / H1）：共享日历上的写入守卫。
+   * 角色只按服务端共享状态算；读写成员不能新建、不能改参与者/日历、不能改重复规则。
+   * 不传 viewerId 时按当前请求上下文取。
+   */
+  const SERIES_FIELDS = [
+    'recurrence', 'rrule', 'rruleRaw', 'lunarRule', 'lunarInterval', 'lunarUntil',
+    'exdates', 'overrides', 'recurrenceId', 'recurrenceRange', 'split', 'scope',
+  ];
+
+  function seriesChanged(oldRecord, next) {
+    // RRULE 语义比较：读回的旧记录带 rruleRaw，前端提交的只有 recurrence。
+    if (rruleText(oldRecord || {}) !== rruleText(next || {})) return 'recurrence';
+    for (const field of SERIES_FIELDS) {
+      if (field === 'recurrence' || field === 'rrule' || field === 'rruleRaw') continue;
+      const before = oldRecord ? oldRecord[field] : undefined;
+      const after = next ? next[field] : undefined;
+      if (JSON.stringify(before ?? null) !== JSON.stringify(after ?? null)) return field;
+    }
+    return '';
+  }
+
+  function shareForbidden(message, code) {
+    const err = new Error(message);
+    err.status = 403;
+    err.code = code;
+    return err;
+  }
+
+  async function existingObject(calendarId, id) {
+    try {
+      return await store.getEvent(calendarId, `${id}.ics`);
+    } catch {
+      return null;
+    }
   }
 
   function legacyValue(parsed, calendarId) {
@@ -151,7 +205,11 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       return { value: map[key], etag: sha256(JSON.stringify(map[key])) };
     }
     const readFrom = async (calendarId) => {
-      if (!(await store.calendarExists(calendarId))) return null;
+      // 1.0.0 P1：共享日历也能读（resolveCalendarAccess 含 owner 与已接受共享）。
+      const access = typeof store.resolveCalendarAccess === 'function'
+        ? await store.resolveCalendarAccess(calendarId)
+      : ((await store.calendarExists(calendarId)) ? { ownerId: currentContext()?.userId || '', role: 'owner' } : null);
+      if (!access) return null;
       return store.getEvent(calendarId, `${target.id}.ics`);
     };
     let calendarId = target.calendarId;
@@ -430,6 +488,59 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       err.code = check.code;
       throw err;
     }
+    // 1.0.19（H2 / G2 / G4 / H1）；1.0.21 C1：共享日历写入统一走 share-policy.mjs 判定。
+    {
+      const viewer = currentContext()?.userId || '';
+      const access = await store.resolveCalendarAccess(target.calendarId).catch(() => null);
+      const role = calendarRole(viewer, access);
+      if (access && role && role !== ROLE.OWNER) {
+        const existing = await existingObject(target.calendarId, target.id);
+        if (!existing) {
+          const decision = decideCalendar({ viewerId: viewer, access, action: ACTION.CREATE });
+          if (!decision.allowed) {
+            throw shareForbidden('共享日历的读写成员不能新建日程或任务', 'shared_create_forbidden');
+          }
+        }
+        const editDecision = decideCalendar({ viewerId: viewer, access, action: ACTION.EDIT });
+        if (!editDecision.allowed) {
+          throw shareForbidden('共享日历为只读，请向发起人申请编辑权限', 'calendar_read_only');
+        }
+        const oldRecord = target.kind === 'task'
+          ? taskFromIcs(existing.content)
+          : await eventFromIcs(existing.content);
+        const changedSeries = seriesChanged(oldRecord, value);
+        if (changedSeries) {
+          const seriesDecision = decideEvent({
+            viewerId: viewer,
+            event: oldRecord,
+            calendarAccess: access,
+            action: ACTION.EDIT,
+            changes: [changedSeries],
+          });
+          if (!seriesDecision.allowed) {
+            throw shareForbidden('重复规则与系列设置只能由发起人修改', 'recurrence_owner_only');
+          }
+        }
+        if (value.participants !== undefined
+          && JSON.stringify(value.participants ?? []) !== JSON.stringify(oldRecord.participants ?? [])) {
+          const participantDecision = decideEvent({
+            viewerId: viewer,
+            event: oldRecord,
+            calendarAccess: access,
+            action: ACTION.PARTICIPANTS,
+          });
+          if (!participantDecision.allowed) {
+            throw shareForbidden('共享日历的成员以日历成员为准，不能单独修改参与者', 'participants_owner_only');
+          }
+        }
+        if (value.calendarId !== undefined && String(value.calendarId) !== target.calendarId) {
+          const moveDecision = decideMove({ viewerId: viewer, event: oldRecord, from: access, to: access });
+          if (!moveDecision.allowed) {
+            throw shareForbidden('共享日历的日程不能在日历之间移动', 'shared_calendar_move');
+          }
+        }
+      }
+    }
     if (target.kind === 'evt') {
       if (!Number.isFinite(Number(value.start)) || !Number.isFinite(Number(value.end))) {
         const err = new Error('event requires numeric start/end');
@@ -522,7 +633,7 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
     return { etag: result.etag, created: result.created, calendarId: target.calendarId };
   }
 
-  async function deleteOne(key) {
+  async function deleteOne(key, viewerId = null) {
     if (key === SETTINGS_KEY) return store.deleteUserData('settings');
     const target = await resolveKey(key);
     if (!target) {
@@ -532,7 +643,20 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       await store.writeUserData(GENERIC_FILE, map);
       return true;
     }
-    if (!(await store.calendarExists(target.calendarId))) return false;
+    // 1.0.19（A1 / H2）：共享日历不在自己的目录下，calendarExists 会返回 false；
+    // 先用访问解析，再按统一规则判定（只有发起人能删除）。
+    const access = await store.resolveCalendarAccess(target.calendarId, viewerId).catch(() => null);
+    if (!access) return false;
+    const viewer = viewerId || currentContext()?.userId || '';
+    const role = calendarRole(viewer, access);
+    if (role !== ROLE.OWNER) {
+      const decision = decideCalendar({ viewerId: viewer, access, action: ACTION.DELETE });
+      const readOnly = decision.reason === 'role_read';
+      throw shareForbidden(
+        readOnly ? '共享日历为只读，不能删除' : '只有发起人可以删除共享日历中的日程或任务',
+        readOnly ? 'role_read' : 'delete_owner_only',
+      );
+    }
     const result = await store.deleteEvent(target.calendarId, `${target.id}.ics`);
     if (result && result.deleted) return true;
     // Legacy `cal:task:*` before the migration ran (or after a rollback).
@@ -545,7 +669,9 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
 
   /** Items of one calendar converted to KV keys (component decides evt vs task). */
   async function itemsOfCalendar(calendarId, kind) {
-    if (!(await store.calendarExists(calendarId))) return [];
+    // 1.0.0 P1（W18 验收 3）：共享日历不在当前用户目录下，calendarExists 会
+    // 返回 false；必须用访问解析，否则 B 的月视图读到 0 条。
+    if (!(await store.resolveCalendarAccess(calendarId))) return [];
     const items = [];
     for (const object of await store.listEvents(calendarId)) {
       const uid = object.file.replace(/\.ics$/i, '');
@@ -554,7 +680,9 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       const value = kind === 'task'
         ? { ...taskFromIcs(object.content), id: uid, calendarId }
         : { ...(await eventFromIcs(object.content)), id: uid, calendarId };
-      items.push({ key: `cal:${calendarId}:${kind}:${uid}`, value });
+      // 1.0.19 G6：列表项带 ETag，网页端保存时用 `If-Match` 做版本校验
+      // （etag = 服务端对象内容哈希，readOne 与 PUT 的 If-Match 比对同一值）。
+      items.push({ key: `cal:${calendarId}:${kind}:${uid}`, value, etag: object.etag });
     }
     return items;
   }
@@ -579,7 +707,7 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
     if (modern) {
       const calendarId = modern[1];
       const kind = modern[2];
-      if (await store.calendarExists(calendarId)) {
+      if (await store.resolveCalendarAccess(calendarId)) {
         items.push(...await itemsOfCalendar(calendarId, kind));
       }
     } else if (prefix.startsWith('cal:evt:')) {
@@ -593,19 +721,28 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       items.push(...await legacyItems(calendars, 'task'));
     } else if (prefix === 'cal' || prefix === 'cal:') {
       // Everything (new key shape), used by diagnostics and future clients.
-      for (const calendarId of await store.listCalendars()) {
+      // 1.0.0 P1：自己的日历 + 已接受的共享日历都要列。
+      const calendarIds = new Set(await store.listCalendars());
+      for (const shared of await store.listSharedCalendars()) calendarIds.add(shared.meta.id);
+      for (const calendarId of calendarIds) {
         items.push(...await itemsOfCalendar(calendarId, 'evt'));
         items.push(...await itemsOfCalendar(calendarId, 'task'));
       }
     } else {
       const map = (await store.readUserData(GENERIC_FILE)) || {};
       for (const [key, value] of Object.entries(map)) {
-        if (key.startsWith(prefix)) items.push({ key, value });
+        if (key.startsWith(prefix)) items.push({ key, value, etag: sha256(JSON.stringify(value)) });
       }
     }
     if (SETTINGS_KEY.startsWith(prefix) || prefix.startsWith(SETTINGS_KEY)) {
       const settings = await store.readUserData('settings');
-      if (settings != null) items.push({ key: SETTINGS_KEY, value: normalizeSettings(settings) });
+      if (settings != null) {
+        items.push({
+          key: SETTINGS_KEY,
+          value: normalizeSettings(settings),
+          etag: sha256(JSON.stringify(settings)),
+        });
+      }
     }
     items.sort((a, b) => a.key.localeCompare(b.key));
     return items;
@@ -651,6 +788,22 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
           return json(res, check.status, { ok: false, code: check.code, key: item.key, message: check.message });
         }
       }
+      // 1.0.19 G6：批量写同样做版本校验。任一条 ifMatch（客户端据此发 If-Match
+      // 头）过期则整批不写，返回 409 {code:'conflict'} 与当前版本 etag（与单键
+      // PUT 同口径）；新建条目没有 ifMatch，不做比对。
+      for (const item of items) {
+        if (typeof item.ifMatch !== 'string' || !item.ifMatch) continue;
+        const current = await readOne(item.key);
+        if (!current || normalizeTag(item.ifMatch) !== normalizeTag(current.etag)) {
+          return json(res, 409, {
+            ok: false,
+            code: 'conflict',
+            key: item.key,
+            message: '内容已被更新，请重新载入后保存',
+            currentEtag: current ? `"${current.etag}"` : null,
+          });
+        }
+      }
       const results = [];
       for (const item of items) {
         try {
@@ -693,10 +846,12 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       const ifMatch = req.headers['if-match'];
       if (ifMatch != null) {
         if (!current || normalizeTag(ifMatch) !== normalizeTag(current.etag)) {
-          return json(res, 412, {
+          // 1.0.19 G6：REST KV 的版本冲突用 409（CalDAV 的 If-Match 仍是
+          // RFC 要求的 412，由 dav 模块处理，不走这里）。
+          return json(res, 409, {
             ok: false,
             code: 'conflict',
-            message: '资源已被修改，请刷新后重试',
+            message: '内容已被更新，请重新载入后保存',
             currentEtag: current ? `"${current.etag}"` : null,
           });
         }
@@ -714,9 +869,14 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       const current = await readOne(key);
       const ifMatch = req.headers['if-match'];
       if (ifMatch != null && (!current || normalizeTag(ifMatch) !== normalizeTag(current.etag))) {
-        return json(res, 412, { ok: false, code: 'conflict', message: '资源已被修改，请刷新后重试' });
+        return json(res, 409, { ok: false, code: 'conflict', message: '内容已被更新，请重新载入后保存' });
       }
-      const deleted = await deleteOne(key);
+      let deleted;
+      try {
+        deleted = await deleteOne(key, currentContext()?.userId || null);
+      } catch (err) {
+        return json(res, err.status || 400, { ok: false, code: err.code || 'invalid_value', message: err.message });
+      }
       return deleted ? json(res, 200, { ok: true }) : json(res, 404, { ok: false, code: 'not_found' });
     }
 

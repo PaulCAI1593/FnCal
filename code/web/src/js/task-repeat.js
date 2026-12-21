@@ -67,7 +67,7 @@ export function nextTaskDue(task, now = Date.now()) {
       leap: task.lunarLeap === true,
       now: windowNow,
       interval: Number.isInteger(task.lunarInterval) && task.lunarInterval > 1 ? task.lunarInterval : 1,
-      until: Number.isFinite(task.lunarUntil) ? task.lunarUntil : null,
+      until: Number.isFinite(task.lunarUntil) && task.lunarUntil > 0 ? task.lunarUntil : null,
     };
     const { dates } = monthly ? lunarMonthlyDates(options) : lunarYearlyDates(options);
     if (!dates.length) return null;

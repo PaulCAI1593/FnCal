@@ -25,6 +25,8 @@ import { changePassword, logoutAll, updateProfile, ApiError, getCalDavSyncStatus
 import { t } from '../i18n/index.js';
 import { colorHex, customColorSwatch } from './colors.js';
 import { openCalendarSettings } from './calendar-dialog.js';
+// 1.0.8（用户 2026-12-06）：CalDAV 表里共享日历的色点画菱形。
+import { isSharedCalendar } from './store.js';
 // 0.7.0：设置第 2 页签「标签」（一般 → 标签 → CalDAV → AI）。
 import { createTagsPage } from './tags-settings.js';
 import { openDataCheckDialog } from './data-check.js';
@@ -1264,6 +1266,7 @@ export function openAccountDialog({
     if (onEditCalendar) return onEditCalendar(cal);
     openCalendarSettings({
       calendar: cal,
+      listShares: (id) => store.listCalendarShares(id),
       onSave: (patch) =>
         Promise.resolve(store.updateCalendar(cal.id, patch)).then(
           () => toast(t('common.saved'), { variant: 'success' }),
@@ -1447,7 +1450,10 @@ export function openAccountDialog({
         'aria-selected': String(cal.id === selectedCalendarId),
       }, [
         el('span', { class: 'cal-table__cell cal-table__cell--name' }, [
-          el('span', { class: 'cal-select__dot', style: { background: cal.colorHex || colorHex(cal.color) } }),
+          el('span', {
+            class: `cal-select__dot${isSharedCalendar(cal) ? ' cal-select__dot--shared' : ''}`,
+            style: { background: cal.colorHex || colorHex(cal.color) },
+          }),
           el('button', {
             class: 'cal-table__name',
             type: 'button',

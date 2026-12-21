@@ -149,6 +149,8 @@
   color: var(--accent);
 }
 }
+/* 1.0.0 P1（W20，用户改口径）：侧栏不再有「发起人 · 权限」小字，共享行与个人日历行
+   完全一致；发起人与我的权限改在日历设置弹窗的只读信息区展示，见 .cal-share-info。 */
 
 /* 0.2.2（⑪）：日历行复选框本身承载日历色；行首不再有独立色点。
    44px 的 label 是触控命中区，22px 的 .cal-row__box 负责视觉。 */
@@ -282,6 +284,56 @@ body.is-reordering {
 }
 }
 
+
+/* 1.0.0 P1（W20）：共享日历在设置弹窗里的只读信息区（发起人 / 我的权限）。
+   1.0.23：按《共享界面排版与对齐原则》改两列网格——名称/标签同一左缘，
+   权限与待接受数量同一右缘；圆角与间距改用令牌。 */
+.cal-share-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.cal-share-info__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--sp-3);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+.cal-share-info__row--head {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cal-share-info__row--head .cal-share-info__label {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.cal-share-info__label {
+  color: var(--text-2);
+}
+.cal-share-info__value {
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 发起人侧的已共享名单（用户 2026-12-06）：一行一个人，右侧权限。 */
+.cal-share-info__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.cal-share-info__role {
+  color: var(--text-2);
+  white-space: nowrap;
+  text-align: right;
+}
 
 /* ---- 日历弹窗（设置 / 删除 / 选择） ---- */
 .cal-settings,
@@ -446,6 +498,14 @@ body.is-reordering {
   border-radius: 50%;
   flex: none;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+/* 1.0.8（用户 2026-12-06）：共享日历 / 共享日程的色点改成**菱形**点——圆点表示
+   自己的，菱形点表示共享的。尺寸不变，只把 45° 方点画出来；同一条规则服务日历
+   选择框、导入目标列表与 CalDAV 表（都复用 .cal-select__dot）。 */
+.cal-select__dot--shared {
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 .cal-select__item {
   display: flex;
@@ -4907,6 +4967,13 @@ label,
 .modal--update .update__status-row {
   min-width: 0;
 }
+/* 2026-12-06（用户）：「当前版本 / 最新版本」两行的值要跟左侧标签同一基线。
+   标签是 padding-top 8 + 行高 20（见 .settings__label），纯文本值照抄这两个数，
+   否则值比标签高半行，看着没对齐。 */
+.modal--update .settings__row > .settings__control {
+  padding-top: 8px;
+  line-height: 20px;
+}
 /* 0.9.26（用户 2026-11-26）：检查有结果后状态行整行收起；.settings__row 是 grid，
    hidden 属性必须显式声明才生效（同 .settings__page[hidden] 的做法）。 */
 .modal--update .update__status-row[hidden] {
@@ -6099,4 +6166,308 @@ label,
 }
 @media (pointer: coarse) {
   .radio-row { min-height: 44px; }
+}
+
+/* 1.0.0 P1：日历共享弹窗（发起人：邀请 + 成员 + 权限；参与者：只读说明）。
+   1.0.23：按《共享界面排版与对齐原则》整理——
+   区域顺序：已共享给 → 待接受 → 邀请行 → 交接给 → 待处理交接 → 退出共享；
+   行内三列网格「名称/徽标 | 权限/目标 | 操作」，四类行右缘对齐；控件同高 44px。 */
+.share-dialog {
+  --share-role-w: 6.5em;
+  --share-action-w: 4.6em;
+}
+.share-dialog .modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.share-dialog .btn {
+  height: 44px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-md);
+}
+.share-invite-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) var(--share-role-w) var(--share-action-w);
+  align-items: center;
+  gap: var(--sp-2);
+}
+.share-invite-row > .field__label {
+  white-space: nowrap;
+}
+.share-invite-row > .share-pick-host {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.share-invite-row .share-role-select {
+  width: 100%;
+  min-width: 0;
+}
+.share-invite-row .share-invite {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--sp-2);
+}
+.share-transfer-section {
+  gap: var(--sp-4);
+}
+.share-transfer-section[hidden] {
+  display: none;
+}
+.share-transfer-offer-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.share-transfer-offer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--share-action-w);
+  align-items: center;
+  gap: var(--sp-2);
+}
+.share-transfer-offer .share-transfer__host {
+  min-width: 0;
+  width: 100%;
+}
+.share-transfer-offer .share-transfer__start {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--sp-2);
+}
+.share-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.share-section[hidden] {
+  display: none;
+}
+.share-section__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.share-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.share-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--share-role-w) var(--share-action-w);
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+}
+.share-row__main {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.share-row__name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-base);
+}
+.share-row__main .share-row__name {
+  flex: 0 1 auto;
+}
+.share-row .select-listbox,
+.share-row .share-role-select {
+  width: 100%;
+  min-width: 0;
+}
+.share-row .select,
+.share-row select {
+  width: 100%;
+  min-width: 0;
+}
+.share-row__role {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: right;
+}
+.share-row__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.share-row__actions .btn {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--sp-1);
+}
+.share-row__remove {
+  white-space: nowrap;
+}
+.share-badge {
+  flex: none;
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.share-empty,
+.share-status {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.share-status[hidden] {
+  display: none;
+}
+.share-leave-host {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+@media (max-width: 560px) {
+  .share-invite-row {
+    grid-template-columns: minmax(0, 1fr) var(--share-role-w) var(--share-action-w);
+  }
+  .share-invite-row > .field__label {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 420px) {
+  .share-dialog {
+    --share-role-w: 5.5em;
+    --share-action-w: 4.4em;
+  }
+}
+
+/* 铃铛浮层顶部的「共享邀请」区块：在提案列表之前，用分隔线隔开。 */
+.share-invites {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--border);
+}
+.share-invites[hidden] {
+  display: none;
+}
+.share-invites__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.share-invites__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.share-invites__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  /* 1.0.23：与铃铛共享中心的交接/通知卡片统一内边距（--sp-2 上下、--sp-3 左右）。 */
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.share-invites__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.share-invites__role {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.share-invites__actions {
+  display: flex;
+  gap: var(--sp-1);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+/* 1.0.23：铃铛共享中心三区（交接/通知）统一卡片、标题与间距。 */
+.share-center {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.share-center[hidden] {
+  display: none;
+}
+.share-center__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.share-center__section + .share-center__section {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.share-center .share-invites__row {
+  padding: var(--sp-2) var(--sp-3);
+}
+.share-invites__from {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.share-notify__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.share-notify__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.share-notify__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+}
+.share-notify__row--unread {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.share-notify__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.share-notify__row .btn,
+.share-notify__read-all {
+  flex: none;
+}
+@media (pointer: coarse) {
+  /* 1.0.23：铃铛共享中心三区（邀请/交接/通知）按钮在触屏上达到 44px 热区。 */
+  .share-center .btn,
+  .share-invites .btn {
+    min-height: 44px;
+  }
 }

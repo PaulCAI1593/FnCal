@@ -45,6 +45,13 @@ export const DELETE_MODE_PROPOSAL = 'proposal';
 export const DELETE_MODE_TRASH = 'trash';
 export const DELETE_MODES = Object.freeze([DELETE_MODE_PROPOSAL, DELETE_MODE_TRASH]);
 
+// 1.0.19 阶段 6：共享邀请权限。
+//   shareInviteMode（A）：处理收到的共享邀请与交接请求，proposal（默认）| direct；
+//   shareInviteOutbound（B）：主动发起共享邀请 / 移除成员，默认 false。
+export const SHARE_INVITE_MODES = Object.freeze([WRITE_MODE_PROPOSAL, WRITE_MODE_DIRECT]);
+export const SHARE_INVITE_MODE_PROPOSAL = 'proposal';
+export const SHARE_INVITE_MODE_DIRECT = 'direct';
+
 /**
  * 0.7.12（M6 §2.1，用户「新建和编辑在一起、和日历权限一致」）：标签权限两档。
  *
@@ -122,6 +129,11 @@ export function normalizeCredentialLimits(input = {}) {
   // 与日历 grants 无关。旧字段 tagCreateMode / tagUpdateMode 读到即忽略，不做迁移。
   const tagWriteMode = WRITE_MODES.includes(input.tagWriteMode) ? input.tagWriteMode : WRITE_MODE_PROPOSAL;
   const tagDeleteMode = WRITE_MODES.includes(input.tagDeleteMode) ? input.tagDeleteMode : WRITE_MODE_PROPOSAL;
+  // 1.0.19 阶段 6：共享邀请两档（默认提案）与主动发起开关（默认关）。
+  const shareInviteMode = SHARE_INVITE_MODES.includes(input.shareInviteMode)
+    ? input.shareInviteMode
+    : SHARE_INVITE_MODE_PROPOSAL;
+  const shareInviteOutbound = input.shareInviteOutbound === true;
   return {
     grants,
     timeWindow: { pastDays, futureDays },
@@ -130,7 +142,21 @@ export function normalizeCredentialLimits(input = {}) {
     deleteMode,
     tagWriteMode,
     tagDeleteMode,
+    shareInviteMode,
+    shareInviteOutbound,
   };
+}
+
+/** 凭据声明的共享邀请处理档位（A），默认 proposal。 */
+export function shareInviteModeOf(credential) {
+  return credential && SHARE_INVITE_MODES.includes(credential.shareInviteMode)
+    ? credential.shareInviteMode
+    : SHARE_INVITE_MODE_PROPOSAL;
+}
+
+/** 凭据是否允许 AI 主动发起共享邀请 / 移除成员（B），默认 false。 */
+export function shareInviteOutboundOf(credential) {
+  return Boolean(credential && credential.shareInviteOutbound === true);
 }
 
 /** 日历的档位；未列出/未知 → hidden。 */
