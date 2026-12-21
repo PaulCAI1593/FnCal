@@ -50,7 +50,9 @@ describe('共享成员预填', () => {
     expect(guestLabel({ email: 'a@b.c', name: '李四' })).toBe('李四 — a@b.c');
     expect(guestLabel({ email: 'a@b.c' })).toBe('a@b.c');
     expect(guestLabel({ uid: 'u-b', name: 'test2' })).toBe('test2');
-    expect(guestLabel({ uid: 'u-b' })).toBe('u-b');
+    // 1.0.24：查不到显示名时不把 uid 直接露出来，给尾号占位。
+    expect(guestLabel({ uid: 'u-b' })).toBe('未知用户（尾号 u-b）');
+    expect(guestLabel({ uid: 'u-b' }, USERS)).toBe('test2');
     expect(guestLabel(null)).toBe('');
   });
 });

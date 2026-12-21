@@ -111,7 +111,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 0.7.9：月格「今天」胶囊贴右、全天任务 emoji 被前导挤掉、平板周视图名称只显示
 // 0.8.28 的 MCP 年度总结；0.8.29 只给桌面卡片摘要接口加四个只读标签字段（tagEmoji / tagGroupId / tagGroupName / tagGroupIndex），
 // 不新增正文，busy 时一律 null。
-export const VERSION = '1.0.23';
+export const VERSION = '1.0.24';
 
 const ADMIN_INITIAL_PASSWORD_FILE = 'admin-initial-password.txt';
 const DEFAULT_UID_DOMAIN = 'caldav.local';

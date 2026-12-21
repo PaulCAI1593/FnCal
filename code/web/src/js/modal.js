@@ -26,7 +26,7 @@ import { enhanceSelect, closeAllOpenMenus } from './select-listbox.js';
 import { createTextSuggest, stripLeadingEmoji } from './text-suggest.js';
 import { toast } from './toast.js';
 import { closeOnBackdrop } from './scrim.js';
-import { guestLabel, sharedMemberRows } from './lib/shared-members.js';
+import { guestLabel, guestNeedsDirectory, sharedMemberRows } from './lib/shared-members.js';
 import { EVENT_COLORS, DEFAULT_COLOR, categoryLabel, colorHex, customColorSwatch } from './colors.js';
 import { openCalendarName } from './calendar-dialog.js';
 import {
@@ -1962,7 +1962,7 @@ let hostOverride = null;
     renderGuests();
     toast(
       t('editor.guestPermSet', {
-        name: guestLabel(g),
+        name: guestLabel(g, guestDirectory()),
         perm: role === 'read' ? t('editor.guestPermRead') : t('editor.guestPermWrite'),
       }),
       { variant: 'success' },
@@ -1988,7 +1988,7 @@ let hostOverride = null;
 
   /** 账号胶囊尾部的三角菜单：转让发起人 / 权限设置 / 删除。 */
   function guestMenuButton(g, index) {
-    const name = guestLabel(g);
+    const name = guestLabel(g, guestDirectory());
     const btn = el('button', {
       class: 'guest-chip__menu',
       type: 'button',
@@ -2052,7 +2052,7 @@ let hostOverride = null;
       if (node !== fields.guestInput && node !== fields.guestAddBtn) node.remove();
     });
     guests.forEach((g, i) => {
-      const label = guestLabel(g);
+      const label = guestLabel(g, guestDirectory());
       // 历史数据里可能留下没有名字的空条目：不渲染空胶囊。
       if (!label) return;
       const isSelfHost = guestIsHost(g) || (host && guestIsSelf(g));
@@ -2150,28 +2150,66 @@ let hostOverride = null;
 
   /** 一级缓存：本机账号列表（显示名 + id），给参与者候选框用。 */
   let sharedUsersCache = [];
+  /** 1.0.24：目录是否已加载 / 在途请求 / 重新打开时的作废序号。 */
+  let sharedUsersLoaded = false;
+  let sharedUsersPromise = null;
+  let sharedUsersLoadSeq = 0;
 
   /** 候选里「@名称」→ { uid, name } 的对照表，选中后据此建账号参与者。 */
   const suggestAccountMap = new Map();
 
+  /** 1.0.24：重新打开时丢弃旧目录与在途请求。 */
+  function resetShareUsers() {
+    sharedUsersLoadSeq += 1;
+    sharedUsersCache = [];
+    sharedUsersLoaded = false;
+    sharedUsersPromise = null;
+  }
+
+  /** 1.0.24：参与者显示名用的本地账号目录（含当前登录用户）。 */
+  function guestDirectory() {
+    const base = Array.isArray(sharedUsersCache) ? sharedUsersCache.slice() : [];
+    if (!user) return base;
+    const selfId = selfUid || String(user.id || user.uid || '');
+    const selfName = String(user.displayName || user.name || user.username || '').trim();
+    if (!selfId || !selfName) return base;
+    const idx = base.findIndex((u) => u && String(u.id || u.uid || '') === selfId);
+    if (idx < 0) base.push({ id: selfId, displayName: selfName });
+    else if (!base[idx].displayName) base[idx] = { ...base[idx], displayName: selfName };
+    return base;
+  }
+
   /** 载入本机账号列表（只在第一次打开参与者字段时请求一次）。 */
   async function ensureShareUsers() {
-    if (sharedUsersCache.length) return sharedUsersCache;
-    try {
-      const users = typeof store.listShareUsers === 'function' ? await store.listShareUsers() : [];
+    if (sharedUsersLoaded) return sharedUsersCache;
+    if (sharedUsersPromise) return sharedUsersPromise;
+    const seq = sharedUsersLoadSeq;
+    const p = (async () => {
+      let users = [];
+      try {
+        users = typeof store.listShareUsers === 'function' ? await store.listShareUsers() : [];
+      } catch {
+        users = [];
+      }
+      // 打开新窗口后旧请求才回来：丢弃，不覆盖新窗口的目录。
+      if (seq !== sharedUsersLoadSeq) return sharedUsersCache;
       sharedUsersCache = Array.isArray(users) ? users : [];
-    } catch {
-      sharedUsersCache = [];
-    }
-    // 列表回来时输入框里已经有字：按当前内容重开一次候选。
-    if (
-      fields.guestInput &&
-      fields.guestInput.value.trim() &&
-      document.activeElement === fields.guestInput
-    ) {
-      fields.guestInput.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    return sharedUsersCache;
+      sharedUsersLoaded = true;
+      sharedUsersPromise = null;
+      // 列表回来时输入框里已经有字：按当前内容重开一次候选。
+      if (
+        fields.guestInput &&
+        fields.guestInput.value.trim() &&
+        document.activeElement === fields.guestInput
+      ) {
+        fields.guestInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      // 1.0.24：目录回来后重绘编辑器胶囊，旧数据 name=uid 刷新为显示名。
+      if (scrim && !viewing && fields.guestList && fields.guestList.isConnected) renderGuests();
+      return sharedUsersCache;
+    })();
+    sharedUsersPromise = p;
+    return p;
   }
 
   /**
@@ -3923,7 +3961,7 @@ let hostOverride = null;
     close();
     hostOverride = null;
     // 每次打开都重新拉本机账号：同一页面里换账号登录后，用户名册不能沿用旧的。
-    sharedUsersCache = [];
+    resetShareUsers();
     current = event;
     onCloseCb = (defaults && defaults.onClose) || null;
     if (event && event.isTask) mode = 'task';
@@ -4480,16 +4518,31 @@ let hostOverride = null;
       .catch(() => toast(t('editor.error.copyFailed'), { variant: 'danger' }));
   }
 
-  /** 详情卡的参与者区块：人数、状态汇总与列表（组织者标注、超长截断）。 */
-  function viewGuests(item) {
-    const guests = item.guests;
+  /**
+   * 1.0.24：详情卡的唯一参与者块（人数、状态汇总与圆点列表）。
+   * 共享日程 guests 为空时把 sharedMemberRows 的结果传进来，与有 guests 的日程同一套结构。
+   */
+  function viewGuestBlock(item, rawGuests, labelRefs) {
     const orgEmail = item.organizer ? item.organizer.email : '';
+    const listGuests = Array.isArray(rawGuests) ? rawGuests : [];
     // 组织者可能不在参与者列表里（导入的 .ics 常见），仍要单独成行并计入人数。
     const standaloneOrganizer =
-      orgEmail && !guests.some((g) => g.email === orgEmail)
+      orgEmail && !listGuests.some((g) => g.email === orgEmail)
         ? { ...item.organizer, status: 'accepted' }
         : null;
-    const attendees = standaloneOrganizer ? [standaloneOrganizer, ...guests] : guests;
+    const attendees = [];
+    const seen = new Set();
+    for (const g of standaloneOrganizer ? [standaloneOrganizer, ...listGuests] : listGuests) {
+      if (!g) continue;
+      const key = g.uid
+        ? `uid:${String(g.uid).trim()}`
+        : g.email
+          ? `email:${String(g.email).trim().toLowerCase()}`
+          : `name:${String(g.name || '').trim()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      attendees.push(g);
+    }
     const counts = { accepted: 0, declined: 0, tentative: 0, 'needs-action': 0 };
     for (const g of attendees) counts[g.status] != null ? counts[g.status]++ : counts['needs-action']++;
     const bits = [];
@@ -4498,8 +4551,10 @@ let hostOverride = null;
     if (counts.tentative) bits.push(t('editor.guestCounts.tentative', { count: counts.tentative }));
     if (counts['needs-action']) bits.push(t('editor.guestCounts.needsAction', { count: counts['needs-action'] }));
 
-    const guestRow = (g, isOrganizer) =>
-      el('div', { class: 'view__guest' }, [
+    const guestRow = (g, isOrganizer) => {
+      const who = el('span', { class: 'view__guest-who', text: guestLabel(g, guestDirectory()) });
+      if (labelRefs) labelRefs.push({ g, who });
+      return el('div', { class: 'view__guest' }, [
         el('span', {
           class: 'view__rsvp-dot',
           dataset: { status: g.status || 'needs-action' },
@@ -4508,13 +4563,14 @@ let hostOverride = null;
           'aria-label': guestStatusLabel(g.status),
         }),
         el('div', { class: 'view__guest-main' }, [
-          el('span', { class: 'view__guest-who', text: guestLabel(g) }),
+          who,
           g.comment
             ? el('span', { class: 'view__muted view__guest-note', text: `“${g.comment}”` })
             : null,
         ]),
         isOrganizer ? el('span', { class: 'view__muted', text: t('editor.organizer') }) : null,
       ]);
+    };
 
     // The organizer leads the list when they aren't already in it (see above).
     const listed = attendees.slice(0, MAX_GUEST_ROWS);
@@ -4530,23 +4586,52 @@ let hostOverride = null;
     ];
   }
 
-  /** 共享日历的成员行：先占位，异步把 uid 换成显示名（发起人视角要查用户表）。 */
-  function viewSharedMembersRow(cal) {
-    const line = el('div', { class: 'view__muted', text: t('share.info.membersLoading') });
-    const row = viewRow('users', [line]);
-    void (async () => {
-      let users = [];
-      if (cal.shared !== true) {
-        try {
-          users = await store.listShareUsers();
-        } catch {
-          users = [];
-        }
+  /** 目录到达后原位刷新显示名：不重建整块，不出现完整 uid 闪现。 */
+  function refreshGuestNameRefs(labelRefs, token) {
+    if (!labelRefs.some(({ g }) => guestNeedsDirectory(g))) return;
+    void ensureShareUsers().then(() => {
+      if (token !== viewOpenSeq) return;
+      for (const { g, who } of labelRefs) {
+        if (!who.isConnected) continue;
+        const text = guestLabel(g, guestDirectory());
+        if (who.textContent !== text) who.textContent = text;
       }
-      const names = sharedMemberRows(cal, users).map((g) => g.name).filter(Boolean);
-      line.textContent = names.length ? names.join('、') : t('share.info.membersEmpty');
-    })();
-    return row;
+    });
+  }
+
+  /** 详情卡的参与者区块（`guests` 非空）。 */
+  function viewGuests(item) {
+    const labelRefs = [];
+    const nodes = viewGuestBlock(item, item.guests, labelRefs);
+    refreshGuestNameRefs(labelRefs, viewOpenSeq);
+    return nodes;
+  }
+
+  /** 共享日历日程 `guests` 为空时的兜底：喂 sharedMemberRows 的结果到同一参与者块。 */
+  function viewSharedMembersBlock(cal, item) {
+    const holder = el('div', { class: 'view__guests-block' });
+    const token = viewOpenSeq;
+    const render = () => {
+      const rows = sharedMemberRows(cal, guestDirectory());
+      if (!rows.length) {
+        holder.replaceChildren(el('div', { class: 'view__muted', text: t('share.info.membersEmpty') }));
+        return;
+      }
+      const labelRefs = [];
+      const nodes = viewGuestBlock(item, rows, labelRefs);
+      holder.replaceChildren(...nodes.filter(Boolean));
+      refreshGuestNameRefs(labelRefs, token);
+    };
+    if (cal.shared === true || sharedUsersLoaded) {
+      render();
+      return viewRow('users', [holder]);
+    }
+    holder.append(el('div', { class: 'view__muted', text: t('share.info.membersLoading') }));
+    void ensureShareUsers().then(() => {
+      if (token !== viewOpenSeq) return;
+      render();
+    });
+    return viewRow('users', [holder]);
   }
   /** 我在这条事件的参与者列表里的那一项（按账号邮箱匹配）。 */
   function findSelfGuest(item) {
@@ -5002,13 +5087,12 @@ let hostOverride = null;
         ]),
       );
     }
-    // 参与者区块：有参与者就显示（无则不占位）；编辑器入口在个人日历里整块隐藏。
+    // 参与者区块：有参与者就显示（无则不占位）；共享日程 guests 为空时用共享成员
+    // 兜底，但仍是同一套完整参与者块（1.0.24：不再用灰色单行）。
     if (!isTask && Array.isArray(item.guests) && item.guests.length) {
       rows.push(viewRow('users', viewGuests(item)));
-    }
-    // 共享日历里的日程默认就带共享成员：旧日程没存 guests 也补一行「参与人」。
-    if (sharedEvent && !(Array.isArray(item.guests) && item.guests.length)) {
-      rows.push(viewSharedMembersRow(viewCal));
+    } else if (sharedEvent) {
+      rows.push(viewSharedMembersBlock(viewCal, item));
     }
     const desc = isTask ? item.notes : item.description;
     if (desc) rows.push(viewRow('align-left', [el('div', { class: 'view__desc' }, linkify(desc))]));
@@ -5142,6 +5226,8 @@ let hostOverride = null;
   function openView(item) {
     if (!item) return Promise.resolve();
     close();
+    // 1.0.24：详情同样按本次打开重新取本机账号目录，旧数据 name=uid 到时刷新。
+    resetShareUsers();
     // 0.9.30 R54：立刻挂卡片，附件行按固定槽位占位；列表在后台取，回来只填槽内。
     // 打开是同步的（DOM 当场就在），返回的 Promise 只为兼容既有调用方/用例。
     const token = ++viewOpenSeq;

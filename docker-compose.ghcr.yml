@@ -7,8 +7,8 @@
 #   docker compose -f docker-compose.ghcr.yml down
 #
 # 镜像由 GitHub Actions 构建并推送到 GHCR，支持 linux/amd64 与 linux/arm64。
-# 默认版本 1.0.23，可用环境变量 FNCAL_VERSION 覆盖，例如：
-#   FNCAL_VERSION=1.0.23 docker compose -f docker-compose.ghcr.yml pull
+# 默认版本 1.0.24，可用环境变量 FNCAL_VERSION 覆盖，例如：
+#   FNCAL_VERSION=1.0.24 docker compose -f docker-compose.ghcr.yml pull
 #
 # 数据默认放命名卷 fncal-data；想直接按文件备份，把 volumes 换成
 #   - ./fncal-data:/data
@@ -23,7 +23,7 @@ name: fncal
 
 services:
   fncal:
-    image: ghcr.io/paulcai1593/fncal:${FNCAL_VERSION:-1.0.23}
+    image: ghcr.io/paulcai1593/fncal:${FNCAL_VERSION:-1.0.24}
     container_name: fncal
     restart: unless-stopped
     # 默认 root 启动：入口脚本先按 PUID/PGID 改 /data 属主，再 su-exec 降权。
