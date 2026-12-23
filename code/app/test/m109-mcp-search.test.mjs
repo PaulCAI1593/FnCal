@@ -229,17 +229,17 @@ try {
   });
   await mkEvent({
     calendarId: redId, uid: 'ev-beta', title: 'Beta Review',
-    start: '2026-12-21T02:00:00.000Z', end: '2026-12-21T03:00:00.000Z',
+    start: isoAt(TEST_NOW + 2 * DAY_MS), end: isoAt(TEST_NOW + 2 * DAY_MS + 60 * 60 * 1000),
     location: 'Hall B', description: 'Budget review',
   });
   await mkEvent({
     calendarId: blueId, uid: 'ev-gamma', title: 'Gamma Gym',
-    start: '2026-12-22T02:00:00.000Z', end: '2026-12-22T03:00:00.000Z',
+    start: isoAt(TEST_NOW + 3 * DAY_MS), end: isoAt(TEST_NOW + 3 * DAY_MS + 60 * 60 * 1000),
     tag: '运动',
   });
   await mkEvent({
     calendarId: blueId, uid: 'ev-delta', title: 'Delta Manual',
-    start: '2026-12-23T02:00:00.000Z', end: '2026-12-23T03:00:00.000Z',
+    start: isoAt(TEST_NOW + 4 * DAY_MS), end: isoAt(TEST_NOW + 4 * DAY_MS + 60 * 60 * 1000),
   });
   // 手动绿色优先于日历蓝：颜色筛选里只算绿色。
   injectColor(userId, blueId, 'ev-delta', 'green');
@@ -254,19 +254,19 @@ try {
 
   await mkTask({
     calendarId: taskCalId, uid: 'tk-alpha', title: 'Task Alpha',
-    due: '2026-12-20T01:00:00.000Z', notes: 'Prepare slides', tag: '会议',
+    due: isoAt(TEST_NOW + DAY_MS), notes: 'Prepare slides', tag: '会议',
   });
   await mkTask({
     calendarId: taskCalId, uid: 'tk-beta', title: 'Task Beta',
-    due: '2026-12-21T01:00:00.000Z', notes: 'Secret notes',
+    due: isoAt(TEST_NOW + 2 * DAY_MS), notes: 'Secret notes',
   });
   await mkTask({
     calendarId: taskCalId, uid: 'tk-gamma', title: 'Task Gamma',
-    due: '2026-12-22T01:00:00.000Z', notes: 'buy milk', tag: '运动',
+    due: isoAt(TEST_NOW + 3 * DAY_MS), notes: 'buy milk', tag: '运动',
   });
   await mkTask({
     calendarId: taskCalId, uid: 'tk-done', title: 'Task Done',
-    due: '2026-12-23T01:00:00.000Z', notes: 'finished item',
+    due: isoAt(TEST_NOW + 4 * DAY_MS), notes: 'finished item',
   });
   const completed = await callTool(token, 'complete_task', { uid: 'tk-done', calendarId: taskCalId });
   eq('complete_task tk-done → 完成', true, completed.payload && completed.payload.applied,

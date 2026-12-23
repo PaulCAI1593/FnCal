@@ -53,7 +53,8 @@ const PROTECTED_CALENDARS = new Set([DEFAULT_CALENDAR_ID, TASKS_CALENDAR_ID]);
 const TRASH_TTL_MS = Math.max(0, Number(process.env.CALDAV_TRASH_TTL_MS || 24 * 60 * 60 * 1000));
 
 const ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
-const UID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+// 1.0.25：事件/任务 UID 与资源名允许 `@`；日历 id、用户名仍用 ID_RE（不含 `@`）。
+const UID_RE = /^[A-Za-z0-9._@-]{1,128}$/;
 const SYNC_TOKEN_RE = /^urn:uuid:([^:]+):(\d+)$/;
 
 export function etagOf(content) {
@@ -153,7 +154,7 @@ function assertId(kind, value) {
 function assertUid(value) {
   let text = String(value ?? '');
   if (text.toLowerCase().endsWith('.ics')) text = text.slice(0, -4);
-  if (!UID_RE.test(text) || text === '.' || text === '..') throw invalid('uid', value);
+  if (!UID_RE.test(text) || text === '.' || text === '..' || text.includes('..')) throw invalid('uid', value);
   return text;
 }
 
@@ -261,7 +262,7 @@ export function createStore({ root, logger = null }) {
       return entries
         .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.ics'))
         .map((e) => e.name.slice(0, -4))
-        .filter((uid) => UID_RE.test(uid))
+        .filter((uid) => UID_RE.test(uid) && !uid.includes('..'))
         .sort();
     } catch {
       return [];
@@ -1603,8 +1604,11 @@ async function ownedSharedObjects(userIdExplicit) {
   async function ctag(userIdExplicit, calendarArg) {
     const calendarId = calendarArg === undefined ? userIdExplicit : calendarArg;
     const explicitUser = calendarArg === undefined ? null : userIdExplicit;
-    const userId = contextUserId(explicitUser);
-    const meta = await readMeta(userId, assertId('calendarId', calendarId));
+    const cal = assertId('calendarId', calendarId);
+    // 1.0.27：共享成员读共享日历的 ctag/syncToken 必须走发起人目录。
+    const access = await resolveCalendarAccess(cal, explicitUser);
+    if (!access) return 0;
+    const meta = await readMeta(access.ownerId, cal);
     return meta ? Number(meta.ctag || 0) : 0;
   }
 
@@ -1626,8 +1630,11 @@ async function ownedSharedObjects(userIdExplicit) {
     const three = tokenArg !== undefined;
     const calendarId = three ? calendarArg : userIdExplicit;
     const token = three ? tokenArg : calendarArg;
-    const userId = contextUserId(three ? userIdExplicit : null);
     const cal = assertId('calendarId', calendarId);
+    // 1.0.27：共享成员在非影子集合路径同步，用发起人目录读 meta/state/tombstones 与对象。
+    const access = await resolveCalendarAccess(cal, three ? userIdExplicit : null);
+    if (!access) return { error: 'invalid' };
+    const userId = access.ownerId;
     const meta = await readMeta(userId, cal);
     if (!meta) return { error: 'invalid' };
 

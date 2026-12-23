@@ -331,6 +331,14 @@ async function phase1() {
   const afterDelete = await rest(session, 'GET', `/api/v1/calendars/${work.id}`);
   check('删除后日历 404', '404', `${afterDelete.status}`, afterDelete.status === 404);
 
+  const listAfterDelete = await rest(session, 'GET', '/api/v1/calendars');
+  check('删除后列表不含已删日历（读己之写）', '未列出', 
+    listAfterDelete.json && Array.isArray(listAfterDelete.json.calendars)
+      ? `${listAfterDelete.json.calendars.length} 个, 含已删=${listAfterDelete.json.calendars.some((cal) => cal.id === work.id)}`
+      : 'no calendars array',
+    listAfterDelete.status === 200 && Array.isArray(listAfterDelete.json.calendars)
+      && !listAfterDelete.json.calendars.some((cal) => cal.id === work.id));
+
   const restored = await rest(session, 'POST', `/api/v1/calendars/${work.id}/restore`);
   check('撤销恢复日历 -> 200', '200', `${restored.status}`, restored.status === 200);
   const restoredEvt = await rest(session, 'GET', `/api/v1/kv/cal:${work.id}:evt:e1`);

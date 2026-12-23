@@ -54,7 +54,8 @@ import {
 
 // 1.0.0 P1 审查 M2：集合段允许 `~`——共享日历与自己同 id 时用 `<id>~<owner 前 6 位>`。
 const SEGMENT_RE = /^[A-Za-z0-9._~-]{1,128}$/;
-const RESOURCE_RE = /^[A-Za-z0-9._-]{1,128}\.ics$/i;
+// 1.0.25：资源名允许 `@`（KashCal 等客户端用 `<uuid>@<domain>` 作 UID/文件名）。
+const RESOURCE_RE = /^[A-Za-z0-9._@-]{1,128}\.ics$/i;
 const DAV_HEADER = '1, 2, 3, calendar-access, sync-collection';
 const ALLOW_HEADER = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCALENDAR';
 
@@ -146,7 +147,7 @@ export function resolveDavTarget(pathname, prefix = '') {
         href: calendarHref(parts[1], parts[2]),
       };
     }
-    if (parts.length === 4 && RESOURCE_RE.test(parts[3])) {
+    if (parts.length === 4 && RESOURCE_RE.test(parts[3]) && !parts[3].includes('..')) {
       return {
         kind: 'event',
         username: parts[1],
@@ -242,7 +243,9 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     const shared = typeof store.listSharedCalendars === 'function' ? await store.listSharedCalendars() : [];
     const hit = shared.find((item) => item.meta && item.meta.id === split.baseId
       && String(item.ownerId).slice(0, 6) === split.suffix);
-    if (!hit) return target;
+    // 1.0.26：影子名只对已共享给当前用户的日历有效；未命中（非成员或前缀不符）
+    // 按集合不存在处理，统一 404，不再落到后续解析时报 400。
+    if (!hit) return { ...target, kind: 'unknown' };
     logger.event('share-dav-shadowed', { calendarId: split.baseId, ownerId: hit.ownerId, davName: target.calendar });
     // href 由 resolveDavTarget 生成，本身已带 `~suffix`，保持原样即可。
     return {
@@ -828,13 +831,15 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     const doc = parseXml(bodyText || '');
     const rootLocal = doc.children.length ? doc.children[0].local : '';
     const live = await hydrate(target);
+    // 1.0.26：隐藏日历（davAccess=hidden）、已无权限或合并隐藏的集合，在 REPORT 的
+    // 每个分支都按不存在处理（404），不再让 sync-collection 等分支绕过 hydrate。
+    if (live.kind === 'unknown') return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'not found\n');
 
-    if (rootLocal === 'sync-collection') return handleSyncCollection(req, res, target, doc, bodyText);
+    if (rootLocal === 'sync-collection') return handleSyncCollection(req, res, live, doc, bodyText);
     if (rootLocal === 'free-busy-query') return handleFreeBusy(res, live, doc);
     if (rootLocal !== 'calendar-query' && rootLocal !== 'calendar-multiget') {
       return send(res, 400, { 'Content-Type': 'text/plain; charset=utf-8' }, `unsupported REPORT "${rootLocal}"\n`);
     }
-    if (live.kind === 'unknown') return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'not found\n');
 
     const props = reportProps(bodyText, ['getetag', 'calendar-data']);
     const expandRange = expandRangeOf(doc);
@@ -846,10 +851,14 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
           const calendars = await childrenOf(live);
           for (const cal of calendars) {
             const calTarget = await hydrate(cal);
-            responses.push(await responseXml(calTarget, ['getetag', 'displayname', 'resourcetype'], {
-              meta: await store.readCalendarMeta(cal.calendar),
-              ctag: await store.ctag(cal.calendar),
+            // 1.0.26：隐藏/无权限/合并隐藏的集合跳过；影子共享集合用解析后的基础 id
+            // `calTarget.calendar`，并在发起人上下文里读 meta 与 ctag（href 仍带影子名）。
+            if (calTarget.kind !== 'calendar') continue;
+            const calParts = await withTargetOwner(calTarget, async () => ({
+              meta: await store.readCalendarMeta(calTarget.calendar),
+              ctag: await store.ctag(calTarget.calendar),
             }));
+            responses.push(await responseXml(calTarget, ['getetag', 'displayname', 'resourcetype'], calParts));
           }
           return send(res, 207, { 'Content-Type': 'application/xml; charset=utf-8' }, multistatus(responses.join('')));
         }
@@ -896,12 +905,19 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
         responses.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
       }
-      const event = await withTargetOwner(resolved, () => store.getEvent(resolved.calendar, resolved.file));
+      // 1.0.26：每个 href 先 hydrate（含隐藏日历与影子共享解析），未知集合按 404 处理，
+      // 不再绕过隐藏日历检查读出事件内容。
+      const liveHref = await hydrate(resolved);
+      if (liveHref.kind === 'unknown') {
+        responses.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
+        continue;
+      }
+      const event = await withTargetOwner(liveHref, () => store.getEvent(liveHref.calendar, liveHref.file));
       if (!event) {
         responses.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
       }
-      responses.push(await reportEventResponse(resolved, event, props, expandRange));
+      responses.push(await reportEventResponse(liveHref, event, props, expandRange));
     }
     send(res, 207, { 'Content-Type': 'application/xml; charset=utf-8' }, multistatus(responses.join('')));
   }
@@ -939,7 +955,12 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
   }
 
   async function handleSyncCollection(req, res, target, doc, bodyText) {
-    if (target.kind !== 'calendar') {
+    // 1.0.26：先 hydrate 再处理；其他调用路径绕过 handleReport 时也不会泄漏隐藏日历。
+    const live = await hydrate(target);
+    if (live.kind === 'unknown') {
+      return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'not found\n');
+    }
+    if (live.kind !== 'calendar') {
       return send(res, 403, { 'Content-Type': 'application/xml; charset=utf-8' },
         '<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:"><D:supported-report/></D:error>');
     }
@@ -951,7 +972,7 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     const tokenNode = find(doc, 'sync-token');
     const token = tokenNode ? tokenNode.text.trim() : '';
     const props = reportProps(bodyText, ['getetag']);
-    const merge = target.merge && target.calendar === target.merge.calendarId ? target.merge : null;
+    const merge = live.merge && live.calendar === live.merge.calendarId ? live.merge : null;
     if (merge) {
       // 合并集合的变更集合不能只取一个日历的 changes，直接回全量 + 组合 token，
       // 客户端按 href 对账即可；两历任一变化都会换 token。
@@ -960,21 +981,21 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       for (const object of objects) {
         const evTarget = {
           kind: 'event',
-          username: target.username,
+          username: live.username,
           calendar: object.calendarId,
           merge,
           mergeCalendarId: merge.calendarId,
           file: object.file,
-          href: objectHref(target.username, merge.calendarId, object.file),
+          href: objectHref(live.username, merge.calendarId, object.file),
         };
         parts.push(await responseXml(evTarget, props, { event: object }));
       }
       parts.push(`<D:sync-token>${escapeXml(await mergedCtagOf(merge))}</D:sync-token>`);
       return send(res, 207, { 'Content-Type': 'application/xml; charset=utf-8' }, multistatus(parts.join('')));
     }
-    const outcome = await store.changesSince(target.calendar, token);
+    const outcome = await store.changesSince(live.calendar, token);
     if (outcome.error) {
-      logAccess({ event: 'sync-token-rejected', calendar: target.calendar, reason: outcome.error });
+      logAccess({ event: 'sync-token-rejected', calendar: live.calendar, reason: outcome.error });
       return send(res, 403, { 'Content-Type': 'application/xml; charset=utf-8' },
         '<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>');
     }
@@ -982,17 +1003,17 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     for (const change of outcome.changes) {
       const file = `${change.uid}.ics`;
       // 1.0.0 P1 审查 M2：影子共享集合的 href 必须带 `~owner` 段。
-      const href = objectHref(target.username, davNameOf(target), file);
+      const href = objectHref(live.username, davNameOf(live), file);
       if (change.deleted) {
         parts.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
       }
-      const event = await store.getEvent(target.calendar, file);
+      const event = await store.getEvent(live.calendar, file);
       if (!event) {
         parts.push(`<D:response><D:href>${escapeXml(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`);
         continue;
       }
-      const evTarget = { kind: 'event', username: target.username, calendar: target.calendar, file, href };
+      const evTarget = { kind: 'event', username: live.username, calendar: live.calendar, file, href };
       parts.push(await responseXml(evTarget, props, { event }));
     }
     parts.push(`<D:sync-token>${escapeXml(outcome.token)}</D:sync-token>`);
@@ -1178,7 +1199,7 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
     const archived = parseVtodo(ics);
     if (!archived) throw new Error('无法生成归档实例');
     const bare = String(archived.uid || archived.id || '').replace(/@[^@]*$/, '');
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(bare)) throw new Error('归档实例 UID 非法');
+    if (!/^[A-Za-z0-9._@-]{1,128}$/.test(bare) || bare.includes('..')) throw new Error('归档实例 UID 非法');
     const file = `${bare}.ics`;
     const result = await store.putEvent(calendarId, file, ics);
     return { file, archived, etag: result.etag };
@@ -1388,7 +1409,15 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
         await store.ensureDefaultCalendars();
       }
       const calendars = await store.listCalendars();
-      return send(res, 200, { 'Content-Type': 'text/plain; charset=utf-8' }, `${calendars.join('\n')}\n`);
+      // 1.0.26 N1：GET home 与 PROPFIND home 口径一致，不列出 davAccess === 'hidden'
+      // 的自有日历 id；store.listCalendars 不改（Web 端需要完整列表）。
+      const visible = [];
+      for (const id of calendars) {
+        const meta = await store.readCalendarMeta(id);
+        if (meta && meta.davAccess === 'hidden') continue;
+        visible.push(id);
+      }
+      return send(res, 200, { 'Content-Type': 'text/plain; charset=utf-8' }, `${visible.join('\n')}\n`);
     }
     if (live.kind === 'principal') {
       return send(res, 200, { 'Content-Type': 'text/plain; charset=utf-8' }, `${live.username}\n`);
@@ -1408,7 +1437,15 @@ export function createDavHandler({ store, config, logger, auth, restoreLock = nu
       return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, '日历为只读（CalDAV 权限：只读）\n');
     }
     // 1.0.19（G2 / A1）；1.0.21 C1：共享日历的删除判定走 share-policy.mjs。
-    if ((await sharedWriteRoleOf(target, target.calendar)) === 'write') {
+    // 1.0.26：所有共享档都要判角色。影子共享集合在 withTargetOwner 下执行，
+    // davAccessOf 读到的是发起人的 meta（rw），拿不到成员自己的只读档；
+    // 必须用 target.role / target.calendarOwner（即 sharedWriteRoleOf）判角色。
+    const sharedDeleteRole = await sharedWriteRoleOf(target, target.calendar);
+    if (sharedDeleteRole === 'read') {
+      logAccess({ event: 'read-only-calendar', calendar: target.calendar, method: 'DELETE' });
+      return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, '日历为只读（CalDAV 权限：只读）\n');
+    }
+    if (sharedDeleteRole === 'write') {
       const deleteCtx = await sharedAccessContext(target, target.calendar);
       const decision = decideCalendar({
         viewerId: deleteCtx.viewer,

@@ -274,8 +274,8 @@ export function createMigration({ store, accounts, varDir, logger = null, option
    * 本步按 uid **幂等补写**：目标对象已存在一律跳过（不覆盖、不改 etag/更新时间）；
    * 非破坏性、可重复执行；条数写进日志与迁移标记，便于自查「Web 与 DAV 是否一致」。
    */
-  const LEGACY_EVT_KEY = /^cal:evt:([A-Za-z0-9._-]{1,128})$/;
-  const LEGACY_TASK_KEY = /^cal:task:([A-Za-z0-9._-]{1,128})$/;
+  const LEGACY_EVT_KEY = /^cal:evt:([A-Za-z0-9._@-]{1,128})$/;
+  const LEGACY_TASK_KEY = /^cal:task:([A-Za-z0-9._@-]{1,128})$/;
 
   async function reconcileLegacyKv(userId) {
     const counts = {
@@ -306,6 +306,7 @@ export function createMigration({ store, accounts, varDir, logger = null, option
       const taskMatch = LEGACY_TASK_KEY.exec(key);
       if (!evtMatch && !taskMatch) continue;
       const id = (evtMatch || taskMatch)[1];
+      if (id.includes('..')) continue;
       const isEvent = Boolean(evtMatch);
       const calendarId = isEvent ? DEFAULT_CALENDAR_ID : TASKS_CALENDAR_ID;
       if (isEvent) counts.legacyEvents += 1;

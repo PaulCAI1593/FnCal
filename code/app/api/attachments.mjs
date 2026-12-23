@@ -595,9 +595,8 @@ export function createAttachmentsApi({
 
   /**
    * The web model id IS the object uid: `api/kv.mjs` writes `<id>.ics` and reads
-   * `id` back from the file name, and the store's uid charset has no `@`
-   * (store/file-store.mjs:53). The ICS UID inside the file may carry
-   * `@<domain>` (`uidFor()`), but that never names the attachment directory.
+   * `id` back from the file name. 1.0.25 allows `@` in the store's uid charset
+   * (store/file-store.mjs:57), same as the ICS UID domain suffix (`uidFor()`).
    */
   async function resolveEvent(calendarId, base) {
     return loadEvent(calendarId, base);

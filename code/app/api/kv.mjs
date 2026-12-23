@@ -43,13 +43,32 @@ import {
 
 const DEFAULT_CALENDAR = 'default';
 const TASKS_CALENDAR = 'tasks';
+// 1.0.25：事件/任务 uid 段允许 `@`；calendarId 段仍不含 `@`。
 const KEY_RE = /^[A-Za-z0-9:._-]{1,256}$/;
-const CAL_KEY_RE = /^cal:([A-Za-z0-9._-]{1,128}):(evt|task):([A-Za-z0-9._-]{1,128})$/;
+const CAL_KEY_RE = /^cal:([A-Za-z0-9._-]{1,128}):(evt|task):([A-Za-z0-9._@-]{1,128})$/;
 const CAL_LIST_RE = /^cal:([A-Za-z0-9._-]{1,128}):(evt|task):$/;
-const LEGACY_EVT_RE = /^cal:evt:([A-Za-z0-9._-]{1,128})$/;
-const LEGACY_TASK_RE = /^cal:task:([A-Za-z0-9._-]{1,128})$/;
+const LEGACY_EVT_RE = /^cal:evt:([A-Za-z0-9._@-]{1,128})$/;
+const LEGACY_TASK_RE = /^cal:task:([A-Za-z0-9._@-]{1,128})$/;
 const SETTINGS_KEY = 'cal:settings';
 const GENERIC_FILE = 'kv';
+
+// 1.0.25：单键/批量路由的键校验。通用键沿用 KEY_RE；日历事件/任务键额外放行
+// uid 段里的 `@`（CAL_KEY_RE / LEGACY_* 的 calendarId 段仍不含 `@`）。
+// uid 段含 `..`、或等于 `.` / `..` 的键在这里直接 400，不进入 readOne/store
+// （与 file-store assertUid 的拒绝口径一致）。
+function uidSegmentOk(segment) {
+  return segment !== '.' && segment !== '..' && !segment.includes('..');
+}
+
+function keyAllowed(key) {
+  const modern = CAL_KEY_RE.exec(key);
+  if (modern) return uidSegmentOk(modern[3]);
+  const evt = LEGACY_EVT_RE.exec(key);
+  if (evt) return uidSegmentOk(evt[1]);
+  const task = LEGACY_TASK_RE.exec(key);
+  if (task) return uidSegmentOk(task[1]);
+  return KEY_RE.test(key);
+}
 
 function sha256(text) {
   return createHash('sha256').update(String(text), 'utf8').digest('hex');
@@ -778,7 +797,7 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
       // Validate every key/type before writing anything: a batch that spans
       // calendars must not half-succeed on a type mismatch.
       for (const item of items) {
-        if (!item || typeof item.key !== 'string' || !KEY_RE.test(item.key)) {
+        if (!item || typeof item.key !== 'string' || !keyAllowed(item.key)) {
           return json(res, 400, { ok: false, code: 'invalid_key', key: item && item.key });
         }
         const target = await resolveKey(item.key);
@@ -824,7 +843,7 @@ export function createKvApi({ store, tags = null, attachments = null, folderGran
     }
 
     const key = decodeURIComponent(pathname.slice('/api/v1/kv/'.length));
-    if (!KEY_RE.test(key)) return json(res, 400, { ok: false, code: 'invalid_key' });
+    if (!keyAllowed(key)) return json(res, 400, { ok: false, code: 'invalid_key' });
 
     if (req.method === 'GET') {
       const found = await readOne(key);

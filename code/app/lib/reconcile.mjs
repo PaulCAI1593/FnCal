@@ -29,7 +29,7 @@ const DEFAULT_CALENDAR_IDS = [DEFAULT_CALENDAR_ID, TASKS_CALENDAR_ID];
 
 // 事件/任务键：cal:evt:<id>（0.1.x）/ cal:task:<id> / cal:<calendarId>:evt:<id>（0.2.x）
 // 以及可能的旧键名 evts/event/events/tasks。
-const KV_OBJECT_KEY = /^cal:(?:([A-Za-z0-9._-]{1,128}):)?(evts|evt|events|event|tasks|task):([A-Za-z0-9._-]{1,128})$/;
+const KV_OBJECT_KEY = /^cal:(?:([A-Za-z0-9._-]{1,128}):)?(evts|evt|events|event|tasks|task):([A-Za-z0-9._@-]{1,128})$/;
 const CALENDAR_META_KEY = /^cal:calendar:([A-Za-z0-9._-]{1,128})$/;
 const ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -46,6 +46,7 @@ export function parseKvObjectKey(key) {
   const match = KV_OBJECT_KEY.exec(String(key || ''));
   if (!match) return null;
   const kind = /^task/.test(match[2]) ? 'task' : 'evt';
+  if (match[3].includes('..')) return null;
   return { id: match[3], kind, calendarId: match[1] || null };
 }
 

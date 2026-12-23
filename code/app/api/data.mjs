@@ -12,8 +12,9 @@
 // Import stores the client's bytes verbatim (the .ics UID is never rewritten);
 // the target calendar defaults to `default` and must match the component type
 // (VEVENT -> event calendar, VTODO -> task calendar). The resource name is the
-// UID with any character the store rejects replaced by `-`, because a CalDAV
-// object name must match `^[A-Za-z0-9._-]{1,128}$` while a UID may contain `@`.
+// UID with any character the store rejects replaced by `-` (historical rule,
+// unchanged in 1.0.25). Object names may now contain `@`, so the export `uid`
+// query parameter accepts it while calendar ids still use ID_RE.
 //
 // Export without `uid` merges the stored objects into one VCALENDAR (VTIMEZONE
 // blocks deduped by TZID) so the result is a valid `.ics` backup; with `uid` it
@@ -26,6 +27,7 @@ const DEFAULT_CALENDAR = 'default';
 const TASKS_CALENDAR = 'tasks';
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const RESOURCE_ID_RE = /^[A-Za-z0-9._@-]{1,128}$/;
 
 function json(res, status, body, headers = {}) {
   const payload = Buffer.from(JSON.stringify(body), 'utf8');
@@ -208,7 +210,7 @@ export function createDataApi({ store, logger = null }) {
     const uid = String(url.searchParams.get('uid') || '').trim();
     const requestedCalendar = String(url.searchParams.get('calendar') || '').trim();
     if (uid) {
-      if (!ID_RE.test(uid)) return json(res, 400, { ok: false, code: 'invalid_id', message: '对象名不合法' });
+      if (!RESOURCE_ID_RE.test(uid) || uid.includes('..')) return json(res, 400, { ok: false, code: 'invalid_id', message: '对象名不合法' });
       // Object ids are unique per calendar, not per user: search the requested
       // calendar first, then every calendar (the roundtrip comparator does not
       // know which calendar the object lives in).
